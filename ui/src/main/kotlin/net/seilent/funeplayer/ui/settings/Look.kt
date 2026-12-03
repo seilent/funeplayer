@@ -24,6 +24,7 @@ data class Look(
     val quickplay: Boolean = true,
     val lock: Boolean = false,
     val saver: SaverMode = SaverMode.On,
+    val saverBlur: Boolean = false,
     val keepCharge: KeepCharge = KeepCharge.Off,
     val keepPlaying: Boolean = false,
     val navBar: Boolean = true,
@@ -39,6 +40,7 @@ data class Look(
         const val QUICKPLAY = "quickplay"
         const val SCREEN_LOCK = "screenLock"
         const val SAVER_MODE = "saverMode"
+        const val SAVER_BLUR = "saverBlur"
         const val ON_WHILE_CHARGING = "onWhileCharging"
         const val ON_WHILE_PLAYING = "onWhilePlaying"
         const val NAV_BAR = "navBar"
@@ -61,6 +63,7 @@ data class Look(
                 quickplay = onOff(values[QUICKPLAY]) ?: d.quickplay,
                 lock = onOff(values[SCREEN_LOCK]) ?: d.lock,
                 saver = SaverMode.entries.firstOrNull { word(it) == values[SAVER_MODE] } ?: saver,
+                saverBlur = onOff(values[SAVER_BLUR]) ?: d.saverBlur,
                 keepCharge = KeepCharge.entries.firstOrNull { word(it) == values[ON_WHILE_CHARGING] } ?: d.keepCharge,
                 keepPlaying = onOff(values[ON_WHILE_PLAYING]) ?: d.keepPlaying,
                 navBar = onOff(values[NAV_BAR]) ?: d.navBar,

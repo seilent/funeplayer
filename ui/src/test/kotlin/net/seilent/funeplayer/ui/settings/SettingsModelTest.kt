@@ -55,7 +55,7 @@ class SettingsModelTest {
         assertEquals(listOf(SettingKey.SampleRate), keys(full, OUTPUT))
         assertEquals(listOf(SettingKey.Folders, SettingKey.Rescan), keys(full, LIBRARY))
         assertEquals(listOf(SettingKey.Background, SettingKey.Accent, SettingKey.Clock, SettingKey.BatteryPercent, SettingKey.StatusVolume), keys(full, DISPLAY))
-        assertEquals(listOf(SettingKey.Saver, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(full, SCREENS))
+        assertEquals(listOf(SettingKey.Saver, SettingKey.SaverBlur, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(full, SCREENS))
         assertEquals(listOf(SettingKey.OnWhileCharging, SettingKey.OnWhilePlaying), keys(full, POWER))
         assertEquals(
             listOf(SettingKey.DefaultHome, SettingKey.ListenBrainz, SettingKey.LyricsOnline, SettingKey.MadeUp, SettingKey.About),
@@ -154,7 +154,7 @@ class SettingsModelTest {
     fun lockscreenIsAnOffOnChoiceAfterSaverOnScreensWithNoSubShownOnlyWithTheLockRow() {
         assertFalse(has(full, SettingKey.ScreenLock))
         val shown = full.copy(lockRow = true)
-        assertEquals(listOf(SettingKey.Saver, SettingKey.ScreenLock, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(shown, SCREENS))
+        assertEquals(listOf(SettingKey.Saver, SettingKey.ScreenLock, SettingKey.SaverBlur, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(shown, SCREENS))
         val r = row(shown, SettingKey.ScreenLock)
         assertEquals("lockscreen", r.title)
         assertEquals("off", r.value)
@@ -168,6 +168,39 @@ class SettingsModelTest {
         assertNull(pickOf(SettingKey.ScreenLock, "yes"))
         assertEquals(mapOf(Look.SCREEN_LOCK to "off"), lookPick(SettingKey.ScreenLock, 0))
         assertEquals(mapOf(Look.SCREEN_LOCK to "on"), lookPick(SettingKey.ScreenLock, 1))
+    }
+
+    @Test
+    fun saverBlurIsAnOffOnChoiceAfterTheLockscreenRowWithItsSub() {
+        assertEquals("SAVER BLUR follows SAVER on screens", listOf(SettingKey.Saver, SettingKey.SaverBlur, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(full, SCREENS))
+        assertEquals("with the lock row SAVER BLUR follows LOCKSCREEN", listOf(SettingKey.Saver, SettingKey.ScreenLock, SettingKey.SaverBlur, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(full.copy(lockRow = true), SCREENS))
+        val r = row(full, SettingKey.SaverBlur)
+        assertEquals("the row's title", "saver blur", r.title)
+        assertEquals("off by default", "off", r.value)
+        assertEquals("the off word is first", 0, r.at)
+        assertEquals("the row's sub", "blurs the photo behind the saver", r.sub)
+        assertEquals("its words", listOf("off", "on"), r.values)
+        assertEquals("an off and on choice", SettingKind.Choice, r.kind)
+        assertNull("a pick opens no act", actOf(r))
+        assertEquals("on reads on", "on", value(full.copy(look = Look(saverBlur = true)), SettingKey.SaverBlur))
+    }
+
+    @Test
+    fun theSaverBlurKeyReadsOnAndOffAndDefaultsOff() {
+        assertEquals("the stored key", "saverBlur", Look.SAVER_BLUR)
+        assertEquals("no stored word reads off", false, Look.of(emptyMap()).saverBlur)
+        assertEquals("on reads on", true, Look.of(mapOf(Look.SAVER_BLUR to "on")).saverBlur)
+        assertEquals("off reads off", false, Look.of(mapOf(Look.SAVER_BLUR to "off")).saverBlur)
+        assertEquals("another word reads off", false, Look.of(mapOf(Look.SAVER_BLUR to "yes")).saverBlur)
+    }
+
+    @Test
+    fun aSaverBlurPickWritesItsKey() {
+        val r = row(full, SettingKey.SaverBlur)
+        r.values.forEachIndexed { i, w -> assertEquals(w, i, pickOf(SettingKey.SaverBlur, w)) }
+        assertNull("another word picks nothing", pickOf(SettingKey.SaverBlur, "yes"))
+        assertEquals("the off pick writes saverBlur=off", mapOf(Look.SAVER_BLUR to "off"), lookPick(SettingKey.SaverBlur, 0))
+        assertEquals("the on pick writes saverBlur=on", mapOf(Look.SAVER_BLUR to "on"), lookPick(SettingKey.SaverBlur, 1))
     }
 
     @Test
@@ -242,11 +275,11 @@ class SettingsModelTest {
     @Test
     fun noSourceRowsWhileArtistPhotoIsOff() {
         val off = full.copy(photoSources = PHOTO_SOURCES, blocked = 2, cache = SettingsUse(3, 1_500_000))
-        assertEquals("no source rows while artist photo is off", listOf(SettingKey.Saver, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(off, SCREENS))
+        assertEquals("no source rows while artist photo is off", listOf(SettingKey.Saver, SettingKey.SaverBlur, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(off, SCREENS))
         val on = off.copy(photo = true)
         assertEquals(
             listOf(
-                SettingKey.Saver, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.PhotoDeezer, SettingKey.PhotoCommons, SettingKey.PhotoFanartTv,
+                SettingKey.Saver, SettingKey.SaverBlur, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.PhotoDeezer, SettingKey.PhotoCommons, SettingKey.PhotoFanartTv,
                 SettingKey.ArtBlocked, SettingKey.ArtCredits, SettingKey.ClearCache,
             ),
             keys(on, SCREENS),
@@ -694,7 +727,7 @@ class SettingsModelTest {
     fun theScreensPivotEndsWithNavBarOnByDefault() {
         assertFalse(has(full, SettingKey.NavBar))
         val shown = full.copy(navRow = true)
-        assertEquals(listOf(SettingKey.Saver, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits, SettingKey.NavBar), keys(shown, SCREENS))
+        assertEquals(listOf(SettingKey.Saver, SettingKey.SaverBlur, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits, SettingKey.NavBar), keys(shown, SCREENS))
         val r = settingRows(shown).first { it.name == SCREENS }.rows.last()
         assertEquals(SettingKey.NavBar.name, r.key)
         assertEquals("nav bar", r.title)
@@ -712,7 +745,7 @@ class SettingsModelTest {
     fun theScreensPivotEndsWithGesturesOffAfterNavBar() {
         assertFalse(has(full.copy(navRow = true), SettingKey.Gestures))
         val shown = full.copy(navRow = true, gestureRow = true)
-        assertEquals(listOf(SettingKey.Saver, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits, SettingKey.NavBar, SettingKey.Gestures), keys(shown, SCREENS))
+        assertEquals(listOf(SettingKey.Saver, SettingKey.SaverBlur, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits, SettingKey.NavBar, SettingKey.Gestures), keys(shown, SCREENS))
         val r = settingRows(shown).first { it.name == SCREENS }.rows.last()
         assertEquals("gestures", r.title)
         assertEquals("off", r.value)

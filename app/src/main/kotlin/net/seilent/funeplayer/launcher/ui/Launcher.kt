@@ -359,6 +359,9 @@ fun clockText(ms: Long, clock: Clock): String {
 
 internal fun plugged(i: Intent?): Int = i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
 
+internal fun saverGate(look: Look, plugged: Int, offAfterMs: Long): SaverGate =
+    SaverGate(look.saver, plugged, offAfterMs, KeepOn(look.keepCharge, look.keepPlaying), look.saverBlur)
+
 internal fun offAfter(c: Context): Long {
     val v = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 0)
     return if (v <= 0 || v == Int.MAX_VALUE) 0L else v.toLong()
@@ -1197,7 +1200,7 @@ internal fun LauncherPages(
     var plugged by remember { mutableIntStateOf(0) }
     val status = rememberStatus(playOf(feed), look, shown.volume, volume, musicSource?.settings?.sound ?: noSound) { plugged = it }
     val offAfterMs = rememberOffAfter()
-    val saverGate = rememberUpdatedState(SaverGate(look.saver, plugged, offAfterMs, KeepOn(look.keepCharge, look.keepPlaying)))
+    val saverGate = rememberUpdatedState(saverGate(look, plugged, offAfterMs))
     SideEffect { onStatus(status) }
     SideEffect { ds?.state?.composed = Screen.Drawer in shown.pages }
     val swipes = if (atHome) {

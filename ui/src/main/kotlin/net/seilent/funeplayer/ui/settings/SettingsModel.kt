@@ -241,6 +241,7 @@ enum class SettingKey {
     ArtBlocked,
     ClearCache,
     ArtPicked,
+    SaverBlur,
 }
 
 val SOURCE_KEYS = listOf(SettingKey.LyricsSource1, SettingKey.LyricsSource2)
@@ -476,6 +477,7 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
     val screens = listOfNotNull(
         choice(SettingKey.Saver, "saver", SAVER_WORDS, look.saver.ordinal, sub = "CHARGE shows it on external power"),
         choice(SettingKey.ScreenLock, "lockscreen", FETCH_WORDS, if (look.lock) 1 else 0).takeIf { info.lockRow },
+        choice(SettingKey.SaverBlur, "saver blur", FETCH_WORDS, if (look.saverBlur) 1 else 0, sub = "blurs the photo behind the saver"),
         choice(SettingKey.Quickplay, "quickplay", FETCH_WORDS, if (look.quickplay) 1 else 0, sub = "the tile panel left of home"),
         choice(SettingKey.ArtistPhoto, "artist photo", FETCH_WORDS, if (info.photo) 1 else 0, sub = "drawn behind now playing"),
         *photoRows(info).toTypedArray(),
@@ -544,7 +546,7 @@ fun pickOf(key: SettingKey, word: String): Int? = when (key) {
     SettingKey.XFade -> crossfadeSteps.reversed().map { offOr(it, "s") }.indexOf(word)
     SettingKey.MadeUp -> MADE_UP.indexOf(word)
     SettingKey.DsdOutput -> DOP_WORDS.indexOf(word)
-    SettingKey.LyricsOnline, SettingKey.ArtistPhoto, SettingKey.BatteryPercent, SettingKey.StatusVolume, SettingKey.Quickplay, SettingKey.ScreenLock, SettingKey.OnWhilePlaying, SettingKey.NavBar, SettingKey.Gestures -> FETCH_WORDS.indexOf(word)
+    SettingKey.LyricsOnline, SettingKey.ArtistPhoto, SettingKey.BatteryPercent, SettingKey.StatusVolume, SettingKey.Quickplay, SettingKey.ScreenLock, SettingKey.SaverBlur, SettingKey.OnWhilePlaying, SettingKey.NavBar, SettingKey.Gestures -> FETCH_WORDS.indexOf(word)
     SettingKey.Saver -> SAVER_WORDS.indexOf(word)
     SettingKey.OnWhileCharging -> chargeWords(true).indexOf(word)
     SettingKey.Accent -> ACCENT_WORDS.indexOf(word)
@@ -563,6 +565,7 @@ fun lookPick(key: SettingKey, i: Int): Map<String, String>? = when (key) {
     SettingKey.Quickplay -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.QUICKPLAY to it) }
     SettingKey.ScreenLock -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.SCREEN_LOCK to it) }
     SettingKey.Saver -> SAVER_WORDS.getOrNull(i)?.let { mapOf(Look.SAVER_MODE to it) }
+    SettingKey.SaverBlur -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.SAVER_BLUR to it) }
     SettingKey.OnWhileCharging -> chargeWords(true).getOrNull(i)?.let { mapOf(Look.ON_WHILE_CHARGING to it) }
     SettingKey.OnWhilePlaying -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.ON_WHILE_PLAYING to it) }
     SettingKey.NavBar -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.NAV_BAR to it) }

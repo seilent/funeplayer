@@ -743,7 +743,7 @@ class SettingsActs(
             SettingKey.LastFm -> scrobbling()?.let { sc -> feature("scrobbling") { sc.enable(ScrobbleService.LastFm, i == 1) } }
             SettingKey.ListenBrainz -> scrobbling()?.let { sc -> feature("scrobbling") { sc.enable(ScrobbleService.ListenBrainz, i == 1) } }
             SettingKey.MadeUp -> pickedMadeUp(i)?.takeIf { it != info().madeUp }?.let(madeUp)
-            SettingKey.Accent, SettingKey.Clock, SettingKey.BatteryPercent, SettingKey.StatusVolume, SettingKey.Quickplay, SettingKey.ScreenLock, SettingKey.Saver,
+            SettingKey.Accent, SettingKey.Clock, SettingKey.BatteryPercent, SettingKey.StatusVolume, SettingKey.Quickplay, SettingKey.ScreenLock, SettingKey.Saver, SettingKey.SaverBlur,
             SettingKey.OnWhileCharging, SettingKey.OnWhilePlaying, SettingKey.NavBar, SettingKey.Gestures, SettingKey.Background,
             -> lookPick(key, i)?.let(look)
             SettingKey.PlayThrough -> {

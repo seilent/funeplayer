@@ -147,12 +147,13 @@ class LauncherBarsTest : LauncherWindowRig() {
         val m = settings()
         assertTrue("premise: the row on lays out NAV BAR ON", laid.page.navOn)
         val view = m.view
-        val firstRow = rowTop(m, 0) - m.pane(m.pivot).px
         val r = m.rows(m.pivot).indexOfFirst { it.key == SettingKey.NavBar.name }
         assertTrue("premise: the screens pivot holds NAV BAR", r >= 0)
         tap(TAP_X, (rowTop(m, r) + m.heights(m.pivot)[r] / 2).toFloat())
         settle()
         assertEquals("premise: the nav bar sheet is open", OverKind.Sheet, stack.overlay?.kind)
+        val listBottom = px(laid.page.board.page_contentTop, laid.page.ppu) + m.view
+        assertTrue("premise: the tap scrolled NAV BAR into the list", rowTop(m, r) + m.heights(m.pivot)[r] - m.pane(m.pivot).px <= listBottom)
         val sheetBottom = menu.bottomPx
         val shown = reports.size
         fun drawn(what: String) {
@@ -175,6 +176,8 @@ class LauncherBarsTest : LauncherWindowRig() {
             frame()
             assertTrue("premise: the sheet closes", ++n < MAX_FRAMES)
         }
+        val before = m.pane(m.pivot).px
+        assertEquals("premise: the sheet's drop rests the list at its end", m.base(m.pivot), before)
         while (laid.page.navOn) {
             assertTrue("no report before the re-lay", reports.drop(shown).none { !it.row })
             frame()
@@ -184,7 +187,7 @@ class LauncherBarsTest : LauncherWindowRig() {
         assertEquals("the pick keeps the row off", "off", Prefs.of(rule.activity).values.value[Look.NAV_BAR])
         assertNull("the sheet is gone", stack.overlay)
         assertEquals("the settings list reaches the window bottom", view + NAV_PX, m.view)
-        assertEquals("the first settings row keeps its y", firstRow, rowTop(m, 0) - m.pane(m.pivot).px)
+        assertEquals("the re-lay keeps the list's scroll, clamped to the longer list's end", minOf(before, m.base(m.pivot)), m.pane(m.pivot).px)
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         settle()
         until("premise: back on the hub") { stack.phase == Phase.Rest && stack.top == hub }

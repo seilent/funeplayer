@@ -7,9 +7,15 @@ import android.view.KeyEvent
 import android.view.Window
 import net.seilent.funekit.kit.stack.InputGate
 import net.seilent.funekit.screens.host.IdleClock
+import net.seilent.funekit.screens.saver.KeepCharge
+import net.seilent.funekit.screens.saver.KeepOn
+import net.seilent.funekit.screens.saver.SaverGate
+import net.seilent.funekit.screens.saver.SaverMode
 import net.seilent.funeplayer.launcher.ui.SaverKeys
 import net.seilent.funeplayer.launcher.ui.offAfter
 import net.seilent.funeplayer.launcher.ui.plugged
+import net.seilent.funeplayer.launcher.ui.saverGate
+import net.seilent.funeplayer.ui.settings.Look
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,7 +86,20 @@ class SaverGlueTest {
         assertEquals(0L, offAfter(c))
     }
 
+    @Test
+    fun theGateCarriesSaverBlur() {
+        assertEquals("SAVER BLUR on reaches the gate", true, saverGate(Look(saverBlur = true), 0, 0L).blur)
+        assertEquals("SAVER BLUR off reaches the gate", false, saverGate(Look(), 0, 0L).blur)
+        val look = Look(saver = SaverMode.Charge, keepCharge = KeepCharge.Ac, keepPlaying = true)
+        assertEquals(
+            "the gate takes the saver mode, the plug, the screen off time and both keep rows",
+            SaverGate(SaverMode.Charge, BatteryManager.BATTERY_PLUGGED_AC, OFF_MS, KeepOn(KeepCharge.Ac, true)),
+            saverGate(look, BatteryManager.BATTERY_PLUGGED_AC, OFF_MS),
+        )
+    }
+
     private companion object {
         const val TIMEOUT = 60_000
+        const val OFF_MS = 120_000L
     }
 }
