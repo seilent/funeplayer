@@ -386,8 +386,10 @@ fun rescanValue(info: SettingsInfo): String = when {
     else -> songsLabel(info.songs)
 }
 
+private val INSTANT_KEYS = setOf(SettingKey.DsdOutput, SettingKey.Crossfeed, SettingKey.Tube, SettingKey.Width, SettingKey.ReplayGain, SettingKey.PlayThrough, SettingKey.Background)
+
 private fun choice(key: SettingKey, title: String, words: List<String>, at: Int, value: String = words.getOrElse(at) { "" }, sub: String? = null): SettingRow =
-    SettingRow(key.name, title, value, SettingKind.Choice, sub, words, words, at = at, focus = max(0, at))
+    SettingRow(key.name, title, value, SettingKind.Choice, sub, words, words, at = at, focus = max(0, at), instant = key in INSTANT_KEYS)
 
 private fun <T> choice(key: SettingKey, title: String, pairs: List<Pair<T, String>>, cur: T, sub: String? = null): SettingRow =
     choice(key, title, pairs.map { it.second }, pairs.indexOfFirst { it.first == cur }, sub = sub)
