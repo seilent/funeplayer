@@ -209,7 +209,6 @@ abstract class UsbAskCheck : DefaultTask() {
     fun run() {
         val file = manifest.get().asFile
         val text = file.readText()
-        check("android.permission.RECORD_AUDIO" !in text) { "$file: RECORD_AUDIO in a flip manifest" }
         check("android.hardware.usb.action.USB_DEVICE_ATTACHED" !in text) { "$file: a USB_DEVICE_ATTACHED filter in a flip manifest" }
     }
 }

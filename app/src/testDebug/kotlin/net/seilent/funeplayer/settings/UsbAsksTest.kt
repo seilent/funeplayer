@@ -1,5 +1,6 @@
 package net.seilent.funeplayer.settings
 
+import android.content.Context
 import net.seilent.funekit.api.engine.Crossfeed
 import net.seilent.funekit.api.engine.Output
 import net.seilent.funekit.api.engine.Outputs
@@ -15,21 +16,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-class CountingAsker(var dacs: List<DacInfo>, var held: Boolean = false) : UsbAsker {
+class CountingAsker(var dacs: List<DacInfo>) : UsbAsker {
     val usbAsks = mutableListOf<String>()
-    var micAsks = 0
 
     override fun dacs(): List<DacInfo> = dacs
 
     override fun usb(name: String) {
         usbAsks += name
     }
-
-    override fun mic() {
-        micAsks++
-    }
-
-    override fun micHeld(): Boolean = held
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -41,22 +35,22 @@ class UsbAsksTest {
     private val asking = Outputs(listOf(Output.System, Output.Usb), dac = "Demo DAC", asks = true)
     private val ctx get() = RuntimeEnvironment.getApplication()
 
+    private fun denied(d: DacInfo): Boolean = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("denied " + d.id, false)
+
     @Test
-    fun aTapAsksTheMicrophoneFirstForADacThatRecordsAndWasNeverAsked() {
-        assertEquals(AskStep.Mic, askStep(rec, micHeld = false, micAsked = false, denied = false, auto = false, askedThisAttach = false))
-        assertEquals(AskStep.Usb, askStep(rec, micHeld = false, micAsked = true, denied = false, auto = false, askedThisAttach = false))
-        assertEquals(AskStep.Usb, askStep(rec, micHeld = true, micAsked = false, denied = false, auto = false, askedThisAttach = false))
-        assertEquals(AskStep.Usb, askStep(plain, micHeld = false, micAsked = false, denied = false, auto = false, askedThisAttach = false))
-        assertEquals(AskStep.Update, askStep(null, micHeld = false, micAsked = false, denied = false, auto = false, askedThisAttach = false))
-        assertEquals(AskStep.Usb, askStep(plain, micHeld = false, micAsked = false, denied = true, auto = false, askedThisAttach = true))
+    fun aTapAsksTheUsbPermissionAlsoForADacThatRecords() {
+        assertEquals(AskStep.Usb, askStep(rec, denied = false, auto = false, askedThisAttach = false))
+        assertEquals(AskStep.Usb, askStep(plain, denied = false, auto = false, askedThisAttach = false))
+        assertEquals(AskStep.Update, askStep(null, denied = false, auto = false, askedThisAttach = false))
+        assertEquals(AskStep.Usb, askStep(plain, denied = true, auto = false, askedThisAttach = true))
     }
 
     @Test
     fun aResumeAsksOnlyTheUsbPermissionOncePerAttachAndNeverAfterADenial() {
-        assertEquals(AskStep.Usb, askStep(rec, micHeld = false, micAsked = false, denied = false, auto = true, askedThisAttach = false))
-        assertEquals(AskStep.None, askStep(rec, micHeld = false, micAsked = false, denied = true, auto = true, askedThisAttach = false))
-        assertEquals(AskStep.None, askStep(rec, micHeld = false, micAsked = false, denied = false, auto = true, askedThisAttach = true))
-        assertEquals(AskStep.None, askStep(null, micHeld = false, micAsked = false, denied = false, auto = true, askedThisAttach = false))
+        assertEquals(AskStep.Usb, askStep(rec, denied = false, auto = true, askedThisAttach = false))
+        assertEquals(AskStep.None, askStep(rec, denied = true, auto = true, askedThisAttach = false))
+        assertEquals(AskStep.None, askStep(rec, denied = false, auto = true, askedThisAttach = true))
+        assertEquals(AskStep.None, askStep(null, denied = false, auto = true, askedThisAttach = false))
     }
 
     @Test
@@ -66,7 +60,6 @@ class UsbAsksTest {
         val asks = UsbAsks(ctx, a, {}) { clock }
         asks.resume(usb, asking)
         assertEquals(listOf(rec.name), a.usbAsks)
-        assertEquals(0, a.micAsks)
         asks.answered(rec.name, false)
         clock += ASK_WAIT
         asks.resume(usb, asking)
@@ -79,25 +72,26 @@ class UsbAsksTest {
         asks.answered(again.name, true)
         asks.resume(usb, asking)
         assertEquals("the same attach asks once", 2, a.usbAsks.size)
-        assertEquals(0, a.micAsks)
     }
 
     @Test
-    fun aTapDropsAKeptDenialAndAsksTheMicrophoneThenTheUsbPermission() {
+    fun aTapDropsAKeptDenialAndAsksTheUsbPermission() {
         val a = CountingAsker(listOf(rec))
         val sent = mutableListOf<Sound>()
         val asks = UsbAsks(ctx, a, { sent += it }) { 0L }
         asks.resume(usb, asking)
         asks.answered(rec.name, false)
+        assertTrue("premise: the refused resume ask keeps a denial", denied(rec))
         asks.tap(usb, asking)
-        assertEquals(1, a.micAsks)
-        assertEquals(1, a.usbAsks.size)
-        asks.micAnswered()
+        assertFalse("the tap drops the kept denial", denied(rec))
         assertEquals(2, a.usbAsks.size)
         a.dacs = listOf(rec.copy(permission = true))
         asks.answered(rec.name, true)
         assertEquals(listOf(usb), sent)
         assertFalse(asks.micOff)
+        a.dacs = listOf(rec.copy(name = "/dev/bus/usb/001/009"))
+        asks.resume(usb, asking)
+        assertEquals("a new attach of the same dac asks, its denial gone", 3, a.usbAsks.size)
     }
 
     @Test
@@ -116,7 +110,7 @@ class UsbAsksTest {
 
     @Test
     fun aGrantThatAndroidWithholdsFromADacThatRecordsReadsAsMicrophoneOff() {
-        val a = CountingAsker(listOf(rec.copy(name = "/dev/bus/usb/003/002", vendor = THIRD)), held = true)
+        val a = CountingAsker(listOf(rec.copy(name = "/dev/bus/usb/003/002", vendor = THIRD)))
         val asks = UsbAsks(ctx, a, {}) { 0L }
         asks.tap(usb, asking)
         asks.answered(a.dacs[0].name, true)
@@ -148,5 +142,6 @@ class UsbAsksTest {
         const val FOURTH = 0x4444
         const val WIDTH_OFF = 100
         const val ASK_WAIT = 60_001L
+        const val PREFS = "usb_ask"
     }
 }

@@ -78,7 +78,6 @@ class UsbAskHostTest {
         val asker = CountingAsker(listOf(rec))
         val stack = launcher(asker)
         assertEquals(listOf(rec.name), asker.usbAsks)
-        assertEquals(0, asker.micAsks)
         assertNull("no dialog of funeplayer's own over home", stack().overlay)
         resume()
         assertEquals("the same attach asks nothing", 1, asker.usbAsks.size)
@@ -86,7 +85,6 @@ class UsbAskHostTest {
         asker.dacs = listOf(replug)
         resume()
         assertEquals(listOf(rec.name, replug.name), asker.usbAsks)
-        assertEquals(0, asker.micAsks)
     }
 
     @Test
@@ -96,7 +94,6 @@ class UsbAskHostTest {
         launcher(asker)
         resume()
         assertEquals(emptyList<String>(), asker.usbAsks)
-        assertEquals(0, asker.micAsks)
     }
 
     @Test
@@ -105,7 +102,6 @@ class UsbAskHostTest {
         launcher(asker, cover = true)
         resume()
         assertEquals(emptyList<String>(), asker.usbAsks)
-        assertEquals(0, asker.micAsks)
     }
 
     private companion object {

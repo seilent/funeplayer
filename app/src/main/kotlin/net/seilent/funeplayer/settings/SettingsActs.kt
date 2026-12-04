@@ -235,11 +235,6 @@ fun rememberSettingsInfo(
     val play by (source?.modes?.prefs ?: noModes).collectAsStateWithLifecycle()
     val usbAsk = remember(context) { context.resources.getBoolean(R.bool.usb_ask_offered) }
     val logNow by rememberUpdatedState(log)
-    var resumes by remember { mutableIntStateOf(0) }
-    LifecycleResumeEffect(Unit) {
-        resumes++
-        onPauseOrDispose {}
-    }
     var songs by remember { mutableIntStateOf(-1) }
     LaunchedEffect(lib, gen) {
         val l = lib ?: return@LaunchedEffect
@@ -268,7 +263,6 @@ fun rememberSettingsInfo(
             logNow("art usage: ${e.message}")
         }
     }
-    val records = remember(asks, outputs, resumes) { asks?.records(outputs) == true }
     val shown = if (noBrowser && view.lastFmNote.isEmpty()) view.copy(lastFmNote = NO_BROWSER) else view
     return SettingsInfo(
         folders(roots),
@@ -282,7 +276,6 @@ fun rememberSettingsInfo(
         sound.takeIf { gen > 0L },
         usbAsk && asks != null,
         asks?.micOff == true,
-        records,
         eq,
         shown,
         lyrics,

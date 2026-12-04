@@ -2,7 +2,9 @@ package net.seilent.funeplayer
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.service.notification.NotificationListenerService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,15 +14,23 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class UsbAskManifestTest {
+class AppManifestTest {
     @Test
     @Suppress("DEPRECATION")
-    fun theDebugBuildAsksTheMicrophoneAndTakesTheAudioAttachInItsAttachActivity() {
+    fun theAppAsksNoMicrophoneAndHasNoNotificationListener() {
         val ctx = RuntimeEnvironment.getApplication()
         val pm = ctx.packageManager
         val asked = pm.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toSet()
-        assertTrue(RECORD_AUDIO in asked)
-        val found = pm.queryIntentActivities(Intent(ATTACHED).setPackage(ctx.packageName), PackageManager.GET_META_DATA)
+        assertFalse(RECORD_AUDIO in asked)
+        val listeners = pm.queryIntentServices(Intent(NotificationListenerService.SERVICE_INTERFACE).setPackage(ctx.packageName), 0)
+        assertEquals(emptyList<String>(), listeners.map { it.serviceInfo.name })
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun theAttachActivityTakesTheAudioAttach() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val found = ctx.packageManager.queryIntentActivities(Intent(ATTACHED).setPackage(ctx.packageName), PackageManager.GET_META_DATA)
         assertEquals(listOf(ATTACH), found.map { it.activityInfo.name })
         assertTrue(found.single().activityInfo.metaData?.getInt(ATTACHED, 0) != 0)
     }

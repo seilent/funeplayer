@@ -789,21 +789,17 @@ class SettingsModelTest {
     }
 
     @Test
-    fun usbDacNamesTheDacAndItsNotesOrItsRecordLine() {
+    fun usbDacNamesTheDacAndItsNotes() {
         val on = full.copy(usbAsk = true)
         assertEquals("none", row(on, SettingKey.UsbDac).value)
         assertNull(row(on, SettingKey.UsbDac).sub)
         assertFalse(row(on, SettingKey.UsbDac).editable)
         assertEquals("Demo DAC", row(on.copy(outputs = dac), SettingKey.UsbDac).value)
         assertNull(row(on.copy(outputs = dac), SettingKey.UsbDac).sub)
-        assertEquals("no permission", row(on.copy(outputs = dac.copy(usbWhy = "no permission"), records = true), SettingKey.UsbDac).sub)
+        assertEquals("no permission", row(on.copy(outputs = dac.copy(usbWhy = "no permission")), SettingKey.UsbDac).sub)
         assertEquals("replug the dac", row(on.copy(outputs = dac.copy(usbWhy = "replug the dac")), SettingKey.UsbDac).sub)
-        assertEquals("microphone off", row(on.copy(outputs = dac, micOff = true, records = true), SettingKey.UsbDac).sub)
+        assertEquals("microphone off", row(on.copy(outputs = dac, micOff = true), SettingKey.UsbDac).sub)
         assertEquals("no permission, microphone off", row(on.copy(outputs = dac.copy(usbWhy = "no permission"), micOff = true), SettingKey.UsbDac).sub)
-        assertEquals(
-            "this dac can record: funeplayer never records, android asks for the microphone to remember the dac",
-            row(on.copy(outputs = dac, records = true), SettingKey.UsbDac).sub,
-        )
         assertEquals(SettingsAct.UsbAsk, actOf(row(on, SettingKey.UsbDac)))
     }
 

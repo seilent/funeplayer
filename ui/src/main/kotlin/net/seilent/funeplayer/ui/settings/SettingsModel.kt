@@ -127,7 +127,6 @@ private val RESUME_WORDS = listOf(OFF, "track", "position")
 const val MIC_OFF_NOTE = "microphone off"
 const val MOVE_UP = "move up"
 const val MOVE_DOWN = "move down"
-const val RECORDS_LINE = "this dac can record: funeplayer never records, android asks for the microphone to remember the dac"
 val DOP_WARNING = listOf("a dac that cannot take dsd plays loud noise,", "and its own volume may not apply to dsd.", "tap here to send dsd")
 
 fun tokenSteps(list: String): List<Int> = list.split(',').map { p -> p.trim().takeWhile { it.isDigit() || it == '-' }.toIntOrNull() ?: 0 }
@@ -172,7 +171,6 @@ data class SettingsInfo(
     val sound: Sound? = null,
     val usbAsk: Boolean = false,
     val micOff: Boolean = false,
-    val records: Boolean = false,
     val eq: String = OFF,
     val scrobble: ScrobbleView = ScrobbleView(),
     val lyrics: Boolean = false,
@@ -399,8 +397,7 @@ fun outputRow(info: SettingsInfo, sound: Sound): SettingRow {
 
 fun usbDacSub(info: SettingsInfo): String? {
     val notes = listOfNotNull(info.outputs.usbWhy, MIC_OFF_NOTE.takeIf { info.micOff })
-    if (notes.isNotEmpty()) return notes.joinToString(", ")
-    return RECORDS_LINE.takeIf { info.records && info.outputs.dac != null }
+    return notes.takeIf { it.isNotEmpty() }?.joinToString(", ")
 }
 
 fun crossfadeRow(sound: Sound): SettingRow {
