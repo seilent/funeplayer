@@ -11,7 +11,7 @@ import net.seilent.funeplayer.wire.DelAnswer
 import net.seilent.funeplayer.wire.Reply
 
 internal const val NO_WRITE = "no write access"
-internal const val NO_WRITE_HINT = "settings > library folders > add folder"
+internal const val NO_WRITE_HINT = "settings > library > library folders"
 
 internal suspend fun sheetDeleteOf(t: SheetTarget, d: Deletes): SheetDelete? = when (t.kind) {
     SheetKind.Song -> t.track?.let { track -> SheetDelete(0, null) { deleted { d.delete(Kind.Song, track, t.generation, 1) } } }
