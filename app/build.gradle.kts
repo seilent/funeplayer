@@ -213,6 +213,45 @@ abstract class UsbAskCheck : DefaultTask() {
     }
 }
 
+val checkNoSensitive = tasks.register("checkNoSensitive")
+
+val sensitiveNames = listOf(
+    "RECORD_AUDIO", "READ_SMS", "RECEIVE_SMS", "SEND_SMS", "RECEIVE_MMS", "READ_CALL_LOG", "READ_CONTACTS", "QUERY_ALL_PACKAGES",
+    "SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES", "MANAGE_EXTERNAL_STORAGE", "PACKAGE_USAGE_STATS",
+    "BIND_NOTIFICATION_LISTENER_SERVICE", "BIND_ACCESSIBILITY_SERVICE", "BIND_DEVICE_ADMIN",
+).map { "android.permission.$it" }.toSet() + setOf(
+    "android.service.notification.NotificationListenerService",
+    "android.accessibilityservice.AccessibilityService",
+    "android.app.action.DEVICE_ADMIN_ENABLED",
+    "android.hardware.microphone",
+)
+
+abstract class SensitiveCheck : DefaultTask() {
+    @get:InputFile
+    abstract val manifest: RegularFileProperty
+
+    @get:Input
+    abstract val names: SetProperty<String>
+
+    @TaskAction
+    fun run() {
+        val ns = "http://schemas.android.com/apk/res/android"
+        val file = manifest.get().asFile
+        val listed = names.get()
+        val bad = mutableListOf<String>()
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(file)
+        val all = doc.getElementsByTagName("*")
+        for (i in 0 until all.length) {
+            val e = all.item(i) as Element
+            for (a in listOf("name", "permission")) {
+                val v = e.getAttributeNS(ns, a)
+                if (v in listed) bad += "$file: ${e.tagName} $v"
+            }
+        }
+        check(bad.isEmpty()) { bad.joinToString("; ") }
+    }
+}
+
 val releaseTypes = setOf("release", "benchmarkRelease", "nonMinifiedRelease")
 
 val checkNoReadRelease = tasks.register("checkNoReadRelease")
@@ -299,6 +338,17 @@ androidComponents {
             manifest.set(v.artifacts.get(SingleArtifact.MERGED_MANIFEST))
         }
         checkNoUsbAskFlip.configure { dependsOn(task) }
+    }
+    onVariants { v ->
+        val variant = v.name.replaceFirstChar { it.uppercase() }
+        val task = tasks.register<SensitiveCheck>("checkNoSensitive$variant") {
+            manifest.set(v.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            names.set(sensitiveNames)
+        }
+        checkNoSensitive.configure { dependsOn(task) }
+        if (v.buildType == "debug") return@onVariants
+        val built = setOf("package$variant", "package${variant}Bundle")
+        tasks.matching { t -> t.name in built }.configureEach { dependsOn(task) }
     }
     onVariants { v ->
         if (v.buildType !in releaseTypes) return@onVariants
@@ -422,4 +472,4 @@ tasks.withType<Test>().configureEach {
     }
 }
 
-tasks.named("check") { dependsOn(checkNoGms, checkNoScrape, checkNoFakeRelease, checkHomeAlias, checkKeyguard, checkNoHomeFlip, checkNoUsbAskFlip, checkNoReadRelease, checkNoKeyLeak) }
+tasks.named("check") { dependsOn(checkNoGms, checkNoScrape, checkNoFakeRelease, checkHomeAlias, checkKeyguard, checkNoHomeFlip, checkNoUsbAskFlip, checkNoSensitive, checkNoReadRelease, checkNoKeyLeak) }
