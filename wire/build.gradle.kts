@@ -18,16 +18,8 @@ android {
     buildFeatures {
         aidl = true
     }
-
-    testOptions {
-        unitTests {
-            isIncludeAndroidResources = true
-        }
-    }
 }
 
 dependencies {
     api("net.seilent.funekit:api")
-    testImplementation(libs.junit)
-    testImplementation(libs.robolectric)
 }

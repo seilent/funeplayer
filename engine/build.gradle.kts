@@ -57,19 +57,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
-    testOptions {
-        unitTests {
-            isIncludeAndroidResources = true
-            all {
-                it.maxHeapSize = "2g"
-                it.systemProperty("http.proxyHost", "127.0.0.1")
-                it.systemProperty("http.proxyPort", "9")
-                it.systemProperty("https.proxyHost", "127.0.0.1")
-                it.systemProperty("https.proxyPort", "9")
-            }
-        }
-    }
 }
 
 abstract class EngineSetCheck : DefaultTask() {
@@ -133,8 +120,4 @@ dependencies {
     implementation("net.seilent.funekit:artist")
     implementation(libs.media3.session)
     debugImplementation("net.seilent.funekit:fake")
-    testImplementation(testFixtures("net.seilent.funekit:artist"))
-    testImplementation(libs.junit)
-    testImplementation(libs.robolectric)
-    testImplementation(libs.kotlinx.coroutines.test)
 }

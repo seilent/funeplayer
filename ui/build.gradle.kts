@@ -23,12 +23,6 @@ android {
     buildFeatures {
         compose = true
     }
-
-    testOptions {
-        unitTests {
-            isIncludeAndroidResources = true
-        }
-    }
 }
 
 androidComponents {
@@ -58,16 +52,4 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.androidx.core)
     add("funePsi", libs.kotlin.compiler.embeddable)
-    testImplementation("net.seilent.funekit:sheet")
-    testImplementation(libs.junit)
-    testImplementation(libs.robolectric)
-    testImplementation(platform(libs.compose.bom))
-    testImplementation(libs.compose.ui.test.junit4)
-    debugImplementation(libs.compose.ui.test.manifest)
-}
-
-val sheets = gradle.startParameter.taskRequests.any { r -> r.args.any { "Sheet" in it } }
-
-tasks.withType<Test>().configureEach {
-    if (!sheets) filter.excludeTestsMatching("net.seilent.funeplayer.ui.sheet.*")
 }

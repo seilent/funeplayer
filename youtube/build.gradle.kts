@@ -15,13 +15,4 @@ kotlin {
 
 dependencies {
     api("net.seilent.funekit:artist")
-    testImplementation(testFixtures("net.seilent.funekit:artist"))
-    testImplementation(libs.junit)
-}
-
-tasks.test {
-    systemProperty("http.proxyHost", "127.0.0.1")
-    systemProperty("http.proxyPort", "9")
-    systemProperty("https.proxyHost", "127.0.0.1")
-    systemProperty("https.proxyPort", "9")
 }

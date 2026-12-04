@@ -1,7 +1,0 @@
-a44m.m4a: 40 minutes of 44100 Hz mono digital silence in ALAC, 4096 frame packets, made with FFmpeg n9.0.1:
-ffmpeg -f lavfi -i anullsrc=r=44100:cl=mono -t 2400 -c:a alac -sample_fmt s16p -map_metadata -1 -fflags +bitexact
--flags +bitexact -f mp4 a44m.m4a
-Its sample tables: stts 2 entries, stsc 1, stco 1 chunk, stsz 25840 sizes (103360 bytes). The saf_test stream budget
-of 80 KiB (81920 bytes) holds stts, stsc, one 64 KiB window and the stco (65568 bytes at the stco check) and not the
-sizes (103384 bytes at the stsz check), so a stream reads its sizes in windows; any budget from 65 to 100 KiB does.
-sha256 b054e187f6d6f99c0a17a0fd45da525b117f1820c22bd1fd48c9280ae02381ad

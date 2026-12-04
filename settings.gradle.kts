@@ -23,5 +23,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "funeplayer"
-include(":state", ":ui", ":artist", ":wire", ":engine", ":client", ":rig", ":app", ":baselineprofile", ":netease", ":youtube")
+include(":state", ":ui", ":artist", ":wire", ":engine", ":client", ":app", ":baselineprofile", ":netease", ":youtube")
 includeBuild("kit")

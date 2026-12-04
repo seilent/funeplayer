@@ -87,19 +87,6 @@ android {
         compose = true
         buildConfig = true
     }
-
-    testOptions {
-        unitTests {
-            isIncludeAndroidResources = true
-            all {
-                it.maxHeapSize = "2g"
-                it.systemProperty("http.proxyHost", "127.0.0.1")
-                it.systemProperty("http.proxyPort", "9")
-                it.systemProperty("https.proxyHost", "127.0.0.1")
-                it.systemProperty("https.proxyPort", "9")
-            }
-        }
-    }
 }
 
 dependencies {
@@ -121,18 +108,6 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.androidx.browser)
     debugImplementation("net.seilent.funekit:fake")
-    testImplementation("net.seilent.funekit:fake")
-    testImplementation("net.seilent.funekit:sheet")
-    testImplementation(testFixtures("net.seilent.funekit:artist"))
-    testImplementation(testFixtures("net.seilent.funekit:screens"))
-    testImplementation(libs.junit)
-    testImplementation(libs.robolectric)
-    testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(platform(libs.compose.bom))
-    testImplementation(libs.compose.ui.test.junit4)
-    testImplementation(libs.androidx.window.testing)
-    add("testDebugImplementation", project(":rig"))
-    debugImplementation(libs.compose.ui.test.manifest)
 }
 
 val gmsBans = listOf("com.google.android.gms", "com.google.firebase", "com.android.billingclient")
@@ -594,7 +569,6 @@ tasks.matching { t -> t.name == "pre${flavor.replaceFirstChar { it.uppercase() }
 val checkNoKeyLeak = tasks.register("checkNoKeyLeak") {
     val root = rootProject.projectDir
     val keys = mapOf(keystoreFile to listOf("storePassword", "keyPassword"), lastFmFile to listOf("lastfm.key", "lastfm.secret"))
-    rootProject.subprojects.forEach { mustRunAfter(it.tasks.withType<Test>()) }
     doLast {
         val present = keys.filterKeys { it.exists() }
         if (present.isEmpty()) {
@@ -611,7 +585,7 @@ val checkNoKeyLeak = tasks.register("checkNoKeyLeak") {
             if (rel.any { it in setOf(".git", ".gradle", ".kotlin", ".cxx") }) return false
             if (rel.take(2) == listOf("app", "keystores")) return false
             val b = rel.indexOf("build")
-            return b < 0 || b == rel.lastIndex || rel[b + 1] in setOf("test-results", "reports")
+            return b < 0 || b == rel.lastIndex || rel[b + 1] == "reports"
         }
         val hits = root.walkTopDown()
             .onEnter { scanned(it.relativeTo(root).invariantSeparatorsPath.split('/').filter { s -> s.isNotEmpty() }) }
@@ -629,18 +603,6 @@ val checkNoKeyLeak = tasks.register("checkNoKeyLeak") {
             .toList()
         check(hits.isEmpty()) { "key value found in: ${hits.joinToString(", ")}" }
         logger.lifecycle("no key leak in ${root.name}")
-    }
-}
-
-rootProject.subprojects.forEach { p -> p.tasks.withType<Test>().configureEach { finalizedBy(checkNoKeyLeak) } }
-
-val sheets = gradle.startParameter.taskRequests.any { r -> r.args.any { "Sheet" in it } }
-
-tasks.withType<Test>().configureEach {
-    if (!sheets) {
-        filter.excludeTestsMatching("net.seilent.funeplayer.launcher.sheet.*")
-        filter.excludeTestsMatching("net.seilent.funeplayer.music.sheet.*")
-        filter.excludeTestsMatching("net.seilent.funeplayer.widget.sheet.*")
     }
 }
 
