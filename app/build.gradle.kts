@@ -156,14 +156,26 @@ val checkNoScrape = tasks.register("checkNoScrape")
 
 val artifactType = Attribute.of("artifactType", String::class.java)
 
+val scrapers = mapOf(":netease" to "netease")
+
 listOf("Release", "Benchmark", "Flip").forEach { type ->
-    val task = tasks.register<CheckNoScrapeTask>(banName("checkNoScrape", flavor, type)) {
-        val conf = "${flavor}${type}RuntimeClasspath"
-        classes.from(configurations.named(conf).map { c -> c.incoming.artifactView { attributes { attribute(artifactType, "android-classes-jar") } }.files })
-        allow.set(setOf("netease"))
-        stamp.set(layout.buildDirectory.file("checks/$name"))
+    val conf = "${flavor}${type}RuntimeClasspath"
+    val scans = listOf(Triple("", scrapers.keys.toSet(), emptySet<String>())) +
+        scrapers.map { (path, source) -> Triple(source.replaceFirstChar { it.uppercase() }, setOf(path), setOf(source)) }
+    scans.forEach { (source, paths, allowed) ->
+        val inside = allowed.isNotEmpty()
+        val task = tasks.register<CheckNoScrapeTask>(banName("checkNoScrape$source", flavor, type)) {
+            classes.from(configurations.named(conf).map { c ->
+                c.incoming.artifactView {
+                    attributes { attribute(artifactType, "android-classes-jar") }
+                    componentFilter { id -> ((id as? ProjectComponentIdentifier)?.buildTreePath in paths) == inside }
+                }.files
+            })
+            allow.set(allowed)
+            stamp.set(layout.buildDirectory.file("checks/$name"))
+        }
+        checkNoScrape.configure { dependsOn(task) }
     }
-    checkNoScrape.configure { dependsOn(task) }
 }
 
 val checkNoFakeRelease = tasks.register("checkNoFakeRelease")
