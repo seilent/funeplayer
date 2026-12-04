@@ -51,6 +51,8 @@ import net.seilent.funekit.kit.rowInk
 import net.seilent.funekit.kit.scrub.edgeScrub
 import net.seilent.funekit.kit.stack.PageLayer
 import net.seilent.funekit.kit.thumbProps
+import net.seilent.funekit.kit.tileGlowOf
+import net.seilent.funekit.kit.tileGlows
 import net.seilent.funekit.kit.touch.Arbiter
 import net.seilent.funekit.kit.touch.FuneList
 import net.seilent.funekit.kit.touch.ListTouch
@@ -124,7 +126,7 @@ fun drawerFocus(rows: List<DrawerRow>, row: Int, off: Long, view: Long, pitch: L
 
 fun drawerLetters(rows: List<DrawerRow>): BooleanArray = BooleanArray(Section.count).also { a -> for (r in rows) a[r.letter] = true }
 
-data class RowLook(val alpha: Float, val focused: Boolean, val glow: Float?, val back: Boolean = false)
+data class RowLook(val alpha: Float, val focused: Boolean, val glow: Float?, val back: Boolean = false, val frame: Float = 0f)
 
 class DrawerGeo(val s: Scale) {
     val top: Int = px(s.board.page_contentTop, s.ppu)
@@ -203,7 +205,8 @@ class Drawer(val s: Scale, val chrome: Chrome, val st: DrawerState) {
         press.revision
         val alpha = if (app) focus.rowAlpha(i, now, Tok.alpha_full, Tok.type_listPrimary_alphaDim) else Tok.type_listPrimary_alphaDim
         val back = glow.glow.key != i && glow.back.key == i
-        return RowLook(alpha, app && i == focus.row, if (glow.glow.key == i || back) press.lit(i, now) else null, back)
+        val frame = if (press.ring(i, now) > 0f) press.lit(i, now) else 0f
+        return RowLook(alpha, app && i == focus.row, if (glow.glow.key == i || back) press.lit(i, now) else null, back, frame)
     }
 
     fun tick(now: Long, thumb: Boolean, moving: Boolean) {
@@ -219,8 +222,12 @@ class Drawer(val s: Scale, val chrome: Chrome, val st: DrawerState) {
     fun wakeAt(now: Long): Long? = listOfNotNull(press.due(now), fade.wakeAt(now).takeIf { st.composed && it >= 0 }).minOrNull()
 }
 
-fun DrawScope.drawerRow(d: Drawer, ink: RowInk, look: RowLook, accent: Color, accentOff: Boolean, art: ImageBitmap?) =
+fun DrawScope.drawerRow(d: Drawer, ink: RowInk, look: RowLook, accent: Color, accentOff: Boolean, art: ImageBitmap?) {
     listRow(ink, d.s, look.alpha, look.focused, 1f, accent, accentOff, look.glow?.let { RowGlow(if (look.back) d.glow.back else d.glow.glow, it) }, art, focusShown = true)
+    val spot = ink.spot?.takeIf { ink.r.art && look.frame > 0f } ?: return
+    val icon = Rows.artSlot(spot)
+    tileGlows(listOf(tileGlowOf(icon, false, look.frame, d.s)), listOfNotNull(icon.takeIf { art != null }), d.s)
+}
 
 @Composable
 fun rememberIcon(apps: Apps, d: Drawer, app: AppEntry?): ImageBitmap? {
