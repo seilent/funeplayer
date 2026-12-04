@@ -115,7 +115,6 @@ class SettingsActsTest {
         tree = {},
         grant = { u, w -> grants += u to w },
         home = {},
-        access = {},
         donate = {},
     )
 
@@ -244,7 +243,6 @@ class SettingsActsTest {
         tree = {},
         grant = { _, _ -> },
         home = {},
-        access = {},
         donate = {},
         log = { logs += it },
         scans = { scans },
@@ -271,7 +269,6 @@ class SettingsActsTest {
         tree = {},
         grant = { _, _ -> },
         home = {},
-        access = {},
         donate = {},
         settings = { settings },
         scrobbling = { failingScrobbling },
@@ -319,7 +316,6 @@ class SettingsActsTest {
         grant = grant,
         canWrite = canWrite,
         home = {},
-        access = {},
         donate = {},
         log = { logs += it },
     )
@@ -332,7 +328,6 @@ class SettingsActsTest {
         tree = {},
         grant = { _, _ -> },
         home = {},
-        access = {},
         donate = {},
         settings = { fake.settings },
         scrobbling = { counted },
@@ -411,7 +406,6 @@ class SettingsActsTest {
         tree = {},
         grant = { _, _ -> },
         home = {},
-        access = {},
         donate = {},
         photos = { photos },
         browse = browse,
@@ -455,7 +449,6 @@ class SettingsActsTest {
             tree = {},
             grant = { _, _ -> },
             home = {},
-            access = {},
             donate = {},
             fetch = { fetch },
         )
@@ -542,25 +535,25 @@ class SettingsActsTest {
     }
 
     @Test
-    fun theHomeAndAccessValuesAreReadAgainAtEveryResume() {
+    fun theHomeValuesAreReadAgainAtEveryResume() {
         var reads = 0
         var home = false
         var shown: SettingsFacts? = null
         rule.setContent {
             shown = rememberSettingsFacts {
                 reads++
-                SettingsFacts(home, true, home)
+                SettingsFacts(home, true)
             }
         }
         rule.waitForIdle()
-        assertEquals(SettingsFacts(false, true, false), shown)
+        assertEquals(SettingsFacts(false, true), shown)
         home = true
         val at = reads
         rule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         rule.waitForIdle()
         assertTrue("read again at the resume", reads > at)
-        assertEquals(SettingsFacts(true, true, true), shown)
+        assertEquals(SettingsFacts(true, true), shown)
     }
 
     @Test
@@ -741,7 +734,6 @@ class SettingsActsTest {
             tree = {},
             grant = { _, _ -> },
             home = {},
-            access = {},
             donate = {},
             settings = { st },
             usb = { tapped += it },
@@ -791,7 +783,6 @@ class SettingsActsTest {
         tree = {},
         grant = { _, _ -> },
         home = {},
-        access = {},
         donate = {},
         log = { logs += it },
         rescanPage = { n, link -> pushed += n to link },
@@ -1110,7 +1101,6 @@ class SettingsActsTest {
             tree = {},
             grant = { _, _ -> },
             home = {},
-            access = {},
             donate = {},
             look = { sent += it },
         )
@@ -1150,7 +1140,6 @@ class SettingsActsTest {
             tree = {},
             grant = { _, _ -> },
             home = {},
-            access = {},
             donate = {},
             look = { sent += it },
         )
@@ -1172,7 +1161,6 @@ class SettingsActsTest {
             tree = {},
             grant = { _, _ -> },
             home = {},
-            access = {},
             donate = {},
             look = { prefs.write(it) },
         )
@@ -1196,7 +1184,6 @@ class SettingsActsTest {
             tree = {},
             grant = { _, _ -> },
             home = {},
-            access = {},
             donate = {},
             look = { prefs.write(it) },
         )
@@ -1232,7 +1219,6 @@ class SettingsActsTest {
         tree = {},
         grant = { _, _ -> },
         home = {},
-        access = {},
         donate = {},
         player = { sleeper },
         reopen = { o, sh, pick ->
@@ -1299,7 +1285,6 @@ class SettingsActsTest {
             tree = {},
             grant = { _, _ -> },
             home = {},
-            access = {},
             donate = {},
             reopen = { o, sh, pick ->
                 reopened += Triple(o, sh, pick)
@@ -1384,7 +1369,6 @@ class SettingsActsTest {
         tree = {},
         grant = { _, _ -> },
         home = {},
-        access = {},
         donate = {},
         reopen = { o, sh, pick ->
             reopened += Triple(o, sh, pick)

@@ -144,7 +144,7 @@ class SettingsReviewSheetTest {
     private val info: SettingsInfo by lazy {
         val fake = frozenFake(FakeSet.Unavailable)
         val songs = runBlocking { fake.library.view().page(Listing.Songs, 0, 0).total }
-        SettingsInfo(folders(fake.library.roots.value), false, songs, VERSION, homeHeld = true, homeOffered = true, access = false, madeUp = MADE_OFF)
+        SettingsInfo(folders(fake.library.roots.value), false, songs, VERSION, homeHeld = true, homeOffered = true, madeUp = MADE_OFF)
     }
 
     private class Scene(
@@ -179,7 +179,7 @@ class SettingsReviewSheetTest {
     private val scenes = listOf(
         Scene("library", "the library pivot, LIBRARY FOLDERS focused, then RESCAN LIBRARY, PLAY THROUGH `off` and RESUME `position`", LIB, SettingKey.Folders, "settings-1200-pivot-library", with = modesOn),
         Scene("focus-resume", "the library pivot with RESUME focused: `position`, `restores the queue at power on`", LIB, SettingKey.Resume, "settings-500-focus-resume", with = modesOn),
-        Scene("system", "the system pivot with DEFAULT HOME, NOTIFICATION ACCESS, LISTENBRAINZ, LYRICS ONLINE, MADE UP LIBRARY and ABOUT", SYS, SettingKey.DefaultHome, "settings-1200-pivot-system"),
+        Scene("system", "the system pivot with DEFAULT HOME, LISTENBRAINZ, LYRICS ONLINE, MADE UP LIBRARY and ABOUT", SYS, SettingKey.DefaultHome, "settings-1200-pivot-system"),
         Scene("display", "the display pivot at its defaults: BACKGROUND black on the black ground, ACCENT OFF with its white swatch, CLOCK 24h, BATTERY PERCENT off, STATUS VOLUME off", DIS, SettingKey.Accent, "settings-1200-pivot-display-black-accentoff", look = Look()),
         Scene("display-350", "the display pivot at hue 350: the swatch in the accent over the tinted ground", DIS, SettingKey.Accent, null, look = on350),
         Scene("display-120", "the display pivot at hue 120 with CLOCK 12h, BATTERY PERCENT on and STATUS VOLUME on", DIS, SettingKey.Accent, null, look = REF_LOOK.copy(accentHue = HUE, accentOff = false, clock = Clock.H12, percent = true, volume = true)),
@@ -390,7 +390,7 @@ class SettingsReviewSheetTest {
             "- `blocked-list.png`, `blocked-row.png`: BLOCKED lists each blocked image by artist with its source, or `wrong artist` for a photo marked as another artist's; a row's sheet holds `unblock`; unpaired",
             "- `screens-cache.png`, `clear-cache.png`: CLEAR CACHE reads the fetched photos' size; its ask `clear cache?` gives the count and size, `clear cache` and `keep cache`, the focus on `keep cache`; unpaired",
             "- `pick-unreachable.png`: an offer whose preview will not read closes the loading sheet and toasts `link not reachable` over the artist; unpaired",
-            "- `system.png`: DEFAULT HOME `on` or `off` with `opens on the home button`, not on the Flip build; NOTIFICATION ACCESS `on` or `off` with `shows other apps' music on now playing`; LISTENBRAINZ `off`, the user or `sign in`; LYRICS ONLINE `on` or `off`, no sub; MADE UP LIBRARY `off`, `main` or `huge`, the debug build only; ABOUT with the version",
+            "- `system.png`: DEFAULT HOME `on` or `off` with `opens on the home button`, not on the Flip build; LISTENBRAINZ `off`, the user or `sign in`; LYRICS ONLINE `on` or `off`, no sub; MADE UP LIBRARY `off`, `main` or `huge`, the debug build only; ABOUT with the version",
             "- `output-nodac.png`: OUTPUT first, `android`, `bit perfect` (test builds), `usb direct` (a DAC attached, never on the Flip build); the order OUTPUT, USB DAC, DSD OUTPUT, SAMPLE RATE; USB DAC reads `none`; SAMPLE RATE `auto`, or `auto <rate>` while music plays",
             "- `output-dac.png`, `output-permission.png`, `output-replug.png`, `output-micoff.png`: USB DAC names the DAC, its sub the notes `no permission`, `replug the dac`, `microphone off`, or with no note the line `this dac can record: funeplayer never records, android asks for the microphone to remember the dac`; a tap while the DAC asks runs Android's asks again",
             "- `output-dsd.png`, `dop-warning.png`: DSD OUTPUT `dop` or `pcm` with `DoP skips EQ, crossfeed, tube, width`; the first `dop` pick on a DAC opens the `dsd output` dialog, its last line `tap here to send dsd` sends DSD, back keeps PCM",

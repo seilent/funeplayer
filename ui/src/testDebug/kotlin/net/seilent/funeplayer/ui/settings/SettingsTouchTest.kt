@@ -25,6 +25,7 @@ import net.seilent.funekit.kit.touch.Swipe
 import net.seilent.funekit.kit.touch.Swipes
 import net.seilent.funekit.kit.touch.arbiter
 import net.seilent.funekit.scale
+import net.seilent.funekit.api.ScrobbleView
 import net.seilent.funekit.api.engine.Crossfeed
 import net.seilent.funekit.api.engine.Output
 import net.seilent.funekit.api.engine.ReplayGain
@@ -63,7 +64,7 @@ class SettingsTouchTest {
     private val v1 = Window(V1_W, V1_H, SDK, none, none, none, none, none)
     private val info = SettingsInfo(
         listOf(SettingsFolder("content://a/tree/primary%3AMusic", "Music", true)), false, SONGS, "0.1.0",
-        homeHeld = true, homeOffered = true, access = false, madeUp = MADE_OFF,
+        homeHeld = true, homeOffered = true, madeUp = MADE_OFF,
     )
     private val acts = mutableListOf<SettingsAct>()
     private val taps = mutableListOf<String>()
@@ -223,9 +224,9 @@ class SettingsTouchTest {
 
     @Test
     fun aDragThatScrollsTheFocusedRowOutMovesTheFocus() {
-        page(pivot = SYS)
+        page(pivot = SYS, with = info.copy(scrobble = ScrobbleView(appKey = true)))
         val limit = m.limit(SYS)
-        assertTrue("premise: the system pivot scrolls, limit $limit", limit > 0)
+        assertTrue("premise: the system pivot with LAST.FM scrolls, limit $limit", limit > 0)
         assertTrue("premise: row 0 leaves the view at the end", m.tops(SYS)[0] < limit)
         assertEquals(0, m.focusRow(SYS))
         val y = rowY(SYS, 0)

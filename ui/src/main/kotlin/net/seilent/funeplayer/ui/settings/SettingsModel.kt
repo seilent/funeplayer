@@ -167,7 +167,6 @@ data class SettingsInfo(
     val version: String = "",
     val homeHeld: Boolean = false,
     val homeOffered: Boolean = false,
-    val access: Boolean = false,
     val output: Format? = null,
     val outputs: Outputs = Outputs(),
     val sound: Sound? = null,
@@ -213,7 +212,6 @@ enum class SettingKey {
     Folders,
     Rescan,
     DefaultHome,
-    NotificationAccess,
     LastFm,
     ListenBrainz,
     LyricsOnline,
@@ -269,8 +267,6 @@ sealed interface SettingsAct {
     data object Rebuild : SettingsAct
 
     data object HomeRole : SettingsAct
-
-    data object NotificationAccess : SettingsAct
 
     data object Donate : SettingsAct
 
@@ -500,7 +496,6 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
     val sc = info.scrobble
     val system = listOfNotNull(
         if (info.homeOffered) SettingRow(SettingKey.DefaultHome.name, "default home", toggle(info.homeHeld), SettingKind.Action, "opens on the home button", shows = listOf(ON, OFF)) else null,
-        SettingRow(SettingKey.NotificationAccess.name, "notification access", toggle(info.access), SettingKind.Action, "shows other apps' music on now playing", shows = listOf(ON, OFF)),
         if (sc.appKey) scrobbleRow(SettingKey.LastFm, "last.fm", sc.lastFm, sc.lastFmUser, sc.lastFmNote) else null,
         scrobbleRow(SettingKey.ListenBrainz, "listenbrainz", sc.listenBrainz, sc.listenBrainzUser, sc.listenBrainzNote),
         choice(SettingKey.LyricsOnline, "lyrics online", FETCH_WORDS, if (info.lyrics) 1 else 0),
@@ -516,7 +511,6 @@ fun actOf(row: SettingRow): SettingsAct? = when (val key = SettingKey.valueOf(ro
     SettingKey.Folders -> SettingsAct.Folders
     SettingKey.Rescan -> SettingsAct.Rescan
     SettingKey.DefaultHome -> SettingsAct.HomeRole
-    SettingKey.NotificationAccess -> SettingsAct.NotificationAccess
     SettingKey.About -> SettingsAct.About
     SettingKey.UsbDac -> SettingsAct.UsbAsk
     SettingKey.Eq -> SettingsAct.OpenEq

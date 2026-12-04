@@ -42,7 +42,6 @@ class PlayerRowsTest {
             tree = {},
             grant = { _, _ -> },
             home = {},
-            access = {},
             donate = {},
             settings = { settings },
             usb = usb,

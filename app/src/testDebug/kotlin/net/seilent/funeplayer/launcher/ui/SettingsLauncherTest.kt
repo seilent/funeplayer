@@ -125,7 +125,7 @@ class SettingsLauncherTest {
     private val page = scale(window, Nav.None, Surface.Page)
     private val info = SettingsInfo(
         listOf(SettingsFolder("content://a/tree/primary%3AMusic", "Music", true)), false, SONGS, "0.1.0",
-        homeHeld = true, homeOffered = true, access = false, madeUp = MADE_OFF,
+        homeHeld = true, homeOffered = true, madeUp = MADE_OFF,
     )
     private val apps by lazy { Apps(RuntimeEnvironment.getApplication(), Handler(Looper.getMainLooper())) }
 

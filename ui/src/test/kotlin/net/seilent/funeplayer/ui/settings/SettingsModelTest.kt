@@ -41,7 +41,7 @@ import org.junit.Test
 class SettingsModelTest {
     private val a = SettingsFolder("content://a/tree/primary%3AMusic", "Music", true)
     private val b = SettingsFolder("content://a/tree/ABCD-1234%3ASongs", "Songs", false)
-    private val full = SettingsInfo(listOf(a, b), false, 1293, "0.1.0", homeHeld = true, homeOffered = true, access = false, madeUp = MADE_OFF)
+    private val full = SettingsInfo(listOf(a, b), false, 1293, "0.1.0", homeHeld = true, homeOffered = true, madeUp = MADE_OFF)
 
     private fun keys(info: SettingsInfo, pivot: String) = settingRows(info).first { it.name == pivot }.rows.map { SettingKey.valueOf(it.key) }
 
@@ -58,7 +58,7 @@ class SettingsModelTest {
         assertEquals(listOf(SettingKey.Saver, SettingKey.Quickplay, SettingKey.ArtistPhoto, SettingKey.ArtCredits), keys(full, SCREENS))
         assertEquals(listOf(SettingKey.OnWhileCharging, SettingKey.OnWhilePlaying), keys(full, POWER))
         assertEquals(
-            listOf(SettingKey.DefaultHome, SettingKey.NotificationAccess, SettingKey.ListenBrainz, SettingKey.LyricsOnline, SettingKey.MadeUp, SettingKey.About),
+            listOf(SettingKey.DefaultHome, SettingKey.ListenBrainz, SettingKey.LyricsOnline, SettingKey.MadeUp, SettingKey.About),
             keys(full, SYSTEM),
         )
         assertEquals(listOf(OUTPUT, EFFECTS, LIBRARY, DISPLAY, SCREENS, POWER, SYSTEM), settingRows(full.copy(sound = SOUND)).map { it.name })
@@ -546,7 +546,7 @@ class SettingsModelTest {
     fun aRestoreBeforeTheInfoFocusesTheSavedRowOnceTheRealRowsArrive() {
         val m = model(SHORT)
         m.switchTo(SYS, 10L)
-        m.down(4, 20L)
+        m.down(3, 20L)
         val saved = m.state()
         val back = SettingsModel(2L, SettingsId(SETTINGS))
         back.pivots = settingRows(SettingsInfo())
@@ -554,13 +554,13 @@ class SettingsModelTest {
         back.view = SHORT
         back.scale(1f)
         back.restoreState(saved)
-        assertEquals("premise: the default info has no DEFAULT HOME and no MADE UP LIBRARY row, and has LISTENBRAINZ", 4, back.rows(SYS).size)
+        assertEquals("premise: the default info has no DEFAULT HOME and no MADE UP LIBRARY row, and has LISTENBRAINZ", 3, back.rows(SYS).size)
         back.pivots = settingRows(full)
         assertEquals(SYS, back.pivot)
-        assertEquals(SettingKey.MadeUp.name, back.rows(SYS)[4].key)
-        assertEquals(4, back.pane(SYS).focus.row)
-        assertEquals(Tok.type_settingsItem_alpha, back.look(SYS, 4, LATER).title, EPS)
-        assertEquals(Tok.type_settingsItem_alphaDim, back.look(SYS, 3, LATER).title, EPS)
+        assertEquals(SettingKey.MadeUp.name, back.rows(SYS)[3].key)
+        assertEquals(3, back.pane(SYS).focus.row)
+        assertEquals(Tok.type_settingsItem_alpha, back.look(SYS, 3, LATER).title, EPS)
+        assertEquals(Tok.type_settingsItem_alphaDim, back.look(SYS, 2, LATER).title, EPS)
     }
 
     @Test
@@ -645,8 +645,8 @@ class SettingsModelTest {
     fun aTapScrollsItsRowIntoViewAndReturnsItsAct() {
         val m = model()
         m.switchTo(SYS, 0L)
-        assertEquals(SettingsAct.About, m.tap(5, 0L)?.let(::actOf))
-        assertEquals(5 * PITCH + PITCH - VIEW, m.aim)
+        assertEquals(SettingsAct.About, m.tap(4, 0L)?.let(::actOf))
+        assertEquals(4 * PITCH + PITCH - VIEW, m.aim)
         assertEquals(1, m.aimAt)
         assertEquals(SettingsAct.HomeRole, m.tap(0, 0L)?.let(::actOf))
     }
@@ -907,7 +907,7 @@ class SettingsModelTest {
         assertTrue(has(full, SettingKey.ListenBrainz))
         val keyed = full.copy(scrobble = ScrobbleView(appKey = true))
         assertEquals(
-            listOf(SettingKey.DefaultHome, SettingKey.NotificationAccess, SettingKey.LastFm, SettingKey.ListenBrainz, SettingKey.LyricsOnline, SettingKey.MadeUp, SettingKey.About),
+            listOf(SettingKey.DefaultHome, SettingKey.LastFm, SettingKey.ListenBrainz, SettingKey.LyricsOnline, SettingKey.MadeUp, SettingKey.About),
             keys(keyed, SYSTEM),
         )
         assertEquals("off", value(keyed, SettingKey.LastFm))
@@ -933,7 +933,7 @@ class SettingsModelTest {
     fun twoSourcesShowARowEachInOrderWithTheirMoves() {
         val two = full.copy(sources = listOf("netease" to true, "lrclib" to false))
         assertEquals(
-            listOf(SettingKey.DefaultHome, SettingKey.NotificationAccess, SettingKey.ListenBrainz, SettingKey.LyricsOnline, SettingKey.LyricsSource1, SettingKey.LyricsSource2, SettingKey.MadeUp, SettingKey.About),
+            listOf(SettingKey.DefaultHome, SettingKey.ListenBrainz, SettingKey.LyricsOnline, SettingKey.LyricsSource1, SettingKey.LyricsSource2, SettingKey.MadeUp, SettingKey.About),
             keys(two, SYSTEM),
         )
         val first = row(two, SettingKey.LyricsSource1)
@@ -1013,32 +1013,32 @@ class SettingsModelTest {
         assertEquals("a lift a gutter or less past the content top lifts the row to it", 300, settingsLift(t, h, 3, 0, 50, 130, LIFT_GUTTER))
         val m = model()
         m.switchTo(SYS, 0L)
-        m.down(5, 0L)
+        m.down(4, 0L)
         m.cancel(0L)
         m.edit(SettingKey.About.name, true)
-        assertTrue(m.look(SYS, 5, LATER).edit)
-        assertEquals(1f, m.look(SYS, 5, LATER).value, EPS)
-        assertTrue("premise: the lift passes the list end", 4 * PITCH > m.base(SYS))
+        assertTrue(m.look(SYS, 4, LATER).edit)
+        assertEquals(1f, m.look(SYS, 4, LATER).value, EPS)
+        assertTrue("premise: the lift passes the list end", 3 * PITCH > m.base(SYS))
         assertTrue(m.lift(0, PITCH * 2))
-        assertEquals("lower_bound of tops at 172 is row 4", 4 * PITCH, m.aim)
-        assertEquals("the reach raises the limit past the list end", 4 * PITCH, m.limit(SYS))
-        assertEquals("the pad spans the reach past the content", 4 * PITCH + VIEW - m.content(SYS), m.pad(SYS))
+        assertEquals("lower_bound of tops at 129 is row 3", 3 * PITCH, m.aim)
+        assertEquals("the reach raises the limit past the list end", 3 * PITCH, m.limit(SYS))
+        assertEquals("the pad spans the reach past the content", 3 * PITCH + VIEW - m.content(SYS), m.pad(SYS))
         m.drop(Tok.motion_scroll)
         assertEquals("the drop returns to the list end, as Scroll::drop", m.base(SYS), m.aim)
         assertEquals("the drop takes Decel", Curves.decel, m.aimCurve)
-        assertEquals(4 * PITCH, m.pane(SYS).reach)
+        assertEquals(3 * PITCH, m.pane(SYS).reach)
         m.aimEnded(m.aimAt)
         assertEquals("the reach goes once the drop ends", 0, m.pane(SYS).reach)
         assertEquals(m.base(SYS), m.limit(SYS))
         m.endEdit()
-        assertFalse(m.look(SYS, 5, LATER).edit)
+        assertFalse(m.look(SYS, 4, LATER).edit)
     }
 
     @Test
     fun theAimKindFollowsTheLiftTheDropAndEveryEnd() {
         val m = model()
         m.switchTo(SYS, 0L)
-        m.down(5, 0L)
+        m.down(4, 0L)
         m.cancel(0L)
         m.edit(SettingKey.About.name, true)
         assertEquals(AimKind.None, m.aimKind)
