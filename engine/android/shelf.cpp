@@ -48,6 +48,11 @@ constexpr char kTreesDir[] = "trees";
 constexpr size_t kListCap = 1u << 20;
 constexpr char kListUnread[] = "playlist unreadable";
 
+std::string over_cap()
+{
+    return "over the " + std::to_string(kPictureCap >> 20) + " MiB picture cap";
+}
+
 fd::TreeRes res_of(int err)
 {
     return fd::TreeRes{fd::tree_class(err), err};
@@ -2897,6 +2902,14 @@ bool Shelf::art(uint32_t gen, const w::ArtRef& ref, int max_side, ArtFd& out)
         return true;
     const fd::LibTrack& tr = v->snap().track(t);
     std::string path = v->tree() + "/" + rel;
+    auto serve = [&](ArtFd pic, const std::string& key, const std::string& from) {
+        std::string why;
+        out = fit(pic, key, max_side, why);
+        if (!why.empty())
+            fd::log_info("funeplayer: art %lld at %d px from %s: %s\n", static_cast<long long>(ref.track), max_side,
+                         from.c_str(), why.c_str());
+        return true;
+    };
     if (!ref.embedded) {
         w::Opt<w::ArtRef> own = tr.album < v->snap().albums() ? v->art_of_album(tr.album) : w::Opt<w::ArtRef>{};
         if (!own.on || own.v.embedded || own.v.name != ref.name || !cover_name(ref.name))
@@ -2910,8 +2923,7 @@ bool Shelf::art(uint32_t gen, const w::ArtRef& ref, int max_side, ArtFd& out)
             ::close(f);
             return true;
         }
-        out = fit(ArtFd{f, 0, int64_t(sb.st_size)}, art_key(cover, 0, int64_t(sb.st_size), sb), max_side);
-        return true;
+        return serve(ArtFd{f, 0, int64_t(sb.st_size)}, art_key(cover, 0, int64_t(sb.st_size), sb), cover);
     }
     bool own = tr.art_kind && uint64_t(ref.offset) == tr.art_off && uint64_t(ref.length) == tr.art_len;
     bool album = false;
@@ -2942,8 +2954,7 @@ bool Shelf::art(uint32_t gen, const w::ArtRef& ref, int max_side, ArtFd& out)
         if (pic.fd < 0)
             return true;
     }
-    out = fit(pic, key, max_side);
-    return true;
+    return serve(pic, key, path);
 }
 
 bool Shelf::photo_artists(uint32_t gen, bool by_track, int64_t track, const std::string& text, w::PhotoArtists& out)
@@ -3105,16 +3116,21 @@ PhotoRes Shelf::photo(const std::string& id, uint32_t crc, int w, int h, ArtFd& 
     return res;
 }
 
-ArtFd Shelf::fit(ArtFd pic, const std::string& key, int max_side)
+ArtFd Shelf::fit(ArtFd pic, const std::string& key, int max_side, std::string& why)
 {
+    why.clear();
     bool whole = pic.length >= 0 && pic.length <= int64_t(kPictureCap);
     auto none = [&pic]() {
         ::close(pic.fd);
         return ArtFd{};
     };
     int w = 0, h = 0;
-    if (max_side <= 0 || !c_.scale)
-        return whole ? pic : none();
+    if (max_side <= 0 || !c_.scale) {
+        if (whole)
+            return pic;
+        why = over_cap();
+        return none();
+    }
     if (whole && picture_size(pic.fd, pic.offset, pic.length, w, h) && std::min(w, h) <= max_side)
         return pic;
     std::string k = key.empty() ? std::string() : key + "\n" + std::to_string(max_side) + "\nbox";
@@ -3150,7 +3166,13 @@ ArtFd Shelf::fit(ArtFd pic, const std::string& key, int max_side)
         ::close(pic.fd);
         return s;
     }
-    return (r == Scaled::Fits || r == Scaled::Copy) && whole ? pic : none();
+    if (r == Scaled::Fits && whole)
+        return pic;
+    why = r == Scaled::Fits          ? over_cap()
+          : r == Scaled::Undecodable ? "does not decode"
+          : r == Scaled::Failed      ? "scale failed"
+                                     : "copy not served";
+    return none();
 }
 
 std::string ArtFiles::name_of(const std::string& key) const

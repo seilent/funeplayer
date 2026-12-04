@@ -371,7 +371,7 @@ private:
     std::string store_key(const View& v, uint32_t t, const std::string& rel) const;
     std::shared_ptr<const Live> shared() const;
     PhotoRes stale_photo(const CardId& c, const std::string& id);
-    ArtFd fit(ArtFd pic, const std::string& key, int max_side);
+    ArtFd fit(ArtFd pic, const std::string& key, int max_side, std::string& why);
     PhotoRes refuse_photo(const CardId& c, const std::string& id, uint32_t crc, PhotoRes res, bool& marked);
     void set_undecodable(const std::string& id);
     void card_moved();

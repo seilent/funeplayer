@@ -244,7 +244,8 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
         override fun safRelease() = tree.release()
 
-        override fun scale(fd: Int, offset: Long, length: Long, side: Int): ByteArray? = ArtScale.copy(ParcelFileDescriptor.fromFd(fd), offset, length, side)
+        override fun scale(fd: Int, offset: Long, length: Long, side: Int): ByteArray? =
+            runCatching { ArtScale.copy(ParcelFileDescriptor.fromFd(fd), offset, length, side) }.onFailure { Log.i(LOG, "art scale: $it") }.getOrThrow()
 
         override fun photoCard(fd: Int, size: Long, crc: Long, fx: Int, fy: Int, w: Int, h: Int, whole: Boolean): ByteArray {
             val was = Process.getThreadPriority(Process.myTid())
