@@ -49,8 +49,6 @@ import net.seilent.funekit.screens.host.FAV_REMOVED
 import net.seilent.funekit.screens.music.nowplaying.NowPlayingModel
 import net.seilent.funekit.screens.music.nowplaying.NpMeasure
 import net.seilent.funekit.screens.music.nowplaying.NpShown
-import net.seilent.funekit.screens.music.nowplaying.PhoneRepeat
-import net.seilent.funekit.screens.music.nowplaying.PhoneTrack
 import net.seilent.funekit.screens.music.nowplaying.npFrame
 import net.seilent.funekit.screens.music.nowplaying.npPage
 import net.seilent.funekit.screens.music.nowplaying.npTimes
@@ -213,21 +211,12 @@ class NowPlayingSheetTest {
             val gap = barTop - (g.ringCy - (g.ringD shr 1) + g.ringD)
             val where = if (gap >= 0) "$gap px above Android's buttons" else "${-gap} px over Android's buttons"
             val bmp = sc.draw(dev) {
-                drawPage(h, false)
+                drawPage(h)
                 buttons(dev, barTop)
             }
             sc.render.tile(FOLDER, "${dev.id}-navshort-$opt", dev.label, listOf("($opt) $words (centre ${g.ringCy} px), $where", BUTTONS_LABEL.format(barTop, dev.h)), bmp, emptyList(), h.s.stdPpu, null)
         }
         sc.render.write(Sheet(FOLDER, "navshort", listOf(NAVSHORT_TITLE), tiles))
-    }
-
-    @Test
-    fun phoneSessionFallback() {
-        val tiles = listOf(sc.r1 to Nav.None, sc.a105 to Nav.None, Phones.p2160 to Nav.Gesture).map { (dev, nav) ->
-            val h = phoneShot(dev, nav)
-            sc.render.tile(FOLDER, "${dev.id}-phone", dev.label, listOf(PHONE_NOTE), sc.draw(dev) { drawPage(h, true) }, emptyList(), h.s.stdPpu, null)
-        }
-        sc.render.write(Sheet(FOLDER, "phone", listOf(PHONE_TITLE, PHONE_RINGS), tiles))
     }
 
     @Test
@@ -238,33 +227,20 @@ class NowPlayingSheetTest {
             "- `nowplaying.png`: now playing on the R1 and A105 at rest, four album steps in and with the nav bar, beside funeOS by the gate.",
             "- `fav.png`: the heart ring after a tap and after a second tap four seconds later that turns it off, beside funeOS by the gate.",
             "- `navshort.png`: now playing on a phone with Android's 3 buttons (the flat band at the bottom is where the buttons sit). (c1) moves the rings above the buttons and shows the coming up lines they clear, (a) keeps them where the units put them, under the buttons. (c1) is built.",
-            "- `phone.png`: now playing while another app plays (Radio App, no cover). Only play and pause is lit, shuffle and repeat stay dim, and no track count shows.",
         ))
     }
 
-    private fun DrawScope.drawPage(h: Shot, variant: Boolean) {
+    private fun DrawScope.drawPage(h: Shot) {
         val measure = NpMeasure(h.g, sc.measurer, sc.fonts, sc.density, sc.covers)
         val at = h.at
-        val ink = measure.ink(h.m.shownAt(at), variant)
+        val ink = measure.ink(h.m.shownAt(at), false)
         val time = measure.time(npTimes(h.g, h.m, at, 0L))
         val f = npFrame(h.m, h.g, at, false)
-        npPage(h.g, f, ink, time, null, status(h.s), sc.accent, false, variant, null)
+        npPage(h.g, f, ink, time, null, status(h.s), sc.accent, false, false, null)
     }
 
     private fun DrawScope.buttons(dev: Dev, top: Int) {
         drawRect(Color(argb(Tok.accent_h120, Tok.alpha_full)), Offset(0f, top.toFloat()), Size(dev.w.toFloat(), (dev.h - top).toFloat()))
-    }
-
-    private fun phoneShot(dev: Dev, nav: Nav): Shot {
-        val s = npScale(dev, nav)
-        val g = NpLayout(s)
-        val m = NowPlayingModel()
-        val open = KNOBS_AT + KNOB + OPEN_AFTER
-        val p = PhoneTrack(PHONE_APP, PHONE_TITLE_TEXT, PHONE_ARTIST, PHONE_ALBUM, true, false, PHONE_DURATION, PHONE_POSITION, 0L, 1f, false, PhoneRepeat.Off, 0, 0, null)
-        m.feed(p)
-        m.sync(NpShown.of(p), open)
-        m.resetFocus(open)
-        return Shot(dev, s, g, m, open + SHOT, open)
     }
 
     private companion object {
@@ -286,15 +262,6 @@ class NowPlayingSheetTest {
         const val NAVSHORT_TITLE = "Now playing on a phone with Android's 3 buttons: (c1) built, the rings above Android's buttons"
         const val NAV_KEPT = "funeplayer keeps the rings above Android's buttons, funeOS draws them under its on demand nav strip"
         const val BUTTONS_LABEL = "Android's buttons: the flat band, y %d to %d px"
-        const val PHONE_TITLE = "When another app plays: only play and pause work here (that app gives no shuffle or repeat)"
-        const val PHONE_RINGS = "The first ring is play and pause, lit; shuffle and repeat stay dim and take no tap; no track count shows."
-        const val PHONE_NOTE = "Radio App playing, no cover from the app, so the art place shows the Bluetooth sign as on the units"
-        const val PHONE_APP = "Radio App"
-        const val PHONE_TITLE_TEXT = "Morning Show"
-        const val PHONE_ARTIST = "City Radio"
-        const val PHONE_ALBUM = "Live"
-        const val PHONE_DURATION = 240_000L
-        const val PHONE_POSITION = 72_500L
         const val RESIDUAL = "now playing shows only its back ring, art, bar, rings, mark and text lines on the plain ground, so every funeOS mark outside them is a difference"
     }
 }

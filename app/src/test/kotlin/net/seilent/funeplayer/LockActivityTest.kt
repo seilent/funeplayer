@@ -1,11 +1,8 @@
 package net.seilent.funeplayer
 
 import android.app.Activity
-import android.app.NotificationManager
 import android.content.Intent
 import android.media.AudioManager
-import android.media.session.MediaSession
-import android.media.session.MediaSessionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
@@ -13,7 +10,6 @@ import android.os.PowerManager
 import android.view.KeyEvent
 import android.view.View
 import net.seilent.funeplayer.launcher.Prefs
-import net.seilent.funeplayer.nowplaying.NowPlaying
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -85,7 +81,6 @@ class LockActivityTest {
 
     private fun noTrack() {
         assertNull(PlayerLink.music(app).player.state.value.track)
-        assertTrue(NowPlaying.sessions.value.isEmpty())
     }
 
     private fun shown(): ActivityController<LockActivity> {
@@ -359,22 +354,6 @@ class LockActivityTest {
         assertEquals("", a.clock())
         Prefs.of(app).write(mapOf("clock" to "24h"))
         assertNotEquals("", a.clock())
-    }
-
-    @Test
-    fun theStartStartsNowPlaying() {
-        NowPlaying.stop()
-        shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationListenerAccessGranted(NowPlaying.component(app), true)
-        val session = MediaSession(app, "lock")
-        shadowOf(app.getSystemService(MediaSessionManager::class.java)).addController(session.controller)
-        try {
-            secure()
-            built().create().start()
-            assertEquals(1, NowPlaying.sessions.value.size)
-        } finally {
-            NowPlaying.stop()
-            session.release()
-        }
     }
 
     private companion object {

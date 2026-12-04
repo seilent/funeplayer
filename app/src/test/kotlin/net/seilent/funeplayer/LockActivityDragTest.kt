@@ -7,7 +7,6 @@ import android.view.MotionEvent
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import net.seilent.funeplayer.launcher.Prefs
-import net.seilent.funeplayer.nowplaying.NowPlaying
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -73,7 +72,6 @@ class LockActivityDragTest {
         val c = Robolectric.buildActivity(LockActivity::class.java, intent()).setup()
         step(SETTLE)
         assertNull(PlayerLink.music(app).player.state.value.track)
-        assertTrue(NowPlaying.sessions.value.isEmpty())
         return c
     }
 

@@ -18,10 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import net.seilent.funekit.api.Anchor
 import net.seilent.funekit.api.PlayerState
-import net.seilent.funekit.screens.host.PhoneSession
 import net.seilent.funekit.screens.music.nowplaying.NpPicture
-import net.seilent.funekit.screens.music.nowplaying.PhoneRepeat
-import net.seilent.funekit.screens.music.nowplaying.PhoneTrack
 import net.seilent.funeplayer.client.Photos
 import net.seilent.funeplayer.wire.Answer
 import net.seilent.funeplayer.wire.ArtRow
@@ -128,7 +125,6 @@ class ArtistBackdropTest {
 
     private val owner = Owner()
     private val player = MutableStateFlow(PlayerState(track = 7, playing = true))
-    private val phone = MutableStateFlow<PhoneSession?>(null)
 
     @Before
     fun main() = Dispatchers.setMain(StandardTestDispatcher())
@@ -141,15 +137,12 @@ class ArtistBackdropTest {
         return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
     }
 
-    private fun session(artist: String, title: String) =
-        PhoneSession(PhoneTrack("Music", title, artist, "", true, false, 0, 0, 0, 1f, false, PhoneRepeat.Off, 0, 0, null), {}, skip = {})
-
     private fun TestScope.start(state: Lifecycle.State = Lifecycle.State.STARTED, w: Int = W, h: Int = H): Run {
         owner.registry.currentState = state
         val photos = FakePhotos(jpeg())
         val inputs = MutableStateFlow(BackdropInputs(photos, player, w, h, false))
         val work = StandardTestDispatcher(testScheduler)
-        val photo = artistBackdrop(owner.lifecycle, backgroundScope, inputs, phone, {}, work)
+        val photo = artistBackdrop(owner.lifecycle, backgroundScope, inputs, {}, work)
         runCurrent()
         return Run(photos, inputs, photo)
     }
@@ -197,15 +190,6 @@ class ArtistBackdropTest {
     }
 
     @Test
-    fun aPlayingPhoneSessionOverAPausedPlayerAsksItsArtist() = runTest {
-        player.value = PlayerState(track = 5, playing = false)
-        phone.value = session("Mika", "Song")
-        val r = start()
-        assertEquals(listOf<Photos.Ask>(Photos.Ask.Artist("Mika")), r.photos.refs)
-        assertNotNull(r.shown.value)
-    }
-
-    @Test
     fun aSizeChangeDuringAnAskAsksAtTheNewSizeOnly() = runTest {
         val gate = CompletableDeferred<Unit>()
         val r = start()
@@ -229,24 +213,6 @@ class ArtistBackdropTest {
         runCurrent()
         assertEquals(1, r.photos.refs.size)
         assertNotNull(r.shown.value)
-    }
-
-    @Test
-    fun aPhoneArtistGoneWithTheSameTitleHoldsTheShownPhoto() = runTest {
-        player.value = PlayerState()
-        phone.value = session("Mika", "Song")
-        val r = start()
-        val p = r.shown.value
-        assertNotNull(p)
-        phone.value = session("", "Song")
-        runCurrent()
-        phone.value = session("", "")
-        runCurrent()
-        assertEquals(1, r.photos.refs.size)
-        assertSame(p, r.shown.value)
-        phone.value = session("", "Other")
-        runCurrent()
-        assertNull(r.shown.value)
     }
 
     @Test

@@ -78,7 +78,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -162,12 +161,9 @@ import net.seilent.funeplayer.client.Scans
 import net.seilent.funeplayer.launcher.AppEntry
 import net.seilent.funeplayer.launcher.AppRow
 import net.seilent.funeplayer.launcher.Apps
-import net.seilent.funeplayer.launcher.PhoneFetch
-import net.seilent.funeplayer.launcher.PhoneKey
 import net.seilent.funeplayer.launcher.AudioVolume
 import net.seilent.funeplayer.launcher.Prefs
 import net.seilent.funeplayer.madeUp
-import net.seilent.funeplayer.nowplaying.NowPlaying
 import net.seilent.funeplayer.settings.PlayerRows
 import net.seilent.funeplayer.settings.SettingsActs
 import net.seilent.funeplayer.settings.UsbAsker
@@ -208,7 +204,6 @@ import net.seilent.funeplayer.ui.music.VolumeSource
 import net.seilent.funekit.screens.music.nowplaying.NpPicture
 import net.seilent.funekit.screens.music.nowplaying.NpSplit
 import net.seilent.funekit.screens.music.nowplaying.OffsetEdit
-import net.seilent.funekit.screens.music.nowplaying.PhoneLyrics
 import net.seilent.funekit.screens.music.overlay.SheetDelete
 import net.seilent.funekit.screens.music.overlay.SheetTarget
 import net.seilent.funekit.screens.music.pivotBy
@@ -679,14 +674,12 @@ internal fun LauncherPages(
     val source = remember(safe) { if (safe) null else quickplay(scope) }
     val musicSource by produceState<MusicSource?>(null, music, safe) { value = if (safe) null else music?.invoke() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val phone = remember(context, lifecycle) { phoneSessions(context, lifecycle, scope) }
     val photoSource by produceState<Photos?>(null, photos, safe) { value = if (safe) null else photos?.invoke() }
     val deleteSource by produceState<Deletes?>(null, deletes, safe) { value = if (safe) null else deletes?.invoke() }
     val scanSource by produceState<Scans?>(null, scans, safe) { value = if (safe) null else scans?.invoke() }
     val fetchSource by produceState<LyricFetch?>(null, lyricFetch, safe) { value = if (safe) null else lyricFetch?.invoke() }
-    val npShown = remember { MutableStateFlow(false) }
     val backdropIn = remember { MutableStateFlow(BackdropInputs(null, null, 0, 0, safe)) }
-    val artistPhoto = remember(context, lifecycle) { artistBackdrop(lifecycle, scope, backdropIn, phone, ::launcherLog) }
+    val artistPhoto = remember(context, lifecycle) { artistBackdrop(lifecycle, scope, backdropIn, ::launcherLog) }
     SideEffect { backdropIn.value = BackdropInputs(photoSource, musicSource?.player?.state, npScale.widthPx, npScale.heightPx, safe) }
 
     val keys = remember(safe, cover) { homeKeys(safe, cover) }
@@ -764,18 +757,6 @@ internal fun LauncherPages(
         eqSave.launch(name)
     }
     val hosts = remember { arrayOfNulls<MusicHost<Screen>>(1) }
-    val phoneFetch = remember(fetchSource) { fetchSource?.let { PhoneFetch(it, { np.phone }, npShown, { a -> hosts[0]?.typed(a) != null }, ::launcherLog) } }
-    DisposableEffect(phoneFetch) { onDispose { phoneFetch?.shutdown() } }
-    LaunchedEffect(phoneFetch, musicSource) {
-        val f = phoneFetch ?: return@LaunchedEffect
-        val online = fetchSource?.online ?: return@LaunchedEffect
-        val sources = fetchSource?.sources ?: return@LaunchedEffect
-        launch { snapshotFlow { np.phone.let { PhoneKey.of(it) to it?.durationMs } }.collect { f.kit.poke() } }
-        launch { npShown.collect { f.kit.poke() } }
-        launch { musicSource?.lyrics?.fetch?.collect { if (it) f.phone.sources(null) } }
-        launch { sources.drop(1).collect { s -> f.phone.sources(s.firstOrNull { !it.second }?.first) } }
-        online.drop(1).collect { f.phone.retry() }
-    }
     val eqPage = remember {
         val rows = EngineEq(false, { musicSource?.eq }, eqView, eqRun, {
             eqAsker = false
@@ -878,7 +859,7 @@ internal fun LauncherPages(
 
         override fun artPick(s: Screen): ArtPickScreen? = (s as? Screen.ArtPick)?.let { p -> ArtPickScreen(p.entry, p.views) { n, w -> pickArt[0]?.invoke(p, n, w) } }
 
-        override val phone: StateFlow<PhoneSession?> = phone
+        override val phone: StateFlow<PhoneSession?> = noPhone
 
         override val backdrop: StateFlow<NpPicture?> = artistPhoto.picture
 
@@ -896,8 +877,6 @@ internal fun LauncherPages(
 
         override fun offset(track: Long): OffsetEdit =
             LyricsOffset(track, np.lyrics.offsetMs, { t, ms -> offsetWant.trySend(t to ms) }) { hosts[0]?.typed(it) != null }
-
-        override val phoneLyrics: PhoneLyrics? = phoneFetch?.kit
 
         override suspend fun sheetDelete(t: SheetTarget): SheetDelete? = deleteSource?.let { sheetDeleteOf(t, it) }
 
@@ -1188,7 +1167,6 @@ internal fun LauncherPages(
     val npDest = npDestination(stack, musicHost.opened)
     SideEffect {
         onNpTop(npDest)
-        npShown.value = npDest
     }
     val homePan = remember(stack, homeState) { homeState.homePan(stack) }
     val heldTarget by rememberUpdatedState { o: Offset, at: Long ->

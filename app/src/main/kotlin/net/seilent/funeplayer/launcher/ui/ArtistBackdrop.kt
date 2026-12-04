@@ -20,18 +20,14 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import net.seilent.funekit.api.PlayerState
 import net.seilent.funekit.kit.art.configFor
-import net.seilent.funekit.screens.host.PhoneSession
-import net.seilent.funekit.screens.music.nowplaying.NpFeed
 import net.seilent.funekit.screens.music.nowplaying.NpPicture
-import net.seilent.funekit.screens.music.nowplaying.PhoneTrack
-import net.seilent.funekit.screens.music.nowplaying.Variant
 import net.seilent.funeplayer.client.Photos
 import net.seilent.funeplayer.wire.PhotoRef
 import kotlin.coroutines.CoroutineContext
 
 data class BackdropInputs(val photos: Photos?, val player: StateFlow<PlayerState>?, val w: Int, val h: Int, val safe: Boolean)
 
-private data class Want(val photos: Photos, val ask: Photos.Ask, val title: String, val w: Int, val h: Int, val revision: Long)
+private data class Want(val photos: Photos, val ask: Photos.Ask, val w: Int, val h: Int, val revision: Long)
 
 private class Drawn(val ref: PhotoRef, val w: Int, val h: Int, val picture: NpPicture)
 
@@ -46,28 +42,18 @@ fun artistBackdrop(
     lifecycle: Lifecycle,
     scope: CoroutineScope,
     inputs: StateFlow<BackdropInputs>,
-    phone: StateFlow<PhoneSession?>,
     log: (String) -> Unit,
     work: CoroutineContext = Dispatchers.Default,
 ): ArtistPhoto {
     var last: Want? = null
     var shown: Drawn? = null
 
-    fun want(i: BackdropInputs, photos: Photos, s: PlayerState, p: PhoneTrack?, on: Boolean, revision: Long): Want? {
+    fun want(i: BackdropInputs, photos: Photos, s: PlayerState, on: Boolean, revision: Long): Want? {
         if (!on) {
             last = null
             return null
         }
-        val w = when (val feed = Variant.pick(s, p)) {
-            is NpFeed.Own -> feed.state.track?.let { Want(photos, Photos.Ask.Track(it), "", i.w, i.h, revision) }
-            is NpFeed.Phone -> {
-                val t = feed.track
-                val held = last?.takeIf { it.ask is Photos.Ask.Artist }
-                if (t.artist.isEmpty() && held != null && (t.title.isEmpty() || t.title == held.title)) return held
-                t.artist.takeIf { it.isNotEmpty() }?.let { Want(photos, Photos.Ask.Artist(it), t.title, i.w, i.h, revision) }
-            }
-            null -> null
-        }
+        val w = s.track?.let { Want(photos, Photos.Ask.Track(it), i.w, i.h, revision) }
         last = w
         return w
     }
@@ -112,7 +98,7 @@ fun artistBackdrop(
         if (photos == null || player == null || i.safe || i.w <= 0 || i.h <= 0) {
             flowOf(null)
         } else {
-            combine(player, phone, photos.on, photos.revision) { s, p, on, rev -> want(i, photos, s, p?.track, on, rev) }
+            combine(player, photos.on, photos.revision) { s, on, rev -> want(i, photos, s, on, rev) }
         }
     }.flowWithLifecycle(lifecycle, Lifecycle.State.STARTED).distinctUntilChanged().mapLatest { picture(it) }
         .stateIn(scope, SharingStarted.Eagerly, null)

@@ -38,7 +38,6 @@ import net.seilent.funeplayer.launcher.ui.LauncherModels
 import net.seilent.funeplayer.launcher.ui.PlayKeys
 import net.seilent.funeplayer.launcher.ui.SaverKeys
 import net.seilent.funeplayer.launcher.ui.VolumeKeys
-import net.seilent.funeplayer.nowplaying.NowPlaying
 import net.seilent.funekit.screens.music.MusicSource
 import net.seilent.funeplayer.widget.CoverLaunch
 
@@ -163,7 +162,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        NowPlaying.start(this)
         expire()
         check()
     }

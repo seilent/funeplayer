@@ -44,9 +44,8 @@ import net.seilent.funeplayer.launcher.ui.VolumeKeys
 import net.seilent.funeplayer.launcher.ui.artistBackdrop
 import net.seilent.funeplayer.launcher.ui.barsSeen
 import net.seilent.funeplayer.launcher.ui.clockText
+import net.seilent.funeplayer.launcher.ui.noPhone
 import net.seilent.funeplayer.launcher.ui.pageScaleKey
-import net.seilent.funeplayer.launcher.ui.phoneSessions
-import net.seilent.funeplayer.nowplaying.NowPlaying
 import net.seilent.funeplayer.ui.music.VolumeSource
 import net.seilent.funeplayer.ui.settings.Look
 
@@ -88,11 +87,6 @@ class LockActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (late()) return
         screenOff()
-    }
-
-    override fun onStart() {
-        super.onStart()
-        NowPlaying.start(this)
     }
 
     override fun onResume() {
@@ -221,11 +215,10 @@ class LockActivity : ComponentActivity() {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val music = remember { PlayerLink.music(this) }
         val photos = remember { PlayerLink.of(this).photos }
-        val phone = remember(lifecycle) { phoneSessions(this, lifecycle, scope) }
         val inputs = remember { MutableStateFlow(BackdropInputs(null, null, 0, 0, false)) }
-        val artist = remember(lifecycle) { artistBackdrop(lifecycle, scope, inputs, phone, ::lockLog) }
+        val artist = remember(lifecycle) { artistBackdrop(lifecycle, scope, inputs, ::lockLog) }
         SideEffect { inputs.value = BackdropInputs(photos, music.player.state, s.widthPx, s.heightPx, false) }
-        val feeds = rememberNpFeeds(music, phone, artist.picture, s, Dispatchers.Default, ::lockLog, now, true)
+        val feeds = rememberNpFeeds(music, noPhone, artist.picture, s, Dispatchers.Default, ::lockLog, now, true)
         val volume = remember(music) { VolumeSource(music.settings, AudioVolume(this)) }
         FuneTheme(s) {
             LockScreen(state, feeds, s, ::clock, volume, under, ::refresh, ::opened, ::lockLog, now, System::currentTimeMillis)
