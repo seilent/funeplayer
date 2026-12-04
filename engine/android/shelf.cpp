@@ -684,6 +684,15 @@ bool list_gone(const fd::TreeFs& fs, const std::string& path)
     return true;
 }
 
+bool same_set(const fd::PlaylistSet& a, const fd::PlaylistSet& b)
+{
+    auto same = [](const fd::Playlist& x, const fd::Playlist& y) {
+        return x.name == y.name && x.source == y.source && x.skipped == y.skipped && x.tracks == y.tracks;
+    };
+    return a.stamp == b.stamp && a.lists.size() == b.lists.size() &&
+           std::equal(a.lists.begin(), a.lists.end(), b.lists.begin(), same);
+}
+
 bool favorites_name(const std::string& source, const std::string& name)
 {
     std::string rel = tree_rel(source), base = fd::base_of(rel), fav = fd::kFavoritesFile;
@@ -1508,8 +1517,17 @@ bool Shelf::take()
     std::shared_ptr<const fd::PlaylistSet> lists = lib_.take_playlists();
     if (lists)
         lists_ = lists;
-    if (!s)
+    if (!s) {
+        std::shared_ptr<const View> at = current();
+        if (!lists || lists->stamp != at->snap().head().paths_stamp || (at->lists() && same_set(*at->lists(), *lists)))
+            return false;
+        uint32_t gen = generation() + 1;
+        auto v = std::make_shared<View>(gen, at->snap_ptr(), at->folders_ptr(), lists_, at->newest(), c_.tree);
+        merge_trees(*v);
+        publish(v);
+        prune_names(*v);
         return false;
+    }
     ghost_.set_snapshot(s);
     if (card.scanned)
         not_read_ = not_read;

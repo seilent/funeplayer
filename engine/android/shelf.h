@@ -94,6 +94,8 @@ public:
     uint32_t gen() const { return gen_; }
     const fd::Snapshot& snap() const { return *snap_; }
     std::shared_ptr<const fd::Snapshot> snap_ptr() const { return snap_; }
+    std::shared_ptr<const fd::Folders> folders_ptr() const { return folders_; }
+    const std::vector<uint32_t>& newest() const { return newest_; }
     const std::string& tree() const { return tree_; }
     int64_t superseded = -1;
 
