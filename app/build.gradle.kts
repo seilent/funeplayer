@@ -3,9 +3,13 @@ import net.seilent.funekit.logic.CheckNoScrapeTask
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.Attribute
+import org.gradle.process.ExecOperations
 import org.w3c.dom.Element
+import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
+import java.nio.file.Files
 import java.util.Properties
+import javax.inject.Inject
 import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
@@ -344,6 +348,129 @@ abstract class KeyguardCheck : DefaultTask() {
     }
 }
 
+abstract class R8KeepCheck : DefaultTask() {
+    @get:InputFile
+    abstract val mapping: RegularFileProperty
+
+    @get:InputFile
+    abstract val usage: RegularFileProperty
+
+    @get:InputFile
+    abstract val upcalls: RegularFileProperty
+
+    @get:OutputFile
+    abstract val stamp: RegularFileProperty
+
+    @TaskAction
+    fun run() {
+        val map = mapping.get().asFile
+        val used = usage.get().asFile
+        val calls = Regex("get\\([A-Za-z0-9_]*, \"([A-Za-z0-9_]*)\"").findAll(upcalls.get().asFile.readText()).map { it.groupValues[1] }.toList()
+        check(calls.isNotEmpty()) { "${upcalls.get().asFile}: no JniHost upcall in Upcalls::bind" }
+        val keep = listOf("JniHost", "JniCore").associateWith { "net.seilent.funeplayer.engine.$it -> net.seilent.funeplayer.engine.$it:" }
+        val hostClass = Regex("^net\\.seilent\\.funeplayer\\.engine\\.(JniHost|JniNative\\\$Host) -> ")
+        val call = Regex(" (${calls.joinToString("|")})\\(")
+        val ws = Regex("\\s+")
+        val bad = mutableListOf<String>()
+        val kept = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
+        var host = false
+        map.useLines { lines ->
+            for (line in lines) {
+                if (line.isNotEmpty() && line[0] != ' ' && line[0] != '#') {
+                    host = hostClass.containsMatchIn(line)
+                    for ((c, l) in keep) if (line == l) kept += c
+                }
+                val m = if (host) call.find(line) else null
+                if (m != null) {
+                    seen += m.groupValues[1]
+                    if (line.trim().split(ws).last() != m.groupValues[1]) bad += "upcall ${line.trim()}"
+                }
+            }
+        }
+        (keep.keys - kept).forEach { bad += "$it renamed or removed" }
+        (calls.toSet() - seen).forEach { bad += "upcall $it not in the JniHost or JniNative\$Host mapping" }
+        val gone = Regex("^net\\.seilent\\.funeplayer\\.engine\\.(JniHost|JniNative\\\$Host|JniCore)(:|\$)")
+        used.useLines { lines -> lines.filter { gone.containsMatchIn(it) }.forEach { bad += "removed $it" } }
+        check(bad.isEmpty()) { "R8 renamed or removed JniHost, JniCore or a JniHost upcall ($map, $used): ${bad.joinToString("; ")}" }
+        stamp.get().asFile.writeText("ok\n")
+    }
+}
+
+abstract class NativeLibCheck : DefaultTask() {
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @get:InputFiles
+    abstract val stripped: ConfigurableFileCollection
+
+    @get:Input
+    abstract val abis: SetProperty<String>
+
+    @get:Internal
+    abstract val ndk: DirectoryProperty
+
+    @get:Internal
+    abstract val sdk: DirectoryProperty
+
+    @get:Internal
+    abstract val root: DirectoryProperty
+
+    @get:Internal
+    abstract val gradleHome: DirectoryProperty
+
+    private fun out(vararg args: Any): String {
+        val o = ByteArrayOutputStream()
+        exec.exec {
+            commandLine(*args)
+            standardOutput = o
+        }
+        return o.toString()
+    }
+
+    @TaskAction
+    fun run() {
+        val dir = ndk.get().asFile
+        val prebuilt = dir.resolve("toolchains/llvm/prebuilt").listFiles { f -> f.isDirectory }.orEmpty()
+        check(prebuilt.size == 1) { "want one dir under $dir/toolchains/llvm/prebuilt, found ${prebuilt.map { it.name }}" }
+        val bin = prebuilt[0].resolve("bin")
+        val (readelf, strings, nm) = listOf("llvm-readelf", "llvm-strings", "llvm-nm").map { bin.resolve(it) }
+        for (t in listOf(readelf, strings, nm)) check(t.canExecute()) { "no $t" }
+        val homes = listOf(root, sdk, gradleHome).map { it.get().asFile }
+        val forms = (homes.map { it.path } + homes.map { it.canonicalPath }).toMutableList()
+        forms += System.getProperty("user.home")
+        forms += System.getProperty("java.io.tmpdir").trimEnd('/') + "/"
+        var p = dir.toPath()
+        forms += p.toString()
+        while (Files.isSymbolicLink(p)) {
+            p = p.resolveSibling(Files.readSymbolicLink(p))
+            forms += p.toString()
+        }
+        forms += dir.canonicalPath
+        val wanted = abis.get()
+        check(wanted.isNotEmpty()) { "no ndk.abiFilters for this variant" }
+        val found = stripped.asFileTree.files.filter { it.name == "libfuneplayer.so" && it.parentFile.parentFile?.name == "lib" }.groupBy { it.parentFile.name }
+        for (abi in wanted) check(found[abi]?.size == 1) { "want one lib/$abi/libfuneplayer.so in ${stripped.files}, found ${found[abi].orEmpty()}" }
+        val ws = Regex("\\s+")
+        val source = Regex("^/.*\\.(c|cc|cpp|h|hpp|inc)$", RegexOption.MULTILINE)
+        val bad = mutableListOf<String>()
+        for ((abi, files) in found) for (s in files) {
+            if (" .debug_" in out(readelf, "-S", "-W", s)) bad += "$s holds .debug_ sections"
+            val text = out(strings, "-a", s)
+            if (text.isBlank()) bad += "llvm-strings printed nothing for $s"
+            for (f in forms.distinct().filter { it.length >= 2 }) if (f in text) bad += "$s holds the path $f"
+            val paths = source.findAll(text).map { it.value }.take(5).toList()
+            if (paths.isNotEmpty()) bad += "$s holds absolute source paths: ${paths.joinToString(", ")}"
+            val syms = out(nm, "-D", "--defined-only", s).lines().filter { it.isNotBlank() }.map { it.trim().split(ws).last() }
+            if (syms != listOf("JNI_OnLoad")) bad += "$s exports $syms, want JNI_OnLoad alone"
+            val aligns = out(readelf, "-l", "-W", s).lines().map { it.trim().split(ws) }.filter { it.first() == "LOAD" }.map { it.last() }
+            if (aligns.isEmpty()) bad += "llvm-readelf -l shows no LOAD in $s"
+            if (abi == "arm64-v8a") for (a in aligns) if (a.removePrefix("0x").toLong(16) < 0x4000) bad += "a LOAD of $s aligns at $a, want at least 0x4000"
+        }
+        check(bad.isEmpty()) { bad.joinToString("; ") }
+    }
+}
+
 androidComponents {
     onVariants { v ->
         if (v.buildType !in flipTypes) return@onVariants
@@ -360,6 +487,38 @@ androidComponents {
         }
         checkNoSensitive.configure { dependsOn(task) }
         if (v.buildType == "debug") return@onVariants
+        val built = setOf("package$variant", "package${variant}Bundle")
+        tasks.matching { t -> t.name in built }.configureEach { dependsOn(task) }
+    }
+    onVariants { v ->
+        if (!v.isMinifyEnabled) return@onVariants
+        val variant = v.name.replaceFirstChar { it.uppercase() }
+        val mappingFile = v.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE)
+        val task = tasks.register<R8KeepCheck>("checkR8Keep$variant") {
+            mapping.set(mappingFile)
+            usage.set(layout.file(mappingFile.map { it.asFile.resolveSibling("usage.txt") }))
+            upcalls.set(rootProject.layout.projectDirectory.file("engine/android/jni_core.cpp"))
+            stamp.set(layout.buildDirectory.file("checks/$name"))
+        }
+        val built = setOf("package$variant", "package${variant}Bundle")
+        tasks.matching { t -> t.name in built }.configureEach { dependsOn(task) }
+    }
+    onVariants { v ->
+        val type = v.buildType ?: return@onVariants
+        if (type == "debug") return@onVariants
+        val variant = v.name.replaceFirstChar { it.uppercase() }
+        val strip = "strip${variant}DebugSymbols"
+        val dims = listOf(android.defaultConfig.ndk) + v.productFlavors.mapNotNull { android.productFlavors.findByName(it.second)?.ndk } +
+            listOfNotNull(android.buildTypes.findByName(type)?.ndk)
+        val filters = dims.flatMap { it.abiFilters }.toSet()
+        val task = tasks.register<NativeLibCheck>("checkNativeLib$variant") {
+            stripped.from(tasks.named { n -> n == strip })
+            abis.set(filters)
+            ndk.set(androidComponents.sdkComponents.ndkDirectory)
+            sdk.set(androidComponents.sdkComponents.sdkDirectory)
+            root.set(rootProject.layout.projectDirectory)
+            gradleHome.set(gradle.gradleUserHomeDir)
+        }
         val built = setOf("package$variant", "package${variant}Bundle")
         tasks.matching { t -> t.name in built }.configureEach { dependsOn(task) }
     }

@@ -3,8 +3,17 @@ set -euo pipefail
 export LC_ALL=C
 
 cd "$(dirname "$0")/.."
-[ $# -eq 0 ] || [ "$*" = --check ] || { echo "usage: tools/kitpin.sh [--check]" >&2; exit 2; }
+[ $# -eq 0 ] || [ "$*" = --check ] || [ "$*" = --pushed ] || { echo "usage: tools/kitpin.sh [--check | --pushed]" >&2; exit 2; }
 [ -f kit/tools/kitset.sh ] || { echo "kitpin: kit/ is empty, run git submodule update --init" >&2; exit 1; }
+
+if [ "$*" = --pushed ]; then
+    url=$(git config -f .gitmodules submodule.kit.url)
+    link=$(git rev-parse main:kit) || { echo "kitpin: main has no kit gitlink" >&2; exit 1; }
+    git -C kit fetch "$url" main
+    git -C kit merge-base --is-ancestor "$link" FETCH_HEAD || { echo "kitpin: main pins kit at $link, not on $url main" >&2; exit 1; }
+    echo "kitpin: pushed $link"
+    exit 0
+fi
 
 dirty=$(git -C kit status --porcelain --ignored)
 [ -z "$dirty" ] || { printf 'kitpin: kit/ is not clean:\n%s\n' "$dirty" >&2; exit 1; }
