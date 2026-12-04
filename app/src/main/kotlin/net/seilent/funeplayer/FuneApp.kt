@@ -31,10 +31,7 @@ open class FuneApp : Application() {
             Ink.scheme = if (Look.of(prefs.values.value).black) Scheme.Black else Scheme.Dark
             LockStart.watch(this)
         }
-        if (SafeHome.player(packageName, SafeHome.process())) {
-            Engines.second = lyricOffer()
-            Engines.extensions = ::artExtensions
-        }
+        Flavor.install(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SafeHome.player(packageName, SafeHome.process())) {
             Engines.onBuilt { CoverPush.start(this, it) }
         }
