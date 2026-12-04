@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.seilent.funeplayer.BuildConfig
+import net.seilent.funeplayer.DreamSettings
 import net.seilent.funeplayer.HomeRole
 import net.seilent.funeplayer.R
 import net.seilent.funeplayer.client.LyricFetch
@@ -140,9 +141,9 @@ import net.seilent.funeplayer.wire.PhotoRef
 import net.seilent.funeplayer.wire.Reply
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class SettingsFacts(val home: Boolean, val offered: Boolean)
+data class SettingsFacts(val home: Boolean, val offered: Boolean, val dream: Boolean)
 
-fun settingsFacts(context: Context): SettingsFacts = SettingsFacts(HomeRole.held(context), HomeRole.offered(context))
+fun settingsFacts(context: Context): SettingsFacts = SettingsFacts(HomeRole.held(context), HomeRole.offered(context), DreamSettings.offered(context))
 
 fun folderName(uri: String): String = Uri.parse(uri).lastPathSegment?.substringAfterLast(':')?.takeIf { it.isNotEmpty() } ?: uri
 
@@ -297,6 +298,7 @@ fun rememberSettingsInfo(
         cache = usage?.total?.let(::useOf),
         picked = art.picked,
         noOutput = noOutput,
+        dreamRow = facts.dream,
     )
 }
 
@@ -322,6 +324,7 @@ class SettingsActs(
     private val grant: (Uri, Boolean) -> Unit,
     private val canWrite: (Uri) -> Boolean = { false },
     private val home: () -> Unit,
+    private val dream: () -> Boolean,
     private val donate: () -> Unit,
     private val settings: () -> Settings? = { null },
     private val scrobbling: () -> Scrobbling? = { null },
@@ -527,6 +530,7 @@ class SettingsActs(
             SettingsAct.Rescan -> rescan()
             SettingsAct.Rebuild -> rebuild()
             SettingsAct.HomeRole -> home()
+            SettingsAct.ScreenSaver -> if (!dream()) log("screen saver: no page")
             SettingsAct.Donate -> donate()
             is SettingsAct.Value -> value(a.key)
             is SettingsAct.Pick -> pick(a.key, a.i)
@@ -957,6 +961,7 @@ fun rememberSettingsActs(
             grant = { uri, write -> context.contentResolver.takePersistableUriPermission(uri, if (write) READ_WRITE else Intent.FLAG_GRANT_READ_URI_PERMISSION) },
             canWrite = { context.checkUriPermission(it, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED },
             home = { setHome(context, role) },
+            dream = { DreamSettings.open(context) },
             donate = { context.donate() },
             settings = { src?.settings },
             scrobbling = { src?.scrobbling },

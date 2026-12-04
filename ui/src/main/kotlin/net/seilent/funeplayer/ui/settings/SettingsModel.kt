@@ -193,6 +193,7 @@ data class SettingsInfo(
     val cache: SettingsUse? = null,
     val picked: Int = 0,
     val noOutput: Boolean = false,
+    val dreamRow: Boolean = false,
 )
 
 enum class SettingKey {
@@ -243,6 +244,7 @@ enum class SettingKey {
     ArtPicked,
     SaverBlur,
     SaverLyricsScene,
+    ScreenSaver,
 }
 
 val SOURCE_KEYS = listOf(SettingKey.LyricsSource1, SettingKey.LyricsSource2)
@@ -267,6 +269,8 @@ sealed interface SettingsAct {
     data object Rebuild : SettingsAct
 
     data object HomeRole : SettingsAct
+
+    data object ScreenSaver : SettingsAct
 
     data object Donate : SettingsAct
 
@@ -480,6 +484,7 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
         choice(SettingKey.ScreenLock, "lockscreen", FETCH_WORDS, if (look.lock) 1 else 0).takeIf { info.lockRow },
         choice(SettingKey.SaverLyricsScene, "lyrics scene", FETCH_WORDS, if (look.saverLyrics) 1 else 0, sub = "lyrics as the saver text"),
         choice(SettingKey.SaverBlur, "saver blur", FETCH_WORDS, if (look.saverBlur) 1 else 0, sub = "blurs the photo behind the saver"),
+        SettingRow(SettingKey.ScreenSaver.name, "android screen saver", "", SettingKind.Action, "shows the saver while charging and playing").takeIf { info.dreamRow },
         choice(SettingKey.Quickplay, "quickplay", FETCH_WORDS, if (look.quickplay) 1 else 0, sub = "the tile panel left of home"),
         choice(SettingKey.ArtistPhoto, "artist photo", FETCH_WORDS, if (info.photo) 1 else 0, sub = "drawn behind now playing"),
         *photoRows(info).toTypedArray(),
@@ -512,6 +517,7 @@ fun actOf(row: SettingRow): SettingsAct? = when (val key = SettingKey.valueOf(ro
     SettingKey.Folders -> SettingsAct.Folders
     SettingKey.Rescan -> SettingsAct.Rescan
     SettingKey.DefaultHome -> SettingsAct.HomeRole
+    SettingKey.ScreenSaver -> SettingsAct.ScreenSaver
     SettingKey.About -> SettingsAct.About
     SettingKey.UsbDac -> SettingsAct.UsbAsk
     SettingKey.Eq -> SettingsAct.OpenEq
