@@ -3117,7 +3117,7 @@ ArtFd Shelf::fit(ArtFd pic, const std::string& key, int max_side)
         return whole ? pic : none();
     if (whole && picture_size(pic.fd, pic.offset, pic.length, w, h) && std::min(w, h) <= max_side)
         return pic;
-    std::string k = key.empty() ? std::string() : key + "\n" + std::to_string(max_side);
+    std::string k = key.empty() ? std::string() : key + "\n" + std::to_string(max_side) + "\nbox";
     if (!k.empty()) {
         std::unique_lock<std::mutex> l(plain_mu_);
         ++art_waits_;
