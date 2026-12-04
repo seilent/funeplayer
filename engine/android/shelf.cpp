@@ -1,0 +1,3301 @@
+#include "shelf.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../funeos/player/core/log.h"
+#include "../funeos/player/lib/index.h"
+#include "../funeos/player/lib/lrc.h"
+#include "../funeos/player/lib/lrcstore.h"
+#include "../funeos/player/lib/section.h"
+#include "../funeos/player/lib/tags.h"
+#include "../funeos/player/lib/util.h"
+#include "crashrec.h"
+
+namespace fp {
+
+namespace {
+
+constexpr char kPinsFile[] = "pins.bin";
+constexpr char kFavoritesFile[] = "favorites.bin";
+constexpr char kListsFile[] = "lists.bin";
+constexpr char kNamesFile[] = "list-names.bin";
+constexpr char kOffsetsFile[] = "lyroff.bin";
+constexpr char kCuesFile[] = "cues.bin";
+constexpr char kLibDir[] = "lib";
+constexpr char kListName[] = "playlist ";
+constexpr int64_t kNsPerMs = 1000000;
+constexpr size_t kStoreCap = 64u << 20;
+constexpr size_t kPictureCap = 16u << 20;
+constexpr size_t kArtCap = 32u << 20;
+constexpr char kArtDir[] = "art";
+constexpr char kPhotoDir[] = "photo";
+constexpr char kFetchId[] = "fetch ";
+constexpr size_t kArtKeyCap = 4096;
+constexpr size_t kArtNameLen = 16;
+constexpr size_t kArtWindow = 64u << 10;
+constexpr size_t kPlainKeep = 256;
+constexpr char kOldOggDir[] = "ogg";
+constexpr char kTreesDir[] = "trees";
+constexpr size_t kListCap = 1u << 20;
+constexpr char kListUnread[] = "playlist unreadable";
+
+fd::TreeRes res_of(int err)
+{
+    return fd::TreeRes{fd::tree_class(err), err};
+}
+
+fd::TreeRes posix_root(const std::string& path)
+{
+    struct stat sb;
+    if (stat(path.c_str(), &sb) != 0)
+        return res_of(errno);
+    return S_ISDIR(sb.st_mode) ? fd::TreeRes{fd::TreeErr::Ok, 0} : res_of(ENOTDIR);
+}
+
+fd::TreeRes posix_list(const std::string& dir, std::vector<fd::TreeEnt>& out)
+{
+    out.clear();
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return res_of(errno);
+    int dfd = dirfd(d);
+    for (;;) {
+        errno = 0;
+        dirent* e = readdir(d);
+        if (!e)
+            break;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+            continue;
+        fd::TreeEnt t;
+        t.name = e->d_name;
+        struct stat sb;
+        if (fstatat(dfd, e->d_name, &sb, AT_SYMLINK_NOFOLLOW) != 0) {
+            t.res = res_of(errno);
+        } else {
+            t.kind = S_ISDIR(sb.st_mode) ? fd::kEntDir : S_ISREG(sb.st_mode) ? fd::kEntFile : fd::kEntOther;
+            t.mtime = int64_t(sb.st_mtime);
+            t.size = int64_t(sb.st_size);
+        }
+        out.push_back(std::move(t));
+    }
+    int err = errno;
+    closedir(d);
+    if (err) {
+        out.clear();
+        return res_of(err);
+    }
+    return fd::TreeRes{fd::TreeErr::Ok, 0};
+}
+
+fd::TreeRes posix_open(const std::string& path, int& fd)
+{
+    fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    return fd >= 0 ? fd::TreeRes{fd::TreeErr::Ok, 0} : res_of(errno);
+}
+
+fd::TreeRes posix_read(const std::string& path, std::vector<uint8_t>& out, size_t cap)
+{
+    out.clear();
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return res_of(errno);
+    uint8_t buf[16384];
+    while (out.size() <= cap) {
+        ssize_t n = ::read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0) {
+            int err = errno;
+            ::close(fd);
+            out.clear();
+            return res_of(err);
+        }
+        if (n == 0)
+            break;
+        out.insert(out.end(), buf, buf + n);
+    }
+    ::close(fd);
+    return fd::TreeRes{fd::TreeErr::Ok, 0};
+}
+
+int open_under(const std::string& root, const std::string& dir)
+{
+    if (dir.compare(0, root.size(), root) != 0 || (dir.size() > root.size() && dir[root.size()] != '/')) {
+        errno = EINVAL;
+        return -1;
+    }
+    int fd = ::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    for (size_t at = root.size() + 1; fd >= 0 && at <= dir.size();) {
+        size_t end = std::min(dir.find('/', at), dir.size());
+        std::string part = dir.substr(at, end - at);
+        int next = -1;
+        if (part.empty())
+            errno = EINVAL;
+        else
+            next = ::openat(fd, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int e = errno;
+        ::close(fd);
+        errno = e;
+        fd = next;
+        at = end + 1;
+    }
+    return fd;
+}
+
+bool one_folder(const std::vector<std::string>& rel, const std::vector<uint8_t>& ok)
+{
+    if (rel.empty() || std::find(ok.begin(), ok.end(), 0) != ok.end())
+        return false;
+    std::string top;
+    for (size_t i = 0; i < rel.size(); i++) {
+        size_t k = rel[i].rfind('/');
+        std::string dir = k == std::string::npos ? "" : rel[i].substr(0, k);
+        uint16_t disc = 0;
+        if (!dir.empty() && fd::disc_dir(dir, disc)) {
+            size_t up = dir.rfind('/');
+            dir = up == std::string::npos ? "" : dir.substr(0, up);
+        }
+        if (i > 0 && dir != top)
+            return false;
+        top = dir;
+    }
+    return true;
+}
+
+std::string lower(std::string s)
+{
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = char(c - 'A' + 'a');
+    return s;
+}
+
+bool list_name_ok(const std::string& n)
+{
+    if (n.empty() || n.size() > 64 || !fd::utf8_valid(n.data(), n.size()) || n.front() == ' ' || n.front() == '.' ||
+        n.back() == ' ' || n.back() == '.')
+        return false;
+    for (unsigned char c : n)
+        if (c < 0x20 || c == 0x7f || strchr("/\\:*?\"<>|", c))
+            return false;
+    std::string stem = lower(n.substr(0, n.find('.')));
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul")
+        return false;
+    return !(stem.size() == 4 && (stem.compare(0, 3, "com") == 0 || stem.compare(0, 3, "lpt") == 0) && stem[3] >= '1' &&
+             stem[3] <= '9');
+}
+
+int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+std::string unescape(const std::string& s)
+{
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        int hi = s[i] == '%' && i + 2 < s.size() ? hex_digit(s[i + 1]) : -1;
+        int lo = hi >= 0 ? hex_digit(s[i + 2]) : -1;
+        if (lo >= 0) {
+            out.push_back(char(hi * 16 + lo));
+            i += 2;
+        } else {
+            out.push_back(s[i] == '+' ? ' ' : s[i]);
+        }
+    }
+    return out;
+}
+
+uint8_t letter_of(const std::string& title, bool the)
+{
+    return uint8_t(fd::section_key(title, the).letter);
+}
+
+uint32_t root_number(const std::string& rel)
+{
+    if (rel.size() < 2 || rel[0] != 'r')
+        return UINT32_MAX;
+    uint32_t n = 0;
+    size_t i = 1;
+    for (; i < rel.size() && rel[i] != '/'; i++) {
+        if (rel[i] < '0' || rel[i] > '9')
+            return UINT32_MAX;
+        n = n * 10 + uint32_t(rel[i] - '0');
+    }
+    return i > 1 ? n : UINT32_MAX;
+}
+
+bool cover_name(const std::string& name)
+{
+    std::string base = name.compare(0, 3, "../") == 0 ? name.substr(3) : name;
+    return !base.empty() && base != "." && base != ".." && base.find('/') == std::string::npos;
+}
+
+std::string art_key(const std::string& path, int64_t offset, int64_t length, const struct stat& sb)
+{
+    return path + "\n" + std::to_string(offset) + ":" + std::to_string(length) + ":" + std::to_string(int64_t(sb.st_size)) +
+           ":" + std::to_string(int64_t(sb.st_mtim.tv_sec)) + "." + std::to_string(int64_t(sb.st_mtim.tv_nsec));
+}
+
+std::vector<std::string> mbids_of(const std::string& joined, size_t artists)
+{
+    std::vector<std::string> ids;
+    size_t a = 0;
+    for (size_t b = 0; b <= joined.size(); b++)
+        if (b == joined.size() || joined[b] == ';') {
+            if (b > a)
+                ids.push_back(joined.substr(a, b - a));
+            a = b + 1;
+        }
+    if (ids.size() != artists)
+        ids.clear();
+    return ids;
+}
+
+std::string photo_key(const std::string& id, uint32_t crc, int w, int h)
+{
+    return id + "\n" + std::to_string(crc) + "\n" + std::to_string(w) + "x" + std::to_string(h);
+}
+
+std::string cover_path(const std::string& dir, const std::string& name)
+{
+    if (name.compare(0, 3, "../") == 0)
+        return fd::dir_of(dir) + "/" + name.substr(3);
+    return dir + "/" + name;
+}
+
+bool read_at(int f, int64_t at, uint8_t* p, size_t n)
+{
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = pread(f, p + got, n - got, off_t(at + int64_t(got)));
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        got += size_t(r);
+    }
+    return true;
+}
+
+bool write_all(int f, const std::vector<uint8_t>& b)
+{
+    size_t done = 0;
+    while (done < b.size()) {
+        ssize_t r = ::write(f, b.data() + done, b.size() - done);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        done += size_t(r);
+    }
+    return true;
+}
+
+class Window {
+public:
+    Window(int f, int64_t off, int64_t len) : f_(f), off_(off), len_(len) {}
+    const uint8_t* at(int64_t i, size_t n)
+    {
+        if (i < 0 || n > kArtWindow || i + int64_t(n) > len_)
+            return nullptr;
+        if (i < base_ || i + int64_t(n) > base_ + int64_t(b_.size())) {
+            b_.resize(size_t(std::min<int64_t>(int64_t(kArtWindow), len_ - i)));
+            base_ = i;
+            if (!read_at(f_, off_ + i, b_.data(), b_.size())) {
+                b_.clear();
+                return nullptr;
+            }
+        }
+        return b_.data() + (i - base_);
+    }
+
+private:
+    int f_;
+    int64_t off_, len_, base_ = 0;
+    std::vector<uint8_t> b_;
+};
+
+}
+
+bool picture_size(int f, int64_t off, int64_t len, int& w, int& h)
+{
+    static const uint8_t kPng[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    Window win(f, off, len);
+    const uint8_t* b = win.at(0, 24);
+    if (b && !memcmp(b, kPng, 8) && !memcmp(b + 12, "IHDR", 4)) {
+        w = int(uint32_t(b[16]) << 24 | uint32_t(b[17]) << 16 | uint32_t(b[18]) << 8 | b[19]);
+        h = int(uint32_t(b[20]) << 24 | uint32_t(b[21]) << 16 | uint32_t(b[22]) << 8 | b[23]);
+        return w > 0 && h > 0;
+    }
+    b = win.at(0, 2);
+    if (!b || b[0] != 0xFF || b[1] != 0xD8)
+        return false;
+    int64_t i = 2;
+    while ((b = win.at(i, 4)) != nullptr) {
+        if (b[0] != 0xFF)
+            return false;
+        int m = b[1];
+        if (m == 0xFF) {
+            i++;
+            continue;
+        }
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD7)) {
+            i += 2;
+            continue;
+        }
+        if (m == 0xD9 || m == 0xDA)
+            return false;
+        int64_t n = int64_t(b[2]) << 8 | b[3];
+        if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+            const uint8_t* sof = win.at(i + 5, 4);
+            if (!sof)
+                return false;
+            h = int(sof[0]) << 8 | sof[1];
+            w = int(sof[2]) << 8 | sof[3];
+            return w > 0 && h > 0;
+        }
+        if (n < 2)
+            return false;
+        i += 2 + n;
+    }
+    return false;
+}
+
+bool read_store(const std::string& path, std::vector<uint8_t>& body)
+{
+    std::vector<uint8_t> b;
+    if (!fd::read_file(path, b, kStoreCap) || b.size() < 4)
+        return false;
+    uint32_t crc = 0;
+    for (int i = 0; i < 4; i++)
+        crc |= uint32_t(b[b.size() - 4 + size_t(i)]) << (8 * i);
+    if (crc != fd::crc32(b.data(), b.size() - 4))
+        return false;
+    b.resize(b.size() - 4);
+    body = std::move(b);
+    return true;
+}
+
+std::vector<uint8_t> seal_store(w::Writer& o)
+{
+    std::vector<uint8_t> b = std::move(o.bytes());
+    uint32_t crc = fd::crc32(b.data(), b.size());
+    for (int i = 0; i < 4; i++)
+        b.push_back(uint8_t(crc >> (8 * i)));
+    return b;
+}
+
+void write_store(fd::Persist* persist, const std::string& path, std::vector<uint8_t> b)
+{
+    if (persist)
+        persist->write(path, std::move(b));
+    else
+        fd::write_atomic(path, b.data(), b.size());
+}
+
+int section_first(const std::vector<uint8_t>& sections, int letter)
+{
+    int best = 0;
+    int cost = INT32_MAX;
+    for (size_t i = 0; i < sections.size(); i++) {
+        int l = sections[i];
+        int c = std::abs(l - letter) * 2 + (l < letter ? 1 : 0);
+        if (c < cost) {
+            cost = c;
+            best = int(i);
+        }
+    }
+    return best;
+}
+
+FileRoots::FileRoots(std::string path, std::string tree) : path_(std::move(path)), tree_(std::move(tree))
+{
+    std::vector<uint8_t> b;
+    if (!read_store(path_, b))
+        return;
+    w::Reader in(b.data(), b.size());
+    next_ = uint32_t(in.i32());
+    int32_t n = in.i32();
+    for (int32_t i = 0; i < n && in.ok(); i++) {
+        uint32_t k = uint32_t(in.i32());
+        std::string uri = in.str();
+        if (in.ok())
+            roots_.push_back({k, uri});
+    }
+    if (!in.ok())
+        roots_.clear();
+}
+
+std::vector<w::Root> FileRoots::list(bool) const
+{
+    std::vector<std::pair<uint32_t, std::string>> rs;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        rs = roots_;
+    }
+    std::vector<w::Root> out;
+    for (const auto& r : rs) {
+        w::Root x;
+        x.id = r.first;
+        x.uri = r.second;
+        x.available = posix_root(tree_ + "/r" + std::to_string(r.first)).cls == fd::TreeErr::Ok;
+        out.push_back(std::move(x));
+    }
+    return out;
+}
+
+RootAdd FileRoots::add(const std::string& uri, std::string& err)
+{
+    if (uri.empty()) {
+        err = "empty root";
+        return RootAdd::Rejected;
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    for (const auto& r : roots_)
+        if (r.second == uri)
+            return RootAdd::Added;
+    roots_.push_back({next_++, uri});
+    save();
+    return RootAdd::Added;
+}
+
+bool FileRoots::remove(const std::string& uri)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    auto it = std::find_if(roots_.begin(), roots_.end(), [&](const auto& r) { return r.second == uri; });
+    if (it == roots_.end())
+        return false;
+    roots_.erase(it);
+    save();
+    return true;
+}
+
+void FileRoots::save() const
+{
+    w::Writer o;
+    o.i32(int32_t(next_));
+    o.i32(int32_t(roots_.size()));
+    for (const auto& r : roots_) {
+        o.i32(int32_t(r.first));
+        o.str(r.second);
+    }
+    write_store(nullptr, path_, seal_store(o));
+}
+
+RootFs::RootFs(std::string tree, const RootTable& roots, std::function<int(const std::string&)> writable)
+    : tree_(std::move(tree)), roots_(roots), writable_(std::move(writable))
+{
+    if (!writable_)
+        writable_ = [](const std::string& p) { return ::access(p.c_str(), W_OK) == 0 ? 0 : errno; };
+}
+
+bool RootFs::held(const std::string& path) const
+{
+    if (path.size() <= tree_.size() + 1 || path.compare(0, tree_.size(), tree_) != 0 || path[tree_.size()] != '/')
+        return false;
+    uint32_t n = root_number(path.substr(tree_.size() + 1));
+    for (const w::Root& r : roots_.list())
+        if (uint32_t(r.id) == n)
+            return true;
+    return false;
+}
+
+fd::TreeRes RootFs::root(const std::string& path) const
+{
+    if (path == tree_)
+        return fd::TreeRes{fd::TreeErr::Ok, 0};
+    if (!held(path))
+        return fd::TreeRes{fd::TreeErr::Gone, ENOENT};
+    return posix_root(path);
+}
+
+fd::TreeRes RootFs::list(const std::string& dir, std::vector<fd::TreeEnt>& out) const
+{
+    out.clear();
+    if (dir == tree_) {
+        for (const w::Root& r : roots_.list())
+            out.push_back({"r" + std::to_string(r.id), fd::kEntDir, 0, 0, {fd::TreeErr::Ok, 0}});
+        return fd::TreeRes{fd::TreeErr::Ok, 0};
+    }
+    if (!held(dir))
+        return fd::TreeRes{fd::TreeErr::Gone, ENOENT};
+    return posix_list(dir, out);
+}
+
+fd::TreeRes RootFs::open(const std::string& path, int& fd) const
+{
+    fd = -1;
+    if (!held(path))
+        return fd::TreeRes{fd::TreeErr::Gone, ENOENT};
+    return posix_open(path, fd);
+}
+
+fd::TreeRes RootFs::read(const std::string& path, std::vector<uint8_t>& out, size_t cap) const
+{
+    out.clear();
+    if (!held(path))
+        return fd::TreeRes{fd::TreeErr::Gone, ENOENT};
+    return posix_read(path, out, cap);
+}
+
+RootAccess RootFs::access(const std::string& root) const
+{
+    if (!held(root))
+        return RootAccess::NoGrant;
+    int err = writable_(root);
+    return err == 0 ? RootAccess::Write : err == EROFS ? RootAccess::ReadOnly : RootAccess::NoGrant;
+}
+
+int RootFs::unlink(const std::string& path, int64_t) const
+{
+    if (!held(path))
+        return ESTALE;
+    size_t top = path.find('/', tree_.size() + 1);
+    if (top == std::string::npos || top + 1 >= path.size())
+        return EPERM;
+    int fd = open_under(path.substr(0, top), fd::dir_of(path));
+    if (fd < 0)
+        return errno;
+    int err = ::unlinkat(fd, path.c_str() + path.rfind('/') + 1, 0) == 0 ? 0 : errno;
+    if (err == 0)
+        fsync(fd);
+    ::close(fd);
+    return err == ENOENT ? 0 : err;
+}
+
+View::View(uint32_t gen, std::shared_ptr<const fd::Snapshot> snap, std::shared_ptr<const fd::Folders> folders,
+           std::shared_ptr<const fd::PlaylistSet> lists, std::vector<uint32_t> newest, std::string tree)
+    : gen_(gen), snap_(std::move(snap)), folders_(std::move(folders)), lists_(std::move(lists)),
+      newest_(std::move(newest)), tree_(std::move(tree))
+{
+    const fd::Snapshot& s = *snap_;
+    tracks_.reserve(s.tracks());
+    for (uint32_t t = 0; t < s.tracks(); t++)
+        tracks_.emplace(s.track(t).id, t);
+    for (uint32_t a = 0; a < s.albums(); a++)
+        albums_.emplace(fd::album_key(s, a), a);
+    artist_albums_.resize(s.artists());
+    for (uint32_t r = 0; r < s.artists(); r++) {
+        artists_.emplace(fd::artist_key(s.str(s.artist(r).name)), r);
+        artist_albums_[r] = fd::artist_albums(s, r);
+    }
+    genres_ = fd::genre_list(snap_);
+    for (size_t g = 0; g < genres_->rows.size(); g++)
+        genre_rows_.emplace(fd::hash64(s.str(genres_->rows[g].name)), uint32_t(g));
+    if (folders_) {
+        dir_ids_.assign(folders_->count(), 0);
+        for (uint32_t d = 1; d < folders_->count(); d++) {
+            dir_ids_[d] = fd::hash64(folders_->path(d));
+            dirs_.emplace(dir_ids_[d], d);
+        }
+    }
+    if (lists_ && lists_->stamp != s.head().paths_stamp)
+        lists_.reset();
+}
+
+uint32_t View::track_of(uint64_t id) const
+{
+    auto it = tracks_.find(id);
+    return it == tracks_.end() ? fd::kNone : it->second;
+}
+
+uint32_t View::album_of(uint64_t id) const
+{
+    auto it = albums_.find(id);
+    return it == albums_.end() ? fd::kNone : it->second;
+}
+
+uint32_t View::artist_of(uint64_t id) const
+{
+    auto it = artists_.find(id);
+    return it == artists_.end() ? fd::kNone : it->second;
+}
+
+uint32_t View::dir_of_id(uint64_t id) const
+{
+    if (id == 0)
+        return 0;
+    auto it = dirs_.find(id);
+    return it == dirs_.end() ? fd::kNone : it->second;
+}
+
+uint64_t View::album_id(uint32_t a) const
+{
+    return fd::album_key(*snap_, a);
+}
+
+uint64_t View::artist_id(uint32_t r) const
+{
+    return fd::artist_key(snap_->str(snap_->artist(r).name));
+}
+
+uint64_t View::folder_id(uint32_t d) const
+{
+    return d < dir_ids_.size() ? dir_ids_[d] : 0;
+}
+
+namespace {
+
+std::string tree_rel(const std::string& source)
+{
+    size_t i = 1;
+    while (i < source.size() && source[i] >= '0' && source[i] <= '9')
+        i++;
+    bool rooted = source.size() > 2 && source[0] == 'r' && i > 1 && i < source.size() && source[i] == '/';
+    return rooted ? source.substr(i + 1) : source;
+}
+
+bool tree_writable(const std::string& source)
+{
+    return fd::writable_list(tree_rel(source));
+}
+
+bool tree_favorites(const std::string& source)
+{
+    return fd::m3u_fold(tree_rel(source)) == fd::m3u_fold(fd::kFavoritesFile);
+}
+
+bool list_gone(const fd::TreeFs& fs, const std::string& path)
+{
+    for (const std::string& p : {path, path + ".tmp"}) {
+        int f = -1;
+        fd::TreeRes r = fs.open(p, f);
+        if (f >= 0)
+            close(f);
+        if (r.cls != fd::TreeErr::Gone)
+            return false;
+    }
+    return true;
+}
+
+bool favorites_name(const std::string& source, const std::string& name)
+{
+    std::string rel = tree_rel(source), base = fd::base_of(rel), fav = fd::kFavoritesFile;
+    size_t dot = base.rfind('.');
+    std::string ext = dot == std::string::npos ? "" : base.substr(dot);
+    return fd::m3u_fold(rel.substr(0, rel.size() - base.size())) == fd::m3u_fold(fd::dir_of(fav) + "/") &&
+           fd::m3u_fold(name + ext) == fd::m3u_fold(fd::base_of(fav));
+}
+
+std::string file_name(const std::string& source)
+{
+    std::string base = fd::base_of(source);
+    return base.substr(0, base.rfind('.'));
+}
+
+void edit_init(fd::ListDoc& d, const std::string& source)
+{
+    d.dir = source.find('/') == std::string::npos ? "" : fd::dir_of(source);
+    d.expand = true;
+    d.list.source = source;
+    d.list.name = file_name(source);
+}
+
+}
+
+uint64_t tree_list_id(const std::string& source)
+{
+    return fd::hash64_join("playlist", '\n', source);
+}
+
+const fd::SearchIndex& View::search() const
+{
+    std::call_once(search_once_, [this]() { search_ = fd::SearchIndex::build(snap_); });
+    return *search_;
+}
+
+bool View::pin_tracks(w::Kind k, uint64_t id, std::vector<uint32_t>& out) const
+{
+    out.clear();
+    const fd::Snapshot& s = *snap_;
+    uint32_t i = k == w::Kind::Song     ? track_of(id)
+                 : k == w::Kind::Album  ? album_of(id)
+                 : k == w::Kind::Artist ? artist_of(id)
+                                        : fd::kNone;
+    if (i == fd::kNone)
+        return false;
+    if (k == w::Kind::Song)
+        out.push_back(i);
+    for (uint32_t j = 0; k == w::Kind::Album && j < s.album(i).count; j++)
+        out.push_back(s.album_track(s.album(i).first + j));
+    for (uint32_t j = 0; k == w::Kind::Artist && j < s.artist(i).count; j++)
+        out.push_back(s.artist_track(s.artist(i).first + j));
+    return true;
+}
+
+bool View::album_deletable(uint32_t a) const
+{
+    const fd::Snapshot& s = *snap_;
+    if (a >= s.albums() || !strcmp(s.str(s.album(a).title), fd::kUnknownAlbum))
+        return false;
+    std::vector<uint32_t> tracks;
+    for (uint32_t j = 0; j < s.album(a).count; j++)
+        tracks.push_back(s.album_track(s.album(a).first + j));
+    std::vector<std::string> rel;
+    std::vector<uint8_t> ok;
+    return !tracks.empty() && s.paths(tracks, rel, ok) && one_folder(rel, ok);
+}
+
+bool View::delete_offer(uint64_t id, w::DeleteOffer& out) const
+{
+    uint32_t a = album_of(id);
+    if (a == fd::kNone || !album_deletable(a))
+        return false;
+    const fd::Snapshot& s = *snap_;
+    uint64_t artist = fd::artist_key(s.str(s.album(a).artist));
+    out.songs = int32_t(s.album(a).count);
+    out.artist = artist_of(artist) == fd::kNone ? w::Opt<int64_t>{} : w::Opt<int64_t>(int64_t(artist));
+    return true;
+}
+
+bool View::has(w::Kind k, uint64_t id) const
+{
+    switch (k) {
+    case w::Kind::Song:
+        return track_of(id) != fd::kNone;
+    case w::Kind::Album:
+        return album_of(id) != fd::kNone;
+    case w::Kind::Artist:
+        return artist_of(id) != fd::kNone;
+    case w::Kind::Genre:
+    case w::Kind::Folder:
+    case w::Kind::Playlist:
+    case w::Kind::Service:
+        return false;
+    }
+    return false;
+}
+
+bool View::fixed(const w::Listing& l, std::vector<Ent>& out) const
+{
+    const fd::Snapshot& s = *snap_;
+    out.clear();
+    switch (l.tag) {
+    case w::Listing::Artists:
+        for (uint32_t i = 0; i < s.artists(); i++)
+            out.push_back({w::Kind::Artist, s.artist_order(i)});
+        return true;
+    case w::Listing::Albums:
+        for (uint32_t i = 0; i < s.albums(); i++)
+            if (s.album(s.album_order(i)).count)
+                out.push_back({w::Kind::Album, s.album_order(i)});
+        return true;
+    case w::Listing::Songs:
+        for (uint32_t i = 0; i < s.tracks(); i++)
+            out.push_back({w::Kind::Song, s.song_order(i)});
+        return true;
+    case w::Listing::Genres:
+        for (uint32_t g = 0; g < genres_->rows.size(); g++)
+            out.push_back({w::Kind::Genre, g});
+        return true;
+    case w::Listing::ArtistAlbums: {
+        uint32_t r = artist_of(uint64_t(l.id));
+        if (r != fd::kNone)
+            for (uint32_t a : artist_albums_[r])
+                out.push_back({w::Kind::Album, a});
+        return true;
+    }
+    case w::Listing::ArtistTracks: {
+        uint32_t r = artist_of(uint64_t(l.id));
+        if (r != fd::kNone)
+            for (uint32_t k = 0; k < s.artist(r).count; k++)
+                out.push_back({w::Kind::Song, s.artist_track(s.artist(r).first + k)});
+        return true;
+    }
+    case w::Listing::AlbumTracks: {
+        uint32_t a = album_of(uint64_t(l.id));
+        if (a != fd::kNone)
+            for (uint32_t k = 0; k < s.album(a).count; k++)
+                out.push_back({w::Kind::Song, s.album_track(s.album(a).first + k)});
+        return true;
+    }
+    case w::Listing::GenreAlbums: {
+        auto it = genre_rows_.find(uint64_t(l.id));
+        if (it != genre_rows_.end())
+            for (uint32_t a : genres_->albums[it->second])
+                out.push_back({w::Kind::Album, a});
+        return true;
+    }
+    case w::Listing::GenreTracks: {
+        auto it = genre_rows_.find(uint64_t(l.id));
+        if (it != genre_rows_.end())
+            for (uint32_t t : fd::genre_tracks(s, genres_->rows[it->second].name))
+                out.push_back({w::Kind::Song, t});
+        return true;
+    }
+    case w::Listing::Folder: {
+        uint32_t d = dir_of_id(uint64_t(l.id));
+        if (!folders_ || d == fd::kNone)
+            return true;
+        const fd::FolderDir& x = folders_->dir(d);
+        for (uint32_t k = 0; k < x.children; k++)
+            out.push_back({w::Kind::Folder, x.child + k});
+        if (d)
+            for (uint32_t k = 0; k < x.own; k++)
+                out.push_back({w::Kind::Song, folders_->own_track(d, k)});
+        return true;
+    }
+    case w::Listing::FolderTracks: {
+        uint32_t d = dir_of_id(uint64_t(l.id));
+        if (folders_ && d != fd::kNone)
+            for (uint32_t t : folders_->tracks(d))
+                out.push_back({w::Kind::Song, t});
+        return true;
+    }
+    case w::Listing::Search: {
+        std::shared_ptr<const fd::SearchHits> h = search().find(s, l.query);
+        bool any = !l.has_kind;
+        if (any || l.kind == w::Kind::Artist)
+            for (uint32_t r : h->artists)
+                out.push_back({w::Kind::Artist, r});
+        if (any || l.kind == w::Kind::Album)
+            for (uint32_t a : h->albums)
+                if (s.album(a).count)
+                    out.push_back({w::Kind::Album, a});
+        if (any || l.kind == w::Kind::Song)
+            for (uint32_t t : h->songs)
+                out.push_back({w::Kind::Song, t});
+        return true;
+    }
+    case w::Listing::NewAlbums:
+        for (uint32_t a : newest_)
+            out.push_back({w::Kind::Album, a});
+        return true;
+    case w::Listing::Playlists:
+    case w::Listing::PlaylistTracks:
+    case w::Listing::Favorites:
+    case w::Listing::Pins:
+    case w::Listing::History:
+    case w::Listing::Queue:
+        return false;
+    }
+    return false;
+}
+
+w::Opt<w::ArtRef> View::art_of_album(uint32_t a) const
+{
+    const fd::Snapshot& s = *snap_;
+    if (a >= s.albums())
+        return {};
+    const fd::LibAlbum& al = s.album(a);
+    if (al.art_track >= s.tracks())
+        return {};
+    w::ArtRef r;
+    r.track = int64_t(s.track(al.art_track).id);
+    if (al.art_name != fd::kNone && *s.str(al.art_name)) {
+        r.embedded = false;
+        r.name = s.str(al.art_name);
+        return r;
+    }
+    if (!al.art_kind || !al.art_len)
+        return {};
+    r.offset = int64_t(al.art_off);
+    r.length = int64_t(al.art_len);
+    return r;
+}
+
+w::Opt<w::ArtRef> View::art_of_track(uint32_t t) const
+{
+    const fd::LibTrack& tr = snap_->track(t);
+    if (tr.art_kind && tr.art_len) {
+        w::ArtRef r;
+        r.track = int64_t(tr.id);
+        r.offset = int64_t(tr.art_off);
+        r.length = int64_t(tr.art_len);
+        return r;
+    }
+    return art_of_album(tr.album);
+}
+
+w::Row View::song_row(uint32_t t) const
+{
+    const fd::Snapshot& s = *snap_;
+    const fd::LibTrack& tr = s.track(t);
+    w::Row r;
+    r.id = int64_t(tr.id);
+    r.kind = w::Kind::Song;
+    r.title = s.str(tr.title);
+    r.sub = s.str(tr.artist);
+    r.art = art_of_track(t);
+    if (tr.track_no)
+        r.no = int32_t(tr.track_no);
+    r.duration_ms = int64_t(tr.dur_ms);
+    if (tr.album < s.albums()) {
+        const fd::LibAlbum& al = s.album(tr.album);
+        if (al.year)
+            r.year = int32_t(al.year);
+        r.album = std::string(s.str(al.title));
+    }
+    return r;
+}
+
+w::Row View::album_row(uint32_t a) const
+{
+    const fd::Snapshot& s = *snap_;
+    const fd::LibAlbum& al = s.album(a);
+    w::Row r;
+    r.id = int64_t(album_id(a));
+    r.kind = w::Kind::Album;
+    r.title = s.str(al.title);
+    r.sub = s.str(al.artist);
+    r.art = art_of_album(a);
+    if (al.year)
+        r.year = int32_t(al.year);
+    r.count = int32_t(al.count);
+    return r;
+}
+
+w::Row View::artist_row(uint32_t a) const
+{
+    const fd::Snapshot& s = *snap_;
+    w::Row r;
+    r.id = int64_t(artist_id(a));
+    r.kind = w::Kind::Artist;
+    r.title = s.str(s.artist(a).name);
+    r.count = int32_t(artist_albums_[a].size());
+    r.count2 = int32_t(s.artist(a).count);
+    return r;
+}
+
+w::Row View::row(const Ent& e, const std::map<uint32_t, std::string>& names) const
+{
+    const fd::Snapshot& s = *snap_;
+    switch (e.kind) {
+    case w::Kind::Song:
+        return song_row(e.at);
+    case w::Kind::Album:
+        return album_row(e.at);
+    case w::Kind::Artist:
+        return artist_row(e.at);
+    case w::Kind::Genre: {
+        w::Row r;
+        r.kind = w::Kind::Genre;
+        r.title = s.str(genres_->rows[e.at].name);
+        r.id = int64_t(fd::hash64(r.title));
+        return r;
+    }
+    case w::Kind::Folder: {
+        const fd::FolderDir& x = folders_->dir(e.at);
+        w::Row r;
+        r.kind = w::Kind::Folder;
+        r.id = int64_t(folder_id(e.at));
+        r.title = folders_->name(e.at);
+        if (x.parent == 0) {
+            auto it = names.find(root_number(r.title));
+            if (it != names.end())
+                r.title = it->second;
+        }
+        r.count = int32_t(x.total);
+        uint32_t d = e.at;
+        while (folders_->dir(d).children)
+            d = folders_->dir(d).child;
+        if (folders_->dir(d).own)
+            r.art = art_of_track(folders_->own_track(d, 0));
+        return r;
+    }
+    case w::Kind::Playlist:
+    case w::Kind::Service:
+        break;
+    }
+    return w::Row{};
+}
+
+uint64_t View::ent_id(const Ent& e) const
+{
+    switch (e.kind) {
+    case w::Kind::Song:
+        return track_id(e.at);
+    case w::Kind::Album:
+        return album_id(e.at);
+    case w::Kind::Artist:
+        return artist_id(e.at);
+    case w::Kind::Genre:
+        return fd::hash64(snap_->str(genres_->rows[e.at].name));
+    case w::Kind::Folder:
+        return folder_id(e.at);
+    case w::Kind::Playlist:
+    case w::Kind::Service:
+        break;
+    }
+    return 0;
+}
+
+uint8_t View::section(const Ent& e) const
+{
+    const fd::Snapshot& s = *snap_;
+    switch (e.kind) {
+    case w::Kind::Song:
+        return s.track(e.at).section;
+    case w::Kind::Album:
+        return s.album(e.at).section;
+    case w::Kind::Artist:
+        return s.artist(e.at).section;
+    case w::Kind::Genre:
+        return genres_->rows[e.at].section;
+    case w::Kind::Folder:
+        return folders_->dir(e.at).section;
+    case w::Kind::Playlist:
+    case w::Kind::Service:
+        break;
+    }
+    return 0;
+}
+
+bool View::tracks(const w::Listing& l, std::vector<uint32_t>& out) const
+{
+    std::vector<Ent> ents;
+    out.clear();
+    if (!fixed(l, ents))
+        return false;
+    for (const Ent& e : ents)
+        out.push_back(e.kind == w::Kind::Song ? e.at : fd::kNone);
+    return true;
+}
+
+bool View::picks(const std::vector<uint32_t>& tracks, std::vector<Pick>& out) const
+{
+    const fd::Snapshot& s = *snap_;
+    std::vector<std::string> paths;
+    std::vector<uint8_t> ok;
+    out.clear();
+    if (!s.paths(tracks, paths, ok, nullptr, tree_ + "/"))
+        return false;
+    for (size_t i = 0; i < tracks.size(); i++) {
+        if (!ok[i])
+            continue;
+        const fd::LibTrack& tr = s.track(tracks[i]);
+        Pick p;
+        p.path = std::move(paths[i]);
+        p.span = fa::Span{tr.begin_ms, tr.end_ms};
+        p.id = tr.id;
+        out.push_back(std::move(p));
+    }
+    return true;
+}
+
+bool View::path_of(uint32_t t, std::string& out) const
+{
+    fd::PathRec rec;
+    if (!snap_->path(t, rec))
+        return false;
+    out = rec.path;
+    return true;
+}
+
+uint32_t View::track_at(const std::string& rel, uint32_t begin_ms) const
+{
+    std::call_once(paths_once_, [this]() {
+        fd::PathRec rec;
+        for (uint32_t t = 0; t < snap_->tracks(); t++)
+            if (snap_->path(t, rec))
+                by_path_.emplace(rec.path + "\n" + std::to_string(snap_->track(t).begin_ms), t);
+    });
+    auto it = by_path_.find(rel + "\n" + std::to_string(begin_ms));
+    return it == by_path_.end() ? fd::kNone : it->second;
+}
+
+bool View::track_info(uint64_t id, const std::map<uint32_t, std::string>& names, w::TrackInfo& out) const
+{
+    uint32_t t = track_of(id);
+    if (t == fd::kNone)
+        return false;
+    std::string path;
+    out.lines = fd::track_info(*snap_, t, path);
+    size_t slash = path.find('/');
+    auto it = names.find(root_number(path));
+    if (slash != std::string::npos && it != names.end())
+        path = it->second + path.substr(slash);
+    out.path = path;
+    return true;
+}
+
+bool View::track_ids(uint64_t id, w::TrackIds& out) const
+{
+    const fd::Snapshot& s = *snap_;
+    uint32_t t = track_of(id);
+    if (t == fd::kNone)
+        return false;
+    const fd::LibTrack& tr = s.track(t);
+    out = w::TrackIds{};
+    for (uint32_t k = tr.artist_first; k < s.track_artists_end(t); k++)
+        out.artists.push_back(int64_t(artist_id(s.track_artist(k))));
+    if (tr.album < s.albums())
+        out.album = int64_t(album_id(tr.album));
+    if (tr.genre && *s.str(tr.genre))
+        out.genre = int64_t(fd::hash64(s.str(tr.genre)));
+    std::string path;
+    if (path_of(t, path))
+        for (size_t at = path.find('/'); at != std::string::npos; at = path.find('/', at + 1))
+            out.folders.push_back(int64_t(fd::hash64(path.substr(0, at))));
+    return true;
+}
+
+Shelf::Shelf(ShelfConfig c)
+    : c_(std::move(c)), own_roots_(c_.roots ? nullptr : std::make_unique<FileRoots>(c_.dir + "/roots.bin", c_.tree)),
+      roots_(c_.roots ? c_.roots : own_roots_.get()), posix_(c_.tree, *roots_),
+      ghost_(c_.tree, c_.fs ? *c_.fs : static_cast<const fd::TreeFs&>(posix_),
+             [this]() { return lib_.scan_done(); }),
+      card_(c_.tree, c_.fs ? *c_.fs : static_cast<const fd::TreeFs&>(posix_)),
+      pics_(c_.cache.empty() ? std::string() : c_.cache + "/" + kArtDir, kArtCap),
+      photos_(c_.cache.empty() ? std::string() : c_.cache + "/" + kPhotoDir, kArtCap)
+{
+}
+
+Shelf::~Shelf()
+{
+    stop();
+}
+
+bool Shelf::start(fd::Persist* persist)
+{
+    persist_ = persist;
+    if (!fd::mkdirs(c_.dir) || !fd::mkdirs(c_.dir + "/" + kLibDir) || !fd::mkdirs(c_.dir + "/" + kTreesDir))
+        return false;
+    pics_.start();
+    photos_.start();
+    if (!c_.cache.empty()) {
+        std::string old = c_.cache + "/" + kOldOggDir;
+        if (DIR* d = opendir(old.c_str())) {
+            while (dirent* e = readdir(d))
+                if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+                    unlink((old + "/" + e->d_name).c_str());
+            closedir(d);
+            rmdir(old.c_str());
+        }
+    }
+    load();
+    load_edits();
+    refresh_names();
+    {
+        std::lock_guard<std::mutex> l(log_mu_);
+        log_.attach(persist_, c_.dir + "/" + fd::kPlayLogFile);
+        log_.load();
+    }
+    history_from_log();
+    publish(std::make_shared<View>(1, fd::Snapshot::empty(), nullptr, nullptr, std::vector<uint32_t>{}, c_.tree));
+    fd::ScanOptions o;
+    o.root = c_.tree;
+    o.data_dir = c_.dir + "/" + kLibDir;
+    o.fs = &ghost_;
+    std::string err;
+    ghost_.load(persist_, c_.dir + "/" + kCuesFile);
+    ghost_.set_snapshot(fd::Snapshot::load(o.data_dir, &err));
+    bool scan_now = !roots_->list().empty() || access((o.data_dir + "/" + fd::kLibFile).c_str(), F_OK) == 0;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        start_scan_ = scan_now;
+        ready_ = !scan_now;
+        scan_done0_ = lib_.scan_done();
+    }
+    if (!lib_.start(o, persist_, scan_now, false))
+        return false;
+    started_ = true;
+    return true;
+}
+
+void Shelf::stop()
+{
+    if (!started_)
+        return;
+    started_ = false;
+    lib_.stop();
+    crashrec::scan_clear();
+}
+
+void Shelf::load()
+{
+    std::vector<uint8_t> b;
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    if (read_store(c_.dir + "/" + kPinsFile, b)) {
+        w::Reader in(b.data(), b.size());
+        live_.qp_rev = in.i64();
+        int32_t n = in.i32();
+        for (int32_t i = 0; i < n && in.ok(); i++) {
+            w::Kind k = w::Kind(in.tag(w::kKinds));
+            uint64_t id = uint64_t(in.i64());
+            if (in.ok())
+                live_.pins.push_back({k, id});
+        }
+    }
+    if (read_store(c_.dir + "/" + kFavoritesFile, b)) {
+        w::Reader in(b.data(), b.size());
+        live_.fav_rev = in.i64();
+        int32_t n = in.i32();
+        for (int32_t i = 0; i < n && in.ok(); i++) {
+            uint64_t id = uint64_t(in.i64());
+            if (in.ok())
+                live_.favorites.push_back(id);
+        }
+    }
+    if (read_store(c_.dir + "/" + kListsFile, b)) {
+        w::Reader in(b.data(), b.size());
+        live_.lists_rev = in.i64();
+        live_.next_list = in.i64();
+        int32_t n = in.i32();
+        for (int32_t i = 0; i < n && in.ok(); i++) {
+            UserList u;
+            u.id = in.i64();
+            u.name = in.str();
+            u.rev = in.i64();
+            int32_t m = in.i32();
+            for (int32_t k = 0; k < m && in.ok(); k++)
+                u.tracks.push_back(uint64_t(in.i64()));
+            if (in.ok())
+                live_.lists.push_back(std::move(u));
+        }
+    }
+    if (read_store(c_.dir + "/" + kNamesFile, b)) {
+        w::Reader in(b.data(), b.size());
+        int32_t n = in.i32();
+        for (int32_t i = 0; i < n && in.ok(); i++) {
+            std::string source = in.str(), name = in.str();
+            if (in.ok())
+                live_.list_names[fd::m3u_fold(source)] = {source, name};
+        }
+    }
+    if (read_store(c_.dir + "/" + kOffsetsFile, b)) {
+        w::Reader in(b.data(), b.size());
+        int32_t n = in.i32();
+        for (int32_t i = 0; i < n && in.ok(); i++) {
+            uint64_t id = uint64_t(in.i64());
+            int32_t ms = in.i32();
+            if (in.ok())
+                live_.offsets.push_back({id, ms});
+        }
+    }
+}
+
+void Shelf::refresh_names(bool mount, bool fresh)
+{
+    std::vector<w::Root> rs = roots_->list(fresh);
+    std::vector<uint32_t> drops;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        shared_.reset();
+        live_.names.clear();
+        for (const w::Root& r : rs) {
+            live_.names[uint32_t(r.id)] = root_name(r.uri);
+            auto was = std::find_if(shown_roots_.begin(), shown_roots_.end(),
+                                    [&](const w::Root& o) { return o.id == r.id; });
+            if ((mount && r.available) || was == shown_roots_.end() || was->available != r.available)
+                drops.push_back(uint32_t(r.id));
+        }
+        for (const w::Root& o : shown_roots_)
+            if (std::none_of(rs.begin(), rs.end(), [&](const w::Root& r) { return r.id == o.id; }))
+                drops.push_back(uint32_t(o.id));
+        shown_roots_ = std::move(rs);
+    }
+    for (uint32_t r : drops) {
+        if (c_.drop_root)
+            c_.drop_root(r);
+        card_.drop(r);
+        std::string pre = "card r" + std::to_string(r) + " ";
+        auto of_root = [&](const std::string& id) { return id.compare(0, pre.size(), pre) == 0; };
+        std::lock_guard<std::mutex> l(plain_mu_);
+        undecodable_.erase(std::remove_if(undecodable_.begin(), undecodable_.end(), of_root), undecodable_.end());
+        stale_.erase(std::remove_if(stale_.begin(), stale_.end(), of_root), stale_.end());
+    }
+}
+
+void Shelf::save_pins()
+{
+    w::Writer o;
+    o.i64(live_.qp_rev);
+    o.i32(int32_t(live_.pins.size()));
+    for (const PinRec& p : live_.pins) {
+        o.i32(int32_t(p.kind));
+        o.i64(int64_t(p.id));
+    }
+    write_store(persist_, c_.dir + "/" + kPinsFile, seal_store(o));
+}
+
+void Shelf::save_favorites()
+{
+    w::Writer o;
+    o.i64(live_.fav_rev);
+    o.i32(int32_t(live_.favorites.size()));
+    for (uint64_t id : live_.favorites)
+        o.i64(int64_t(id));
+    write_store(persist_, c_.dir + "/" + kFavoritesFile, seal_store(o));
+}
+
+void Shelf::save_lists()
+{
+    w::Writer o;
+    o.i64(live_.lists_rev);
+    o.i64(live_.next_list);
+    o.i32(int32_t(live_.lists.size()));
+    for (const UserList& u : live_.lists) {
+        o.i64(u.id);
+        o.str(u.name);
+        o.i64(u.rev);
+        o.i32(int32_t(u.tracks.size()));
+        for (uint64_t t : u.tracks)
+            o.i64(int64_t(t));
+    }
+    write_store(persist_, c_.dir + "/" + kListsFile, seal_store(o));
+}
+
+void Shelf::save_names()
+{
+    w::Writer o;
+    o.i32(int32_t(live_.list_names.size()));
+    for (const auto& n : live_.list_names) {
+        o.str(n.second.source);
+        o.str(n.second.name);
+    }
+    write_store(persist_, c_.dir + "/" + kNamesFile, seal_store(o));
+}
+
+void Shelf::prune_names(const View& v)
+{
+    std::vector<std::string> unread;
+    for (const std::string& d : not_read_)
+        unread.push_back(fd::m3u_fold(d));
+    std::sort(unread.begin(), unread.end());
+    std::vector<std::pair<std::string, ListName>> missing;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        const fd::PlaylistSet* set = tree_lists(v, live_);
+        for (const auto& n : live_.list_names) {
+            uint32_t root = root_number(n.first);
+            bool up = std::any_of(shown_roots_.begin(), shown_roots_.end(),
+                                  [&](const w::Root& r) { return uint32_t(r.id) == root && r.available; });
+            bool shown = set && std::any_of(set->lists.begin(), set->lists.end(),
+                                            [&](const fd::Playlist& p) { return fd::m3u_fold(p.source) == n.first; });
+            if (up && !shown && !fd::not_read_has(unread, n.first))
+                missing.push_back(n);
+        }
+    }
+    const fd::TreeFs* fs = c_.fs ? c_.fs : &posix_;
+    std::vector<std::pair<std::string, ListName>> gone;
+    for (const auto& m : missing)
+        if (list_gone(*fs, c_.tree + "/" + m.second.source))
+            gone.push_back(m);
+    if (gone.empty())
+        return;
+    std::lock_guard<std::mutex> l(mu_);
+    size_t had = live_.list_names.size();
+    for (const auto& g : gone) {
+        auto it = live_.list_names.find(g.first);
+        if (it != live_.list_names.end() && it->second.source == g.second.source && it->second.name == g.second.name)
+            live_.list_names.erase(it);
+    }
+    if (live_.list_names.size() != had) {
+        shared_.reset();
+        save_names();
+    }
+}
+
+void Shelf::save_offsets()
+{
+    w::Writer o;
+    o.i32(int32_t(live_.offsets.size()));
+    for (const auto& p : live_.offsets) {
+        o.i64(int64_t(p.first));
+        o.i32(p.second);
+    }
+    write_store(persist_, c_.dir + "/" + kOffsetsFile, seal_store(o));
+}
+
+std::string Shelf::root_name(const std::string& uri) const
+{
+    size_t slash = uri.rfind('/');
+    std::string tail = unescape(slash == std::string::npos ? uri : uri.substr(slash + 1));
+    size_t colon = tail.rfind(':');
+    return colon == std::string::npos ? tail : tail.substr(colon + 1);
+}
+
+void Shelf::history_from_log()
+{
+    std::vector<uint64_t> h;
+    {
+        std::lock_guard<std::mutex> l(log_mu_);
+        const std::deque<fd::PlayEntry>& es = log_.entries();
+        for (auto it = es.rbegin(); it != es.rend() && h.size() < kHistoryRows; ++it)
+            if (it->track && std::find(h.begin(), h.end(), it->track) == h.end())
+                h.push_back(it->track);
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    live_.history = std::move(h);
+}
+
+void Shelf::publish(std::shared_ptr<View> v)
+{
+    int64_t now = c_.clock();
+    int64_t lease = c_.lease_ms * kNsPerMs;
+    std::lock_guard<std::mutex> l(mu_);
+    if (current_)
+        current_->superseded = now;
+    gen_ = v->gen();
+    views_[gen_] = v;
+    current_ = v;
+    for (auto it = views_.begin(); it != views_.end();)
+        it = it->second->superseded >= 0 && now - it->second->superseded >= lease ? views_.erase(it) : std::next(it);
+}
+
+void Shelf::prune_pins(const View& v, const View* was, const std::vector<std::string>& not_read)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    size_t had = live_.pins.size();
+    live_.pins.erase(std::remove_if(live_.pins.begin(), live_.pins.end(),
+                                    [&](const PinRec& p) {
+                                        if (v.has(p.kind, p.id))
+                                            return false;
+                                        if (not_read.empty())
+                                            return true;
+                                        std::vector<uint32_t> tracks;
+                                        return was && was->pin_tracks(p.kind, p.id, tracks) &&
+                                               !fd::not_read_tracks(was->snap(), tracks, not_read);
+                                    }),
+                     live_.pins.end());
+    if (live_.pins.size() != had) {
+        live_.qp_rev++;
+        save_pins();
+    }
+}
+
+void Shelf::move_albums(const fd::AlbumMoves& moves)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    bool moved = false;
+    for (const auto& m : moves)
+        for (PinRec& p : live_.pins)
+            if (p.kind == w::Kind::Album && p.id == m.first) {
+                p.id = m.second;
+                moved = true;
+            }
+    if (!moved)
+        return;
+    shared_.reset();
+    std::vector<PinRec> kept;
+    for (const PinRec& p : live_.pins)
+        if (std::none_of(kept.begin(), kept.end(), [&](const PinRec& k) { return k.kind == p.kind && k.id == p.id; }))
+            kept.push_back(p);
+    live_.pins.swap(kept);
+    live_.qp_rev++;
+    save_pins();
+}
+
+bool Shelf::take()
+{
+    std::vector<uint32_t> newest;
+    std::shared_ptr<const fd::Folders> folders;
+    fd::AlbumMoves moves;
+    fd::CardView card;
+    std::vector<std::string> not_read;
+    std::shared_ptr<const fd::Snapshot> s = lib_.take(&newest, &folders, &moves, nullptr, &card, nullptr, &not_read);
+    std::shared_ptr<const fd::PlaylistSet> lists = lib_.take_playlists();
+    if (lists)
+        lists_ = lists;
+    if (!s)
+        return false;
+    ghost_.set_snapshot(s);
+    if (card.scanned)
+        not_read_ = not_read;
+    std::shared_ptr<const View> was = current();
+    refresh_names();
+    uint32_t gen = generation() + 1;
+    auto v = std::make_shared<View>(gen, s, folders, lists_, std::move(newest), c_.tree);
+    merge_trees(*v);
+    publish(v);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        ready_ = true;
+    }
+    move_albums(moves);
+    if (card.scanned && s->tracks() > 0)
+        prune_pins(*v, was.get(), not_read);
+    if (card.scanned && v->lists())
+        prune_names(*v);
+    return true;
+}
+
+bool Shelf::poll_scan()
+{
+    if (lib_held_ && lib_.held()) {
+        lib_.hold(false);
+        lib_held_ = false;
+    }
+    w::Scan now;
+    uint32_t done = lib_.scan_done();
+    bool good = lib_.scan_ok();
+    for (uint32_t again = lib_.scan_done(); again != done; again = lib_.scan_done()) {
+        done = again;
+        good = lib_.scan_ok();
+    }
+    now.running = lib_.scanning();
+    std::shared_ptr<const View> v = current();
+    now.found = now.running ? lib_.found() : int32_t(v->snap().tracks());
+    now.failed = !now.running && done > 0 && !good;
+    now.not_read = int32_t(lib_.scan_not_read());
+    now.asked = int64_t(lib_.requested());
+    now.done = int64_t(done);
+    now.good = good;
+    uint32_t ticket = 0;
+    if (ghost_.armed(ticket)) {
+        if (done >= ticket) {
+            ghost_.disarm();
+            if (!good && done - seen_ > uint32_t(std::count_if(rebuilt_.begin(), rebuilt_.end(),
+                                                                [&](uint32_t n) { return n > seen_ && n <= done; })))
+                lib_.rescan();
+        } else if (good) {
+            seen_ = std::max(seen_, done);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (start_scan_ && done > scan_done0_) {
+            start_scan_ = false;
+            ready_ = true;
+        }
+        if (now == scan_)
+            return false;
+        scan_ = now;
+    }
+    refresh_names();
+    return true;
+}
+
+bool Shelf::scan_unpolled() const
+{
+    if (scan_queued())
+        return true;
+    uint32_t done = lib_.scan_done();
+    std::lock_guard<std::mutex> l(mu_);
+    return scan_.done != int64_t(done);
+}
+
+int Shelf::art_waits() const
+{
+    std::lock_guard<std::mutex> l(plain_mu_);
+    return art_waits_;
+}
+
+bool Shelf::ready() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return ready_;
+}
+
+uint32_t Shelf::generation() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return gen_;
+}
+
+std::shared_ptr<const View> Shelf::current() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return current_;
+}
+
+std::shared_ptr<const View> Shelf::view(uint32_t gen) const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    auto it = views_.find(gen);
+    if (it == views_.end())
+        return nullptr;
+    if (it->second->superseded >= 0 && c_.clock() - it->second->superseded >= c_.lease_ms * kNsPerMs)
+        return nullptr;
+    return it->second;
+}
+
+bool Shelf::fixed_view(uint32_t gen, std::shared_ptr<const View>& out) const
+{
+    out = view(gen);
+    return out != nullptr;
+}
+
+std::vector<w::Root> Shelf::roots() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return shown_roots_;
+}
+
+std::vector<w::Item> Shelf::items() const
+{
+    std::vector<w::Item> out(6);
+    std::lock_guard<std::mutex> l(mu_);
+    out[0].tag = w::Item::Generation;
+    out[0].value = gen_;
+    out[0].ready = ready_;
+    out[1].tag = w::Item::Roots;
+    out[1].roots = shown_roots_;
+    out[2].tag = w::Item::ScanState;
+    out[2].scan = scan_;
+    out[3].tag = w::Item::QuickplayRevision;
+    out[3].value = live_.qp_rev;
+    out[4].tag = w::Item::FavoritesRevision;
+    out[4].value = live_.fav_rev;
+    out[5].tag = w::Item::PlaylistsRevision;
+    out[5].value = live_.lists_rev;
+    return out;
+}
+
+w::Reply Shelf::add_root(const std::string& uri)
+{
+    std::string err;
+    switch (roots_->add(uri, err)) {
+    case RootAdd::Rejected:
+        return w::Reply::failed(w::Fault::Argument, err);
+    case RootAdd::Unwritten:
+        fd::log_info("funeplayer: %s\n", err.c_str());
+        return w::Reply::failed(w::Fault::Refused, err);
+    case RootAdd::Added:
+        break;
+    }
+    refresh_names();
+    lib_.rescan();
+    card_moved();
+    return w::Reply::done();
+}
+
+w::Reply Shelf::remove_root(const std::string& uri, uint32_t& gone)
+{
+    gone = UINT32_MAX;
+    for (const w::Root& r : roots_->list())
+        if (r.uri == uri)
+            gone = uint32_t(r.id);
+    if (gone == UINT32_MAX || !roots_->remove(uri)) {
+        gone = UINT32_MAX;
+        return w::Reply::done();
+    }
+    refresh_names();
+    drop_edits("r" + std::to_string(gone) + "/");
+    lib_.rescan();
+    card_moved();
+    return w::Reply::done();
+}
+
+uint32_t Shelf::rescan()
+{
+    return lib_.rescan();
+}
+
+w::Reply Shelf::rebuild()
+{
+    refresh_names(false, true);
+    for (const w::Root& r : roots())
+        if (!r.available)
+            return w::Reply::failed(w::Fault::Refused, "folder not present");
+    uint32_t done = 0;
+    if (ghost_.arm(done)) {
+        seen_ = done;
+        rebuilt_.clear();
+    }
+    uint32_t asked = lib_.requested();
+    uint32_t n = lib_.rebuild();
+    if (n > asked)
+        rebuilt_.push_back(n);
+    ghost_.ticket(n);
+    return w::Reply::of_id(int64_t(n));
+}
+
+void Shelf::rescan_paths(const std::vector<std::string>& paths)
+{
+    lib_.rescan_paths(paths);
+}
+
+void Shelf::ejected()
+{
+    lib_.hold(true);
+    lib_held_ = true;
+    refresh_names();
+    card_moved();
+}
+
+void Shelf::mounted()
+{
+    refresh_names(true);
+    lib_.rescan(true);
+    card_moved();
+}
+
+void Shelf::card_moved()
+{
+    card_seq_++;
+    settle_ = lib_.requested();
+}
+
+const fd::PlaylistSet* Shelf::tree_lists(const View& v, const Live& s) const
+{
+    return s.trees && s.trees_at == v.snap_ptr() ? s.trees.get() : v.lists();
+}
+
+const std::string& Shelf::shown_name(const Live& s, const fd::Playlist& p)
+{
+    auto it = s.list_names.find(fd::m3u_fold(p.source));
+    return it == s.list_names.end() ? p.name : it->second.name;
+}
+
+bool Shelf::tree_at(const View& v, int64_t id, TreeAt& out) const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    const fd::PlaylistSet* set = tree_lists(v, live_);
+    if (!set)
+        return false;
+    for (const fd::Playlist& p : set->lists)
+        if (int64_t(tree_list_id(p.source)) == id && !tree_favorites(p.source)) {
+            out.source = p.source;
+            out.tracks = p.tracks;
+            auto r = live_.tree_revs.find(p.source);
+            out.rev = set == live_.trees.get() && r != live_.tree_revs.end() ? r->second : 0;
+            return true;
+        }
+    return false;
+}
+
+TreeEdit* Shelf::tree_edit(const View& v, const std::string& source, bool& unread)
+{
+    unread = false;
+    if (edit_snap_ != v.snap_ptr())
+        merge_trees(v);
+    std::string key = fd::m3u_fold(source);
+    auto it = edits_.find(key);
+    if (it != edits_.end())
+        return it->second.gone ? nullptr : &it->second;
+    const fd::TreeFs* fs = c_.fs ? c_.fs : &posix_;
+    std::string path = c_.tree + "/" + source;
+    std::vector<uint8_t> raw;
+    fd::TreeRes r = fs->read(path, raw, kListCap);
+    if (r.cls == fd::TreeErr::Gone)
+        r = fs->read(path + ".tmp", raw, kListCap);
+    if (r.cls != fd::TreeErr::Ok || raw.size() > kListCap) {
+        unread = true;
+        return nullptr;
+    }
+    TreeEdit e;
+    edit_init(e.d, source);
+    e.d.doc = fd::m3u_parse(raw, e.d.dir, c_.tree);
+    e.d.resolve(edit_snap_.get(), c_.dir + "/" + kLibDir, not_read_);
+    return &(edits_[key] = std::move(e));
+}
+
+void Shelf::tree_edited(TreeEdit& e, const View& v)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        e.rev = ++live_.lists_rev;
+        save_lists();
+    }
+    save_edit(e);
+    merge_trees(v);
+}
+
+void Shelf::merge_trees(const View& v)
+{
+    if (edit_snap_ != v.snap_ptr()) {
+        edit_snap_ = v.snap_ptr();
+        for (auto& e : edits_)
+            if (!e.second.gone)
+                e.second.d.resolve(edit_snap_.get(), c_.dir + "/" + kLibDir, not_read_);
+    }
+    auto out = std::make_shared<fd::PlaylistSet>();
+    const fd::PlaylistSet* scanned = v.lists();
+    out->stamp = scanned ? scanned->stamp : v.snap().head().paths_stamp;
+    if (scanned)
+        for (const fd::Playlist& p : scanned->lists)
+            if (edits_.find(fd::m3u_fold(p.source)) == edits_.end() && !tree_favorites(p.source))
+                out->lists.push_back(p);
+    std::map<std::string, int64_t> revs;
+    for (const auto& e : edits_) {
+        revs[e.second.d.list.source] = e.second.rev;
+        if (!e.second.gone)
+            out->lists.push_back(e.second.d.list);
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    std::vector<std::pair<std::string, fd::Playlist>> keyed;
+    keyed.reserve(out->lists.size());
+    for (fd::Playlist& p : out->lists)
+        keyed.emplace_back(fd::section_key(shown_name(live_, p), false).sort, std::move(p));
+    std::sort(keyed.begin(), keyed.end(), [](const auto& x, const auto& y) {
+        return x.first != y.first ? x.first < y.first : x.second.source < y.second.source;
+    });
+    out->lists.clear();
+    for (auto& k : keyed)
+        out->lists.push_back(std::move(k.second));
+    shared_.reset();
+    live_.trees = std::move(out);
+    live_.trees_at = edit_snap_;
+    live_.tree_revs = std::move(revs);
+}
+
+std::string Shelf::edit_path(const std::string& source) const
+{
+    char name[24];
+    snprintf(name, sizeof name, "%016llx", (unsigned long long)fd::hash64(fd::m3u_fold(source)));
+    return c_.dir + "/" + kTreesDir + "/" + name;
+}
+
+void Shelf::save_edit(const TreeEdit& e)
+{
+    std::vector<uint8_t> bytes = fd::m3u_bytes(e.d.doc);
+    w::Writer o;
+    o.str(e.d.list.source);
+    o.flag(e.gone);
+    o.i64(e.rev);
+    o.str(std::string(bytes.begin(), bytes.end()));
+    write_store(persist_, edit_path(e.d.list.source), seal_store(o));
+}
+
+void Shelf::load_edits()
+{
+    std::string dir = c_.dir + "/" + kTreesDir;
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return;
+    std::vector<std::string> names;
+    while (dirent* ent = readdir(d))
+        if (ent->d_name[0] != '.')
+            names.push_back(ent->d_name);
+    closedir(d);
+    int64_t top = 0;
+    for (const std::string& n : names) {
+        std::vector<uint8_t> b;
+        if (!read_store(dir + "/" + n, b))
+            continue;
+        w::Reader in(b.data(), b.size());
+        std::string source = in.str();
+        bool gone = in.flag();
+        int64_t rev = in.i64();
+        std::string text = in.str();
+        if (!in.done() || source.empty() || edit_path(source) != dir + "/" + n)
+            continue;
+        TreeEdit e;
+        edit_init(e.d, source);
+        e.gone = gone;
+        e.rev = rev;
+        if (!gone)
+            e.d.doc = fd::m3u_parse(std::vector<uint8_t>(text.begin(), text.end()), e.d.dir, c_.tree);
+        top = std::max(top, rev);
+        edits_[fd::m3u_fold(source)] = std::move(e);
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    live_.lists_rev = std::max(live_.lists_rev, top);
+}
+
+void Shelf::drop_edits(const std::string& prefix)
+{
+    bool hit = false;
+    for (auto it = edits_.begin(); it != edits_.end();) {
+        if (it->second.d.list.source.compare(0, prefix.size(), prefix) != 0) {
+            ++it;
+            continue;
+        }
+        std::string path = edit_path(it->second.d.list.source);
+        if (persist_)
+            persist_->remove(path, c_.dir + "/" + kTreesDir);
+        else
+            unlink(path.c_str());
+        it = edits_.erase(it);
+        hit = true;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        size_t had = live_.list_names.size();
+        std::string key = fd::m3u_fold(prefix);
+        for (auto it = live_.list_names.begin(); it != live_.list_names.end();)
+            it = it->first.compare(0, key.size(), key) == 0 ? live_.list_names.erase(it) : std::next(it);
+        if (live_.list_names.size() != had) {
+            shared_.reset();
+            save_names();
+            hit = true;
+        }
+    }
+    if (hit)
+        merge_trees(*current());
+}
+
+w::Reply Shelf::pin(w::Kind k, int64_t id, bool on)
+{
+    if (on && k == w::Kind::Service)
+        return w::Reply::failed(w::Fault::Argument, "service cannot be pinned");
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    auto it = std::find_if(live_.pins.begin(), live_.pins.end(),
+                           [&](const PinRec& p) { return p.kind == k && p.id == uint64_t(id); });
+    if (on == (it != live_.pins.end()))
+        return w::Reply::done();
+    if (on)
+        live_.pins.push_back({k, uint64_t(id)});
+    else
+        live_.pins.erase(it);
+    live_.qp_rev++;
+    save_pins();
+    return w::Reply::done();
+}
+
+w::Reply Shelf::toggle_favorite(int64_t track)
+{
+    std::shared_ptr<const View> v = current();
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    auto it = std::find(live_.favorites.begin(), live_.favorites.end(), uint64_t(track));
+    bool on = it == live_.favorites.end();
+    if (on && v->track_of(uint64_t(track)) == fd::kNone)
+        return w::Reply::of_flag(false);
+    if (on)
+        live_.favorites.insert(live_.favorites.begin(), uint64_t(track));
+    else
+        live_.favorites.erase(it);
+    live_.fav_rev++;
+    save_favorites();
+    return w::Reply::of_flag(on);
+}
+
+w::Reply Shelf::favorites_add(const std::vector<uint64_t>& tracks)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    std::vector<uint64_t> batch;
+    for (uint64_t t : tracks)
+        if (std::find(live_.favorites.begin(), live_.favorites.end(), t) == live_.favorites.end() &&
+            std::find(batch.begin(), batch.end(), t) == batch.end())
+            batch.push_back(t);
+    if (batch.empty())
+        return w::Reply::of_id(0);
+    shared_.reset();
+    live_.favorites.insert(live_.favorites.begin(), batch.begin(), batch.end());
+    live_.fav_rev++;
+    save_favorites();
+    return w::Reply::of_id(int64_t(batch.size()));
+}
+
+w::Reply Shelf::favorites_remove(int32_t index, int64_t revision)
+{
+    std::shared_ptr<const View> v = current();
+    std::lock_guard<std::mutex> l(mu_);
+    if (live_.fav_rev != revision)
+        return w::Reply::stale(revision);
+    std::vector<size_t> at;
+    for (size_t i = 0; i < live_.favorites.size(); i++)
+        if (v->track_of(live_.favorites[i]) != fd::kNone)
+            at.push_back(i);
+    if (index < 0 || size_t(index) >= at.size())
+        return w::Reply::done();
+    shared_.reset();
+    live_.favorites.erase(live_.favorites.begin() + long(at[size_t(index)]));
+    live_.fav_rev++;
+    save_favorites();
+    return w::Reply::done();
+}
+
+w::Reply Shelf::favorites_move(int32_t from, int32_t to, int64_t revision)
+{
+    std::shared_ptr<const View> v = current();
+    std::lock_guard<std::mutex> l(mu_);
+    if (live_.fav_rev != revision)
+        return w::Reply::stale(revision);
+    std::vector<size_t> at;
+    for (size_t i = 0; i < live_.favorites.size(); i++)
+        if (v->track_of(live_.favorites[i]) != fd::kNone)
+            at.push_back(i);
+    if (from < 0 || to < 0 || size_t(from) >= at.size() || size_t(to) >= at.size() || from == to)
+        return w::Reply::done();
+    shared_.reset();
+    std::vector<uint64_t> shown;
+    for (size_t i : at)
+        shown.push_back(live_.favorites[i]);
+    uint64_t moved = shown[size_t(from)];
+    shown.erase(shown.begin() + from);
+    shown.insert(shown.begin() + to, moved);
+    for (size_t k = 0; k < at.size(); k++)
+        live_.favorites[at[k]] = shown[k];
+    live_.fav_rev++;
+    save_favorites();
+    return w::Reply::done();
+}
+
+w::Reply Shelf::create_list(const std::vector<uint64_t>& tracks)
+{
+    if (tracks.empty())
+        return w::Reply::of_flag(false);
+    std::shared_ptr<const View> v = current();
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    std::vector<std::string> used;
+    for (const UserList& u : live_.lists)
+        used.push_back(lower(u.name));
+    if (const fd::PlaylistSet* set = tree_lists(*v, live_))
+        for (const fd::Playlist& p : set->lists)
+            used.push_back(lower(shown_name(live_, p)));
+    int n = 1;
+    while (std::find(used.begin(), used.end(), kListName + std::to_string(n)) != used.end())
+        n++;
+    UserList u;
+    u.id = live_.next_list++;
+    u.name = kListName + std::to_string(n);
+    u.tracks = tracks;
+    u.rev = ++live_.lists_rev;
+    live_.lists.push_back(u);
+    save_lists();
+    return w::Reply::of_id(u.id);
+}
+
+w::Reply Shelf::list_add(int64_t id, const std::vector<uint64_t>& tracks)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        for (UserList& u : live_.lists)
+            if (u.id == id) {
+                if (tracks.empty())
+                    return w::Reply::done();
+                shared_.reset();
+                u.tracks.insert(u.tracks.end(), tracks.begin(), tracks.end());
+                u.rev = ++live_.lists_rev;
+                save_lists();
+                return w::Reply::done();
+            }
+    }
+    std::shared_ptr<const View> v = current();
+    TreeAt t;
+    if (!tree_at(*v, id, t))
+        return w::Reply::done();
+    if (!tree_writable(t.source))
+        return w::Reply::failed(w::Fault::Refused, "");
+    if (tracks.empty())
+        return w::Reply::done();
+    bool unread = false;
+    TreeEdit* e = tree_edit(*v, t.source, unread);
+    if (!e)
+        return unread ? w::Reply::failed(w::Fault::State, kListUnread) : w::Reply::done();
+    std::vector<uint32_t> rows;
+    for (uint64_t k : tracks) {
+        uint32_t r = v->track_of(k);
+        if (r != fd::kNone)
+            rows.push_back(r);
+    }
+    if (e->d.add(v->snap(), rows, false, false) > 0)
+        tree_edited(*e, *v);
+    return w::Reply::done();
+}
+
+w::Reply Shelf::list_remove(int64_t id, int32_t index, int64_t revision)
+{
+    std::shared_ptr<const View> v = current();
+    int64_t base = int64_t(v->gen()) << kListShift;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        for (UserList& u : live_.lists)
+            if (u.id == id) {
+                if ((base | u.rev) != revision)
+                    return w::Reply::stale(revision);
+                std::vector<size_t> at;
+                for (size_t i = 0; i < u.tracks.size(); i++)
+                    if (v->track_of(u.tracks[i]) != fd::kNone)
+                        at.push_back(i);
+                if (index < 0 || size_t(index) >= at.size())
+                    return w::Reply::done();
+                shared_.reset();
+                u.tracks.erase(u.tracks.begin() + long(at[size_t(index)]));
+                u.rev = ++live_.lists_rev;
+                save_lists();
+                return w::Reply::done();
+            }
+    }
+    TreeAt t;
+    if (!tree_at(*v, id, t))
+        return w::Reply::done();
+    if (!tree_writable(t.source))
+        return w::Reply::failed(w::Fault::Refused, "");
+    if ((base | t.rev) != revision)
+        return w::Reply::stale(revision);
+    if (index < 0 || size_t(index) >= t.tracks.size())
+        return w::Reply::done();
+    bool unread = false;
+    TreeEdit* e = tree_edit(*v, t.source, unread);
+    if (!e)
+        return unread ? w::Reply::failed(w::Fault::State, kListUnread) : w::Reply::done();
+    if (e->d.remove_row(size_t(index), t.tracks[size_t(index)]))
+        tree_edited(*e, *v);
+    return w::Reply::done();
+}
+
+w::Reply Shelf::list_move(int64_t id, int32_t from, int32_t to, int64_t revision)
+{
+    std::shared_ptr<const View> v = current();
+    int64_t base = int64_t(v->gen()) << kListShift;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        for (UserList& u : live_.lists)
+            if (u.id == id) {
+                if ((base | u.rev) != revision)
+                    return w::Reply::stale(revision);
+                std::vector<size_t> at;
+                for (size_t i = 0; i < u.tracks.size(); i++)
+                    if (v->track_of(u.tracks[i]) != fd::kNone)
+                        at.push_back(i);
+                if (from < 0 || to < 0 || size_t(from) >= at.size() || size_t(to) >= at.size() || from == to)
+                    return w::Reply::done();
+                shared_.reset();
+                std::vector<uint64_t> shown;
+                for (size_t i : at)
+                    shown.push_back(u.tracks[i]);
+                uint64_t moved = shown[size_t(from)];
+                shown.erase(shown.begin() + from);
+                shown.insert(shown.begin() + to, moved);
+                for (size_t k = 0; k < at.size(); k++)
+                    u.tracks[at[k]] = shown[k];
+                u.rev = ++live_.lists_rev;
+                save_lists();
+                return w::Reply::done();
+            }
+    }
+    TreeAt t;
+    if (!tree_at(*v, id, t))
+        return w::Reply::done();
+    if (!tree_writable(t.source))
+        return w::Reply::failed(w::Fault::Refused, "");
+    if ((base | t.rev) != revision)
+        return w::Reply::stale(revision);
+    if (from < 0 || to < 0 || size_t(from) >= t.tracks.size() || size_t(to) >= t.tracks.size() || from == to)
+        return w::Reply::done();
+    bool unread = false;
+    TreeEdit* e = tree_edit(*v, t.source, unread);
+    if (!e)
+        return unread ? w::Reply::failed(w::Fault::State, kListUnread) : w::Reply::done();
+    uint32_t track = t.tracks[size_t(from)];
+    int d = to > from ? 1 : -1;
+    long row = from;
+    bool moved = false;
+    while (row != to) {
+        long next = e->d.move_row(size_t(row), track, d);
+        if (next < 0)
+            break;
+        moved = true;
+        row = next;
+        if ((d > 0 && row > to) || (d < 0 && row < to))
+            break;
+    }
+    if (moved)
+        tree_edited(*e, *v);
+    return w::Reply::done();
+}
+
+w::Reply Shelf::delete_list(int64_t id, bool* gone)
+{
+    *gone = false;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        auto it = std::find_if(live_.lists.begin(), live_.lists.end(), [&](const UserList& u) { return u.id == id; });
+        if (it != live_.lists.end()) {
+            shared_.reset();
+            live_.lists.erase(it);
+            live_.lists_rev++;
+            save_lists();
+            *gone = true;
+            return w::Reply::done();
+        }
+    }
+    std::shared_ptr<const View> v = current();
+    TreeAt t;
+    if (!tree_at(*v, id, t))
+        return w::Reply::done();
+    if (!tree_writable(t.source))
+        return w::Reply::failed(w::Fault::Refused, "");
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (live_.list_names.erase(fd::m3u_fold(t.source))) {
+            shared_.reset();
+            save_names();
+        }
+    }
+    TreeEdit& e = edits_[fd::m3u_fold(t.source)];
+    if (e.d.list.source.empty())
+        edit_init(e.d, t.source);
+    e.gone = true;
+    e.d.doc = fd::M3u{};
+    e.d.index();
+    tree_edited(e, *v);
+    *gone = true;
+    return w::Reply::done();
+}
+
+w::Reply Shelf::rename_list(int64_t id, const std::string& name)
+{
+    std::shared_ptr<const View> v = current();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        auto u = std::find_if(live_.lists.begin(), live_.lists.end(), [&](const UserList& x) { return x.id == id; });
+        const UserList* me = u != live_.lists.end() ? &*u : nullptr;
+        const fd::PlaylistSet* set = tree_lists(*v, live_);
+        const fd::Playlist* tree = nullptr;
+        if (!me && set)
+            for (const fd::Playlist& p : set->lists)
+                if (int64_t(tree_list_id(p.source)) == id && !tree_favorites(p.source)) {
+                    tree = &p;
+                    break;
+                }
+        if (!me && !tree)
+            return w::Reply::renamed(w::Renamed::Gone);
+        if (tree && !tree_writable(tree->source))
+            return w::Reply::failed(w::Fault::Refused, "");
+        if (name == (me ? me->name : shown_name(live_, *tree)))
+            return w::Reply::renamed(w::Renamed::Done);
+        if (!list_name_ok(name))
+            return w::Reply::renamed(w::Renamed::NameNotAllowed);
+        std::string f = fd::m3u_fold(name);
+        for (const UserList& o : live_.lists)
+            if (&o != me && fd::m3u_fold(o.name) == f)
+                return w::Reply::renamed(w::Renamed::NameTaken);
+        if (set)
+            for (const fd::Playlist& p : set->lists)
+                if (&p != tree && !tree_favorites(p.source) && fd::m3u_fold(shown_name(live_, p)) == f)
+                    return w::Reply::renamed(w::Renamed::NameTaken);
+        std::string source = tree ? tree->source : fd::dir_of(fd::kFavoritesFile) + "/" + me->name + ".m3u8";
+        if (favorites_name(source, name))
+            return w::Reply::renamed(w::Renamed::NameTaken);
+        shared_.reset();
+        live_.lists_rev++;
+        if (me) {
+            u->name = name;
+            u->rev = live_.lists_rev;
+            save_lists();
+            return w::Reply::renamed(w::Renamed::Done);
+        }
+        if (name == file_name(source))
+            live_.list_names.erase(fd::m3u_fold(source));
+        else
+            live_.list_names[fd::m3u_fold(source)] = {source, name};
+        save_lists();
+        save_names();
+    }
+    merge_trees(*v);
+    return w::Reply::renamed(w::Renamed::Done);
+}
+
+void Shelf::set_offset(int64_t track, int32_t ms)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    auto& o = live_.offsets;
+    o.erase(std::remove_if(o.begin(), o.end(), [&](const auto& p) { return p.first == uint64_t(track); }), o.end());
+    if (ms != 0)
+        o.push_back({uint64_t(track), ms});
+    if (o.size() > kOffsetsCap)
+        o.erase(o.begin());
+    save_offsets();
+}
+
+void Shelf::log_append(fd::PlayEntry e)
+{
+    std::lock_guard<std::mutex> l(log_mu_);
+    log_.append(std::move(e));
+}
+
+void Shelf::log_tick(int64_t now_ms)
+{
+    std::lock_guard<std::mutex> l(log_mu_);
+    log_.tick(now_ms);
+}
+
+void Shelf::plays(int64_t log, int64_t after, w::Plays& out) const
+{
+    std::lock_guard<std::mutex> l(log_mu_);
+    out = w::Plays{};
+    out.log = int64_t(log_.id());
+    const std::deque<fd::PlayEntry>& es = log_.entries();
+    size_t n = log_.served_count();
+    out.more = n < es.size();
+    int64_t from = log == out.log ? after : 0;
+    for (size_t i = 0; i < n; i++) {
+        const fd::PlayEntry& e = es[i];
+        if (int64_t(e.seq) <= from)
+            continue;
+        w::Play p;
+        p.seq = e.seq;
+        if (e.timed)
+            p.start_s = e.start_local_s;
+        if (e.has_zone)
+            p.zone_s = e.zone_s;
+        p.dur_ms = e.dur_ms;
+        p.track_no = e.track_no;
+        p.title = e.title;
+        p.artist = e.artist;
+        p.album = e.album;
+        p.album_artist = e.album_artist;
+        p.artists = e.artists;
+        p.mbids = e.mbids;
+        out.plays.push_back(std::move(p));
+    }
+}
+
+void Shelf::played(const fd::PlayEntry& e)
+{
+    if (!e.track)
+        return;
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    auto& h = live_.history;
+    h.erase(std::remove(h.begin(), h.end(), e.track), h.end());
+    h.insert(h.begin(), e.track);
+    if (h.size() > kHistoryRows)
+        h.resize(kHistoryRows);
+    live_.qp_rev++;
+    save_pins();
+}
+
+void Shelf::set_queue(QueueRows q)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    live_.queue = std::move(q);
+}
+
+bool Shelf::list_rows(const View& v, const Live& s, int64_t id, Listed& out) const
+{
+    int64_t base = int64_t(v.gen()) << kListShift;
+    for (const UserList& u : s.lists)
+        if (u.id == id) {
+            out.revision = base | u.rev;
+            for (uint64_t t : u.tracks) {
+                uint32_t k = v.track_of(t);
+                if (k != fd::kNone)
+                    out.rows.push_back(v.song_row(k));
+            }
+            return true;
+        }
+    if (const fd::PlaylistSet* set = tree_lists(v, s))
+        for (size_t i = 0; i < set->lists.size(); i++)
+            if (int64_t(tree_list_id(set->lists[i].source)) == id && !tree_favorites(set->lists[i].source)) {
+                auto r = s.tree_revs.find(set->lists[i].source);
+                out.revision = base | (set == s.trees.get() && r != s.tree_revs.end() ? r->second : 0);
+                for (uint32_t t : set->lists[i].tracks)
+                    if (t < v.snap().tracks())
+                        out.rows.push_back(v.song_row(t));
+                return true;
+            }
+    out.revision = base | s.lists_rev;
+    return false;
+}
+
+void Shelf::live_rows(const View& v, const Live& s, const w::Listing& l, Listed& out) const
+{
+    out.live = true;
+    out.rows.clear();
+    switch (l.tag) {
+    case w::Listing::Queue:
+        out.revision = s.queue.rev;
+        for (uint64_t id : s.queue.ids) {
+            uint32_t t = v.track_of(id);
+            if (t != fd::kNone) {
+                out.rows.push_back(v.song_row(t));
+            } else {
+                w::Row r;
+                r.id = int64_t(id);
+                out.rows.push_back(r);
+            }
+        }
+        return;
+    case w::Listing::Pins:
+        out.revision = s.qp_rev;
+        for (const PinRec& p : s.pins) {
+            uint32_t at = fd::kNone;
+            if (p.kind == w::Kind::Album && (at = v.album_of(p.id)) != fd::kNone)
+                out.rows.push_back(v.album_row(at));
+            else if (p.kind == w::Kind::Artist && (at = v.artist_of(p.id)) != fd::kNone)
+                out.rows.push_back(v.artist_row(at));
+            else if (p.kind == w::Kind::Song && (at = v.track_of(p.id)) != fd::kNone)
+                out.rows.push_back(v.song_row(at));
+        }
+        return;
+    case w::Listing::History:
+        out.revision = s.qp_rev;
+        for (uint64_t id : s.history) {
+            uint32_t t = v.track_of(id);
+            if (t != fd::kNone)
+                out.rows.push_back(v.song_row(t));
+        }
+        return;
+    case w::Listing::Favorites:
+        out.revision = s.fav_rev;
+        for (uint64_t id : s.favorites) {
+            uint32_t t = v.track_of(id);
+            if (t != fd::kNone)
+                out.rows.push_back(v.song_row(t));
+        }
+        return;
+    case w::Listing::Playlists: {
+        out.revision = s.lists_rev;
+        struct Keyed {
+            std::string sort;
+            const std::string* source;
+            w::Row row;
+        };
+        std::vector<Keyed> keyed;
+        auto add = [&](int64_t id, const std::string& name, int32_t count, bool writable, const std::string* source) {
+            w::Row r;
+            r.id = id;
+            r.kind = w::Kind::Playlist;
+            r.title = name;
+            r.count = count;
+            r.writable = writable;
+            keyed.push_back({fd::section_key(name, false).sort, source, std::move(r)});
+        };
+        for (const UserList& u : s.lists) {
+            int32_t n = 0;
+            for (uint64_t t : u.tracks)
+                n += v.track_of(t) != fd::kNone;
+            add(u.id, u.name, n, true, nullptr);
+        }
+        if (const fd::PlaylistSet* set = tree_lists(v, s))
+            for (const fd::Playlist& p : set->lists)
+                if (!tree_favorites(p.source))
+                    add(int64_t(tree_list_id(p.source)), shown_name(s, p), int32_t(p.tracks.size()),
+                        tree_writable(p.source), &p.source);
+        std::sort(keyed.begin(), keyed.end(), [](const Keyed& a, const Keyed& b) {
+            if (int c = a.sort.compare(b.sort))
+                return c < 0;
+            if (a.source && b.source)
+                return *a.source < *b.source;
+            if (a.source || b.source)
+                return a.source != nullptr;
+            return a.row.id < b.row.id;
+        });
+        for (Keyed& k : keyed)
+            out.rows.push_back(std::move(k.row));
+        return;
+    }
+    case w::Listing::PlaylistTracks:
+        list_rows(v, s, l.id, out);
+        return;
+    case w::Listing::Artists:
+    case w::Listing::Albums:
+    case w::Listing::Songs:
+    case w::Listing::Genres:
+    case w::Listing::ArtistAlbums:
+    case w::Listing::ArtistTracks:
+    case w::Listing::AlbumTracks:
+    case w::Listing::GenreAlbums:
+    case w::Listing::GenreTracks:
+    case w::Listing::Folder:
+    case w::Listing::FolderTracks:
+    case w::Listing::Search:
+    case w::Listing::NewAlbums:
+        return;
+    }
+}
+
+bool Shelf::list(const View& v, const Live& s, const w::Listing& l, Listed& out) const
+{
+    if (l.live()) {
+        live_rows(v, s, l, out);
+        return true;
+    }
+    out.live = false;
+    out.revision = 0;
+    return v.fixed(l, out.ents);
+}
+
+w::Row Shelf::row_at(const View& v, const Live& s, const Listed& l, size_t i) const
+{
+    return l.live ? l.rows[i] : v.row(l.ents[i], s.names);
+}
+
+uint8_t Shelf::section_at(const View& v, const Listed& l, size_t i) const
+{
+    if (!l.live)
+        return v.section(l.ents[i]);
+    return letter_of(l.rows[i].title, l.rows[i].kind == w::Kind::Artist);
+}
+
+bool Shelf::listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32_t>& out,
+                           std::shared_ptr<const View>& at)
+{
+    out.clear();
+    if (!l.live()) {
+        if (!fixed_view(gen, at))
+            return false;
+        at->tracks(l, out);
+        return true;
+    }
+    at = current();
+    std::shared_ptr<const Live> s;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        s = shared();
+    }
+    Listed rows;
+    live_rows(*at, *s, l, rows);
+    for (const w::Row& r : rows.rows)
+        out.push_back(r.kind == w::Kind::Song ? at->track_of(uint64_t(r.id)) : fd::kNone);
+    return true;
+}
+
+ThroughList Shelf::through_list(const w::Listing& l, std::vector<uint32_t>& out, std::shared_ptr<const View>& at)
+{
+    out.clear();
+    at = current();
+    std::shared_ptr<const Live> s;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        s = shared();
+    }
+    if (l.tag == w::Listing::Favorites) {
+        for (uint64_t id : s->favorites) {
+            uint32_t t = at->track_of(id);
+            if (t != fd::kNone)
+                out.push_back(t);
+        }
+        return ThroughList::Ready;
+    }
+    for (const UserList& u : s->lists)
+        if (u.id == l.id) {
+            for (uint64_t id : u.tracks) {
+                uint32_t t = at->track_of(id);
+                if (t != fd::kNone)
+                    out.push_back(t);
+            }
+            return ThroughList::Ready;
+        }
+    if (const fd::PlaylistSet* set = tree_lists(*at, *s))
+        for (const fd::Playlist& p : set->lists)
+            if (int64_t(tree_list_id(p.source)) == l.id && !tree_favorites(p.source)) {
+                for (uint32_t t : p.tracks)
+                    if (t < at->snap().tracks())
+                        out.push_back(t);
+                return ThroughList::Ready;
+            }
+    return at->lists() ? ThroughList::Gone : ThroughList::Wait;
+}
+
+namespace {
+
+std::string stamp_text(int64_t ms, char open, char close)
+{
+    char b[40];
+    snprintf(b, sizeof b, "%c%02lld:%02lld.%03lld%c", open, (long long)(ms / 60000), (long long)(ms / 1000 % 60),
+             (long long)(ms % 1000), close);
+    return b;
+}
+
+}
+
+std::string lrc_text(const std::vector<fd::LrcLine>& lines)
+{
+    std::string out;
+    for (const fd::LrcLine& l : lines) {
+        out += stamp_text(l.ms, '[', ']');
+        size_t at = 0;
+        for (const fd::LrcWord& w : l.words) {
+            size_t b = std::max(at, std::min<size_t>(w.byte, l.text.size()));
+            out.append(l.text, at, b - at);
+            out += stamp_text(l.ms + w.ms, '<', '>');
+            at = b;
+        }
+        out.append(l.text, at, std::string::npos);
+        if (l.end_ms >= 0)
+            out += stamp_text(l.ms + l.end_ms, '<', '>');
+        out += '\n';
+    }
+    return out;
+}
+
+std::string Shelf::store_key(const View& v, uint32_t t, const std::string& rel) const
+{
+    const fd::LibTrack& tr = v.snap().track(t);
+    uint16_t sub = fd::track_sub(tr);
+    return sub ? fd::track_key(rel, sub) : rel;
+}
+
+int Shelf::lyric_put(int64_t track, const std::string& text)
+{
+    std::shared_ptr<const View> v = current();
+    uint32_t t = v->track_of(uint64_t(track));
+    std::string rel;
+    if (t == fd::kNone || !v->path_of(t, rel))
+        return int(fd::LrcCode::BadValue);
+    std::string key = store_key(*v, t, rel);
+    bool same = read_capped(fd::lrc_store_path(c_.dir, key)) == text;
+    fd::LrcCode code = fd::lrc_store_put(c_.dir, key, text, fd::kLrcStoreCap, int64_t(time(nullptr)));
+    if (code == fd::LrcCode::Ok && !same)
+        set_offset(track, 0);
+    return int(code);
+}
+
+int Shelf::lyric_del(int64_t track)
+{
+    std::shared_ptr<const View> v = current();
+    uint32_t t = v->track_of(uint64_t(track));
+    std::string rel;
+    if (t == fd::kNone || !v->path_of(t, rel))
+        return int(fd::LrcCode::BadValue);
+    return int(fd::lrc_store_del(c_.dir, store_key(*v, t, rel)));
+}
+
+std::string Shelf::read_capped(const std::string& path) const
+{
+    int f = open_path(path);
+    if (f < 0)
+        return std::string();
+    std::string out;
+    struct stat sb;
+    if (fstat(f, &sb) == 0 && sb.st_size > 0 && uint64_t(sb.st_size) <= fd::kLrcCap) {
+        out.resize(size_t(sb.st_size));
+        size_t got = 0;
+        while (got < out.size()) {
+            ssize_t n = ::read(f, &out[got], out.size() - got);
+            if (n <= 0)
+                break;
+            got += size_t(n);
+        }
+        out.resize(got);
+    }
+    ::close(f);
+    return out;
+}
+
+std::string Shelf::lyrics(const View& v, uint64_t id) const
+{
+    uint32_t t = v.track_of(id);
+    std::string rel;
+    if (t == fd::kNone || !v.path_of(t, rel))
+        return std::string();
+    std::string found;
+    auto take = [&found](std::string text) {
+        std::vector<std::string> plain;
+        std::vector<fd::LrcLine> lines = fd::lrc_parse(reinterpret_cast<const uint8_t*>(text.data()), text.size(), &plain);
+        if (!lines.empty()) {
+            found = std::move(text);
+            return true;
+        }
+        if (found.empty() && !plain.empty())
+            found = std::move(text);
+        return false;
+    };
+    const fd::LibTrack& tr = v.snap().track(t);
+    std::string beside = read_capped(v.tree() + "/" + fd::lrc_path(rel));
+    std::string stored = read_capped(fd::lrc_store_path(c_.dir, store_key(v, t, rel)));
+    if (fd::track_sub(tr)) {
+        std::vector<std::string> plain;
+        std::vector<fd::LrcLine> lines = fd::lrc_parse(reinterpret_cast<const uint8_t*>(beside.data()), beside.size(), &plain);
+        if (std::any_of(lines.begin(), lines.end(), [&tr](const fd::LrcLine& l) {
+                return l.ms >= tr.begin_ms && (tr.end_ms == 0 || l.ms < tr.end_ms);
+            }))
+            return lrc_text(fd::lyrics_span(lines, tr.begin_ms, tr.end_ms));
+        if (!plain.empty())
+            found = beside;
+        take(std::move(stored));
+        return found;
+    }
+    if (take(std::move(beside)))
+        return found;
+    int f = open_path(v.tree() + "/" + rel);
+    std::vector<std::string> values;
+    struct stat sb;
+    if (f >= 0 && fstat(f, &sb) == 0)
+        values = fd::read_lyrics(f, uint64_t(sb.st_size), fd::format_of(rel.c_str()));
+    if (f >= 0)
+        ::close(f);
+    for (std::string& value : values)
+        if (take(std::move(value)))
+            return found;
+    take(std::move(stored));
+    return found;
+}
+
+std::shared_ptr<const Shelf::Live> Shelf::shared() const
+{
+    if (!shared_)
+        shared_ = std::make_shared<const Live>(live_);
+    return shared_;
+}
+
+int Shelf::open_path(const std::string& path) const
+{
+    if (c_.open && path.compare(0, c_.tree.size(), c_.tree) == 0 && c_.tree != "/")
+        return c_.open(path);
+    return ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+}
+
+bool Shelf::answer(uint32_t gen, const w::Query& q, w::Answer& out)
+{
+    out = w::Answer{};
+    bool listed = q.tag == w::Query::Rows || q.tag == w::Query::Sections || q.tag == w::Query::Jump ||
+                  q.tag == w::Query::IndexOf;
+    bool fixed = q.tag == w::Query::Info || q.tag == w::Query::Ids || q.tag == w::Query::ArtOf ||
+                 q.tag == w::Query::DeleteOffer || (listed && !q.listing.live());
+    std::shared_ptr<const View> v;
+    if (fixed) {
+        if (!fixed_view(gen, v))
+            return false;
+    } else {
+        v = current();
+    }
+    std::shared_ptr<const Live> shown;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (q.tag == w::Query::Pinned) {
+            out.tag = w::Answer::Flag;
+            out.flag = std::any_of(live_.pins.begin(), live_.pins.end(),
+                                   [&](const PinRec& p) { return p.kind == q.kind && p.id == uint64_t(q.id); });
+            return true;
+        }
+        if (q.tag == w::Query::Favorite) {
+            out.tag = w::Answer::Flag;
+            out.flag = std::find(live_.favorites.begin(), live_.favorites.end(), uint64_t(q.id)) !=
+                       live_.favorites.end();
+            return true;
+        }
+        if (q.tag == w::Query::Offset) {
+            out.tag = w::Answer::Number;
+            for (const auto& p : live_.offsets)
+                if (p.first == uint64_t(q.id))
+                    out.number = p.second;
+            return true;
+        }
+        shown = shared();
+    }
+    const Live& s = *shown;
+    switch (q.tag) {
+    case w::Query::Rows:
+    case w::Query::Jump: {
+        Listed l;
+        list(*v, s, q.listing, l);
+        int32_t total = int32_t(l.size());
+        int32_t from = std::clamp(q.offset, 0, total);
+        if (q.tag == w::Query::Jump) {
+            std::vector<uint8_t> sec(l.size());
+            for (size_t i = 0; i < l.size(); i++)
+                sec[i] = section_at(*v, l, i);
+            from = section_first(sec, q.letter);
+        }
+        int32_t to = int32_t(std::min<int64_t>(int64_t(from) + std::max(0, q.count), total));
+        w::Page p;
+        p.generation = v->gen();
+        p.offset = from;
+        p.total = total;
+        p.revision = l.revision;
+        for (int32_t i = from; i < to; i++)
+            p.rows.push_back(row_at(*v, s, l, size_t(i)));
+        out.tag = w::Answer::Paged;
+        out.page = std::move(p);
+        return true;
+    }
+    case w::Query::Sections: {
+        Listed l;
+        list(*v, s, q.listing, l);
+        out.tag = w::Answer::Bytes;
+        for (size_t i = 0; i < l.size(); i++)
+            out.bytes.push_back(section_at(*v, l, i));
+        return true;
+    }
+    case w::Query::IndexOf: {
+        Listed l;
+        list(*v, s, q.listing, l);
+        out.tag = w::Answer::Index;
+        for (size_t i = 0; i < l.size(); i++) {
+            w::Kind k = l.live ? l.rows[i].kind : l.ents[i].kind;
+            if (k != q.kind)
+                continue;
+            int64_t id = l.live ? l.rows[i].id : int64_t(v->ent_id(l.ents[i]));
+            if (id == q.id) {
+                out.index = int32_t(i);
+                break;
+            }
+        }
+        return true;
+    }
+    case w::Query::Info: {
+        out.tag = w::Answer::Info;
+        w::TrackInfo info;
+        if (v->track_info(uint64_t(q.id), s.names, info))
+            out.info = std::move(info);
+        return true;
+    }
+    case w::Query::Ids: {
+        out.tag = w::Answer::Ids;
+        w::TrackIds ids;
+        if (v->track_ids(uint64_t(q.id), ids))
+            out.ids = std::move(ids);
+        return true;
+    }
+    case w::Query::ArtOf: {
+        out.tag = w::Answer::Art;
+        uint32_t t = v->track_of(uint64_t(q.id));
+        if (t != fd::kNone)
+            out.art = v->art_of_track(t);
+        return true;
+    }
+    case w::Query::LyricText: {
+        out.tag = w::Answer::Text;
+        std::string text = lyrics(*v, uint64_t(q.id));
+        if (!text.empty())
+            out.text = std::move(text);
+        return true;
+    }
+    case w::Query::DeleteOffer: {
+        out.tag = w::Answer::Offer;
+        w::DeleteOffer o;
+        if (v->delete_offer(uint64_t(q.id), o))
+            out.offer = o;
+        return true;
+    }
+    case w::Query::Pinned:
+    case w::Query::Favorite:
+    case w::Query::Offset:
+        return true;
+    case w::Query::Deleting:
+        return false;
+    }
+    return true;
+}
+
+bool Shelf::art(uint32_t gen, const w::ArtRef& ref, int max_side, ArtFd& out)
+{
+    out = ArtFd{};
+    std::shared_ptr<const View> v;
+    if (!fixed_view(gen, v))
+        return false;
+    uint32_t t = v->track_of(uint64_t(ref.track));
+    std::string rel;
+    if (t == fd::kNone || !v->path_of(t, rel))
+        return true;
+    const fd::LibTrack& tr = v->snap().track(t);
+    std::string path = v->tree() + "/" + rel;
+    if (!ref.embedded) {
+        w::Opt<w::ArtRef> own = tr.album < v->snap().albums() ? v->art_of_album(tr.album) : w::Opt<w::ArtRef>{};
+        if (!own.on || own.v.embedded || own.v.name != ref.name || !cover_name(ref.name))
+            return true;
+        std::string cover = cover_path(fd::dir_of(path), ref.name);
+        int f = open_path(cover);
+        struct stat sb;
+        if (f < 0)
+            return true;
+        if (fstat(f, &sb) != 0) {
+            ::close(f);
+            return true;
+        }
+        out = fit(ArtFd{f, 0, int64_t(sb.st_size)}, art_key(cover, 0, int64_t(sb.st_size), sb), max_side);
+        return true;
+    }
+    bool own = tr.art_kind && uint64_t(ref.offset) == tr.art_off && uint64_t(ref.length) == tr.art_len;
+    bool album = false;
+    if (!own && tr.album < v->snap().albums()) {
+        const fd::LibAlbum& al = v->snap().album(tr.album);
+        album = al.art_track == t && al.art_kind && uint64_t(ref.offset) == al.art_off &&
+                uint64_t(ref.length) == al.art_len;
+    }
+    if (!own && !album)
+        return true;
+    uint8_t kind = own ? tr.art_kind : v->snap().album(tr.album).art_kind;
+    int f = open_path(path);
+    if (f < 0)
+        return true;
+    struct stat sb;
+    std::string key;
+    if (fstat(f, &sb) == 0)
+        key = art_key(path, ref.offset, ref.length, sb);
+    ArtFd pic{f, ref.offset, ref.length};
+    if (kind == uint8_t(fd::ArtKind::Ogg)) {
+        pic = ArtFd{};
+        if (!key.empty() && pics_.open(key, pic) < 0) {
+            std::vector<uint8_t> b;
+            if (fd::ogg_picture(f, uint64_t(sb.st_size), b) && !b.empty() && b.size() <= kPictureCap)
+                pics_.serve(key, b, pic);
+        }
+        ::close(f);
+        if (pic.fd < 0)
+            return true;
+    }
+    out = fit(pic, key, max_side);
+    return true;
+}
+
+bool Shelf::photo_artists(uint32_t gen, bool by_track, int64_t track, const std::string& text, w::PhotoArtists& out)
+{
+    out = w::PhotoArtists{};
+    std::vector<std::string> names, mbids;
+    if (by_track) {
+        std::shared_ptr<const View> v;
+        if (!fixed_view(gen, v))
+            return false;
+        const fd::Snapshot& s = v->snap();
+        uint32_t t = v->track_of(uint64_t(track));
+        if (t != fd::kNone) {
+            for (uint32_t k = s.track(t).artist_first; k < s.track_artists_end(t); k++)
+                names.push_back(s.str(s.artist(s.track_artist(k)).name));
+            mbids = mbids_of(s.str(s.track(t).mbid), names.size());
+        }
+    } else {
+        names = fd::split_artists({text}, std::string());
+    }
+    std::vector<w::Root> rs = roots();
+    std::vector<CardStore> stores;
+    for (size_t i = 0; i < names.size(); i++) {
+        w::PhotoArtist a;
+        a.name = names[i];
+        a.mbid = i < mbids.size() ? mbids[i] : std::string();
+        uint64_t key = card_key(a.name);
+        a.key = int64_t(key);
+        CardFound f = card_.find(rs, key, stores);
+        if (f.on) {
+            const CardEntry& e = f.entry;
+            a.card = w::PhotoCard{int64_t(e.root), int32_t(e.tier), e.size, e.mtime, int64_t(e.crc), e.fx, e.fy, e.name,
+                                  e.source, e.credit};
+        }
+        a.skipped = f.skipped;
+        out.artists.push_back(std::move(a));
+    }
+    for (const CardStore& c : stores)
+        out.stores.push_back(w::PhotoStore{int64_t(c.root), c.word});
+    return true;
+}
+
+void Shelf::photo_credits(w::PhotoCredits& out)
+{
+    out = w::PhotoCredits{};
+    std::vector<CardStore> stores;
+    for (const CardCredit& c : card_.credits(roots(), stores))
+        out.rows.push_back(w::PhotoCredit{c.name, c.source, c.credit});
+    for (const CardStore& c : stores)
+        out.stores.push_back(w::PhotoStore{int64_t(c.root), c.word});
+}
+
+Shelf::Mark::~Mark()
+{
+    if (k.empty())
+        return;
+    {
+        std::lock_guard<std::mutex> l(shelf->plain_mu_);
+        shelf->scaling_.erase(k);
+    }
+    shelf->plain_cv_.notify_all();
+}
+
+bool Shelf::photo_kept(const std::string& id, uint32_t crc, int w, int h, ArtFd& out)
+{
+    return photos_.open(photo_key(id, crc, w, h), out) >= 0;
+}
+
+PhotoRes Shelf::stale_photo(const CardId& c, const std::string& id)
+{
+    {
+        std::lock_guard<std::mutex> l(plain_mu_);
+        if (std::find(stale_.begin(), stale_.end(), id) != stale_.end())
+            return PhotoRes::Io;
+        stale_.push_front(id);
+        if (stale_.size() > kPlainKeep)
+            stale_.pop_back();
+    }
+    card_.forget(c.root, c.key);
+    return PhotoRes::Stale;
+}
+
+PhotoRes Shelf::refuse_photo(const CardId& c, const std::string& id, uint32_t crc, PhotoRes res, bool& marked)
+{
+    if (c.tier == CardTier::Source) {
+        card_.set_failed(c.root, c.key, crc);
+        marked = true;
+    } else if (res == PhotoRes::Undecodable) {
+        set_undecodable(id);
+    }
+    return res;
+}
+
+void Shelf::set_undecodable(const std::string& id)
+{
+    std::lock_guard<std::mutex> l(plain_mu_);
+    undecodable_.push_front(id);
+    if (undecodable_.size() > kPlainKeep)
+        undecodable_.pop_back();
+}
+
+PhotoRes Shelf::photo(const std::string& id, uint32_t crc, int w, int h, ArtFd& out, bool& marked)
+{
+    out = ArtFd{};
+    marked = false;
+    CardId c;
+    bool fetched = id.compare(0, sizeof kFetchId - 1, kFetchId) == 0;
+    if (w <= 0 || h <= 0 || (!fetched && !card_id(id, c)))
+        return PhotoRes::None;
+    std::string k = photo_key(id, crc, w, h);
+    {
+        std::unique_lock<std::mutex> l(plain_mu_);
+        if (std::find(undecodable_.begin(), undecodable_.end(), id) != undecodable_.end())
+            return PhotoRes::Undecodable;
+        ++art_waits_;
+        plain_cv_.wait(l, [&]() { return !scaling_.count(k); });
+        --art_waits_;
+        scaling_.insert(k);
+    }
+    Mark mark{this, k};
+    if (photos_.open(k, out) >= 0)
+        return PhotoRes::Ok;
+    if (fetched) {
+        std::vector<uint8_t> b;
+        PhotoRes res = c_.photo_fetched ? c_.photo_fetched(id, w, h, b) : PhotoRes::Error;
+        if (res == PhotoRes::Ok)
+            return photos_.serve(k, b, out) >= 0 ? PhotoRes::Ok : PhotoRes::Io;
+        if (res == PhotoRes::Undecodable)
+            set_undecodable(id);
+        return res;
+    }
+    if (c.size > kSrcMaxBytes)
+        return refuse_photo(c, id, crc, PhotoRes::Refused, marked);
+    int f = -1;
+    fd::TreeRes r = card_.open(roots(), c.root, card_file(c.tier, c.key), f);
+    if (r.cls == fd::TreeErr::Gone)
+        return stale_photo(c, id);
+    if (r.cls != fd::TreeErr::Ok)
+        return PhotoRes::Io;
+    struct stat sb;
+    if (fstat(f, &sb) != 0) {
+        ::close(f);
+        return PhotoRes::Io;
+    }
+    if (int64_t(sb.st_size) != c.size || (c.mtime != 0 && int64_t(sb.st_mtime) != c.mtime)) {
+        ::close(f);
+        return stale_photo(c, id);
+    }
+    int pw = 0, ph = 0;
+    bool whole = picture_size(f, 0, int64_t(sb.st_size), pw, ph) && pw == w && ph == h;
+    std::vector<uint8_t> b;
+    PhotoRes res =
+        c_.photo_card ? c_.photo_card(f, int64_t(sb.st_size), crc, c.fx, c.fy, w, h, whole, b) : PhotoRes::Error;
+    ::close(f);
+    if (res == PhotoRes::Ok)
+        return photos_.serve(k, b, out) >= 0 ? PhotoRes::Ok : PhotoRes::Io;
+    if (res == PhotoRes::Undecodable || res == PhotoRes::Refused)
+        return refuse_photo(c, id, crc, res, marked);
+    return res;
+}
+
+ArtFd Shelf::fit(ArtFd pic, const std::string& key, int max_side)
+{
+    bool whole = pic.length >= 0 && pic.length <= int64_t(kPictureCap);
+    auto none = [&pic]() {
+        ::close(pic.fd);
+        return ArtFd{};
+    };
+    int w = 0, h = 0;
+    if (max_side <= 0 || !c_.scale)
+        return whole ? pic : none();
+    if (whole && picture_size(pic.fd, pic.offset, pic.length, w, h) && std::min(w, h) <= max_side)
+        return pic;
+    std::string k = key.empty() ? std::string() : key + "\n" + std::to_string(max_side);
+    if (!k.empty()) {
+        std::unique_lock<std::mutex> l(plain_mu_);
+        ++art_waits_;
+        plain_cv_.wait(l, [&]() { return !scaling_.count(k); });
+        --art_waits_;
+        auto it = std::find_if(plain_.begin(), plain_.end(),
+                               [&](const std::pair<std::string, bool>& p) { return p.first == k; });
+        if (it != plain_.end())
+            return it->second && whole ? pic : none();
+        scaling_.insert(k);
+    }
+    Mark mark{this, k};
+    ArtFd s;
+    if (!k.empty() && pics_.open(k, s) >= 0) {
+        ::close(pic.fd);
+        return s;
+    }
+    std::vector<uint8_t> b;
+    Scaled r = c_.scale(pic.fd, pic.offset, pic.length, max_side, b);
+    if (r == Scaled::Copy && b.empty())
+        r = Scaled::Undecodable;
+    bool served = r == Scaled::Copy && pics_.serve(k, b, s) >= 0;
+    if (!k.empty() && (r == Scaled::Fits || r == Scaled::Undecodable)) {
+        std::lock_guard<std::mutex> l(plain_mu_);
+        plain_.emplace_front(k, r == Scaled::Fits);
+        if (plain_.size() > kPlainKeep)
+            plain_.pop_back();
+    }
+    if (served) {
+        ::close(pic.fd);
+        return s;
+    }
+    return (r == Scaled::Fits || r == Scaled::Copy) && whole ? pic : none();
+}
+
+std::string ArtFiles::name_of(const std::string& key) const
+{
+    char b[kArtNameLen + 1];
+    snprintf(b, sizeof b, "%016llx", (unsigned long long)fd::hash64(key));
+    return b;
+}
+
+void ArtFiles::start()
+{
+    if (dir_.empty() || !fd::mkdirs(dir_))
+        return;
+    struct Found {
+        std::string name;
+        size_t size;
+        int64_t used;
+    };
+    std::vector<Found> found;
+    if (DIR* d = opendir(dir_.c_str())) {
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n == "." || n == "..")
+                continue;
+            std::string p = dir_ + "/" + n;
+            struct stat sb;
+            bool ok = n.size() == kArtNameLen && n.find_first_not_of("0123456789abcdef") == std::string::npos &&
+                      stat(p.c_str(), &sb) == 0 && S_ISREG(sb.st_mode);
+            if (ok)
+                found.push_back(
+                    {n, size_t(sb.st_size), int64_t(sb.st_mtim.tv_sec) * 1000000000 + int64_t(sb.st_mtim.tv_nsec)});
+            else
+                unlink(p.c_str());
+        }
+        closedir(d);
+    }
+    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.used > b.used; });
+    std::lock_guard<std::mutex> l(mu_);
+    for (const Found& f : found) {
+        lru_.push_back({f.name, f.size});
+        bytes_ += f.size;
+    }
+    prune();
+}
+
+int ArtFiles::open(const std::string& key, ArtFd& out)
+{
+    out = ArtFd{};
+    if (dir_.empty() || key.size() > kArtKeyCap)
+        return -1;
+    std::string name = name_of(key);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        auto it = std::find_if(lru_.begin(), lru_.end(), [&](const Entry& e) { return e.name == name; });
+        if (it == lru_.end())
+            return -1;
+        lru_.splice(lru_.begin(), lru_, it);
+    }
+    int f = ::open((dir_ + "/" + name).c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0) {
+        std::lock_guard<std::mutex> l(mu_);
+        auto it = std::find_if(lru_.begin(), lru_.end(), [&](const Entry& e) { return e.name == name; });
+        if (it != lru_.end()) {
+            bytes_ -= it->size;
+            lru_.erase(it);
+        }
+        return -1;
+    }
+    uint8_t h[4];
+    struct stat sb;
+    std::string k(key.size(), '\0');
+    uint32_t n = 0;
+    bool ok = read_at(f, 0, h, 4) && fstat(f, &sb) == 0;
+    if (ok)
+        n = uint32_t(h[0]) | uint32_t(h[1]) << 8 | uint32_t(h[2]) << 16 | uint32_t(h[3]) << 24;
+    ok = ok && n == key.size() && int64_t(4) + int64_t(n) < int64_t(sb.st_size) &&
+         read_at(f, 4, reinterpret_cast<uint8_t*>(&k[0]), n) && k == key;
+    if (!ok) {
+        ::close(f);
+        return -1;
+    }
+    futimens(f, nullptr);
+    out.fd = f;
+    out.offset = int64_t(4) + int64_t(n);
+    out.length = int64_t(sb.st_size) - out.offset;
+    return f;
+}
+
+int ArtFiles::keep(const std::string& key, const std::vector<uint8_t>& pic, ArtFd& out)
+{
+    out = ArtFd{};
+    if (dir_.empty() || key.empty() || key.size() > kArtKeyCap || pic.empty() || pic.size() > kPictureCap)
+        return -1;
+    std::string name = name_of(key);
+    std::string file = dir_ + "/" + name;
+    std::string tmp;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        tmp = file + ".tmp" + std::to_string(tmp_++);
+    }
+    uint32_t n = uint32_t(key.size());
+    uint8_t h[4] = {uint8_t(n), uint8_t(n >> 8), uint8_t(n >> 16), uint8_t(n >> 24)};
+    std::vector<fd::Segment> segs{{h, 4}, {key.data(), key.size()}, {pic.data(), pic.size()}};
+    bool ok = fd::write_atomic(file, segs, tmp);
+    if (!ok) {
+        unlink(tmp.c_str());
+        ok = fd::mkdirs(dir_) && fd::write_atomic(file, segs, tmp);
+    }
+    if (!ok) {
+        unlink(tmp.c_str());
+        return -1;
+    }
+    int f = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0)
+        return -1;
+    size_t size = 4 + key.size() + pic.size();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        auto it = std::find_if(lru_.begin(), lru_.end(), [&](const Entry& e) { return e.name == name; });
+        if (it != lru_.end()) {
+            bytes_ -= it->size;
+            lru_.erase(it);
+        }
+        lru_.push_front({name, size});
+        bytes_ += size;
+        prune();
+    }
+    out.fd = f;
+    out.offset = int64_t(4 + key.size());
+    out.length = int64_t(pic.size());
+    return f;
+}
+
+int ArtFiles::loose(const std::vector<uint8_t>& pic, ArtFd& out)
+{
+    out = ArtFd{};
+    if (dir_.empty() || pic.empty())
+        return -1;
+    for (const std::string& d : {dir_, fd::dir_of(dir_)}) {
+        std::string t = d + "/loose.XXXXXX";
+        std::vector<char> name(t.begin(), t.end());
+        name.push_back(0);
+        int w = mkostemp(name.data(), O_CLOEXEC);
+        if (w < 0)
+            continue;
+        int f = write_all(w, pic) ? ::open(name.data(), O_RDONLY | O_CLOEXEC) : -1;
+        unlink(name.data());
+        ::close(w);
+        if (f < 0)
+            continue;
+        out.fd = f;
+        out.offset = 0;
+        out.length = int64_t(pic.size());
+        return f;
+    }
+    return -1;
+}
+
+int ArtFiles::serve(const std::string& key, const std::vector<uint8_t>& pic, ArtFd& out)
+{
+    return keep(key, pic, out) >= 0 ? out.fd : loose(pic, out);
+}
+
+void ArtFiles::prune()
+{
+    while (bytes_ > cap_ && lru_.size() > 1) {
+        unlink((dir_ + "/" + lru_.back().name).c_str());
+        bytes_ -= lru_.back().size;
+        lru_.pop_back();
+    }
+}
+
+}

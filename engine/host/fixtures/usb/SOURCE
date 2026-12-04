@@ -1,0 +1,6 @@
+uac2-async-fb.desc: the sysfs descriptors file of a USB Audio Class 2.0 interface at high speed (the device
+descriptor and its one configuration, 295 bytes).
+idVendor and idProduct (bytes 8 to 11) are zeroed; iSerial is 0. It holds an IAD over interfaces 0 to 2, clock
+source 41, a 2 channel 24 bit playback alternate with an asynchronous OUT endpoint and an explicit feedback IN
+endpoint, a capture alternate and a MIDI interface outside the IAD.
+sha256 416d58910aaeb8e220f19932355364eb55eaa6fdad5286952f825749d835e51b

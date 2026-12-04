@@ -1,0 +1,686 @@
+#include "playlists.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <unordered_map>
+#include <utility>
+
+#include "../core/log.h"
+#include "scan.h"
+#include "section.h"
+#include "treefs.h"
+#include "util.h"
+
+namespace fd {
+
+namespace {
+
+constexpr char kMagic[8] = {'F', 'D', 'P', 'L', 'S', 'T', '1', 0};
+constexpr uint32_t kHeld = kNone - 1;
+
+bool ends_with_ci(const char* s, const char* tail)
+{
+    size_t n = strlen(s), m = strlen(tail);
+    if (n < m)
+        return false;
+    for (size_t i = 0; i < m; i++) {
+        char a = s[n - m + i];
+        if (a >= 'A' && a <= 'Z')
+            a = (char)(a - 'A' + 'a');
+        if (a != tail[i])
+            return false;
+    }
+    return true;
+}
+
+bool fs_read(const TreeFs& fs, const std::string& path, std::vector<uint8_t>& out, size_t cap)
+{
+    TreeRes r = fs.read(path, out, cap);
+    if (r.cls == TreeErr::Gone)
+        r = fs.read(path + ".tmp", out, cap);
+    return r.cls == TreeErr::Ok && out.size() <= cap;
+}
+
+template <class T> void put(std::vector<uint8_t>& out, const T& v)
+{
+    const uint8_t* p = (const uint8_t*)&v;
+    out.insert(out.end(), p, p + sizeof v);
+}
+
+void put_str(std::vector<uint8_t>& out, const std::string& s)
+{
+    put(out, (uint32_t)s.size());
+    out.insert(out.end(), s.begin(), s.end());
+}
+
+struct Reader {
+    const std::vector<uint8_t>& in;
+    size_t at = 0;
+    bool ok = true;
+    template <class T> T get()
+    {
+        T v{};
+        if (at + sizeof v > in.size()) {
+            ok = false;
+            return v;
+        }
+        memcpy(&v, in.data() + at, sizeof v);
+        at += sizeof v;
+        return v;
+    }
+    std::string str()
+    {
+        uint32_t n = get<uint32_t>();
+        if (!ok || n > in.size() - at) {
+            ok = false;
+            return "";
+        }
+        std::string s((const char*)in.data() + at, n);
+        at += n;
+        return s;
+    }
+};
+
+class Tails {
+public:
+    bool empty() const { return wants_.empty(); }
+    uint32_t best(size_t w) const { return wants_[w].tied ? kNone : wants_[w].best; }
+
+    size_t want(const std::string& dir, const std::string& tail)
+    {
+        auto at = index_.emplace(dir + '\n' + tail, wants_.size());
+        if (!at.second)
+            return at.first->second;
+        auto d = folder_of_.emplace(dir, folders_.size());
+        if (d.second) {
+            Folder f;
+            f.fdir = m3u_fold(dir);
+            for (std::string up = dir; !up.empty();) {
+                size_t k = up.rfind('/');
+                up = k == std::string::npos ? "" : up.substr(0, k);
+                f.ups.push_back(up);
+                f.fups.push_back(m3u_fold(up));
+            }
+            folders_.push_back(std::move(f));
+        }
+        Want w;
+        w.tail = tail;
+        w.ftail = m3u_fold(tail);
+        w.folder = d.first->second;
+        base_[m3u_fold(base_of(tail))].push_back(wants_.size());
+        wants_.push_back(std::move(w));
+        return at.first->second;
+    }
+
+    const std::vector<size_t>* bucket(const std::string& path) const
+    {
+        if (wants_.empty())
+            return nullptr;
+        auto b = base_.find(m3u_fold(base_of(path)));
+        return b == base_.end() ? nullptr : &b->second;
+    }
+
+    void hold(const std::vector<std::string>& set)
+    {
+        for (const std::string& e : set) {
+            if (e.empty() || e.back() != '/') {
+                if (const std::vector<size_t>* b = bucket(e))
+                    offer(*b, e, kHeld);
+                continue;
+            }
+            for (size_t i = 0; i < wants_.size(); i++)
+                offer({i}, e + wants_[i].tail, kHeld);
+        }
+    }
+
+    void offer(const std::vector<size_t>& bucket, const std::string& path, uint32_t t)
+    {
+        std::string fpath = m3u_fold(path);
+        for (size_t i : bucket) {
+            Want& w = wants_[i];
+            const Folder& d = folders_[w.folder];
+            size_t n = w.tail.size(), m = path.size();
+            if (m < n || (m > n && path[m - n - 1] != '/') || fpath.compare(m - n, n, w.ftail) != 0)
+                continue;
+            size_t x = m > n ? m - n - 1 : 0;
+            std::string fx = fpath.substr(0, x);
+            if (fx == d.fdir)
+                continue;
+            size_t step = (size_t)(std::find(d.fups.begin(), d.fups.end(), fx) - d.fups.begin());
+            if (step == d.fups.size() && fx.find('/') != std::string::npos)
+                step++;
+            bool exact =
+                path.compare(m - n, n, w.tail) == 0 && (step >= d.ups.size() || path.compare(0, x, d.ups[step]) == 0);
+            int rank = (int)step * 2 + !exact;
+            if (rank < w.rank) {
+                w.rank = rank;
+                w.best = t;
+                w.tied = false;
+            } else if (rank == w.rank && t != w.best && step >= d.ups.size()) {
+                w.tied = true;
+            }
+        }
+    }
+
+private:
+    struct Folder {
+        std::string fdir;
+        std::vector<std::string> ups, fups;
+    };
+    struct Want {
+        std::string tail, ftail;
+        size_t folder = 0;
+        uint32_t best = kNone;
+        int rank = INT32_MAX;
+        bool tied = false;
+    };
+    std::vector<Folder> folders_;
+    std::vector<Want> wants_;
+    std::unordered_map<std::string, size_t> index_, folder_of_;
+    std::unordered_map<std::string, std::vector<size_t>> base_;
+};
+
+bool own_list(const std::string& source)
+{
+    return ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(dir_of(source)) == m3u_fold(dir_of(kFavoritesFile));
+}
+
+std::vector<std::string> fold_set(const std::vector<std::string>& set)
+{
+    std::vector<std::string> out;
+    for (const std::string& e : set)
+        out.push_back(m3u_fold(e));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+}
+
+bool is_playlist(const char* name) { return ends_with_ci(name, ".m3u") || ends_with_ci(name, ".m3u8"); }
+
+std::string book_origin(uint64_t key)
+{
+    char hex[17];
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)key);
+    return kBookOrigin + std::string(hex);
+}
+
+bool is_book_origin(const std::string& origin) { return origin.compare(0, strlen(kBookOrigin), kBookOrigin) == 0; }
+
+std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8)
+{
+    size_t skip = raw.size() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF ? 3 : 0;
+    const char* p = (const char*)raw.data() + skip;
+    size_t n = raw.size() - skip;
+    if (m3u8 || utf8_valid(p, n))
+        return std::string(p, n);
+    return latin1_to_utf8(p, n);
+}
+
+std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& dir, const std::string& root)
+{
+    std::vector<M3uEntry> out;
+    size_t a = 0;
+    int cue = 0;
+    while (a < text.size()) {
+        size_t b = text.find('\n', a);
+        std::string line = trim(std::string_view(text).substr(a, b == std::string::npos ? std::string::npos : b - a));
+        a = b == std::string::npos ? text.size() : b + 1;
+        if (line.empty())
+            cue = 0;
+        else if (line[0] == '#')
+            cue = m3u_cue(line) ? m3u_cue(line) : cue;
+        else
+            out.push_back({m3u_rel(line, dir, root), line, std::exchange(cue, 0)});
+    }
+    return out;
+}
+
+PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
+                            const std::vector<std::string>& files, const TreeFs* fs,
+                            const std::vector<std::string>& not_read)
+{
+    PlaylistSet set;
+    set.stamp = s.head().paths_stamp;
+    std::vector<std::pair<uint32_t, uint32_t>> at(s.tracks());
+    for (uint32_t i = 0; i < s.tracks(); i++)
+        at[i] = {s.track(i).path, i};
+    std::sort(at.begin(), at.end());
+    std::unordered_map<std::string, uint32_t> exact, folded;
+    PathsReader r;
+    PathRec rec;
+    uint32_t off;
+    bool paths = !files.empty() && r.open(data_dir + "/" + kPathsFile, s.head().paths_stamp);
+    if (paths)
+        while (r.next(rec, off)) {
+            auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
+            if (it == at.end() || it->first != off || s.track(it->second).id != rec.id)
+                continue;
+            uint32_t k = (uint32_t)(it - at.begin());
+            exact[rec.path] = k;
+            auto f = folded.emplace(m3u_fold(rec.path), k);
+            if (!f.second)
+                f.first->second = kNone;
+        }
+    struct Entry {
+        uint32_t k;
+        int cue;
+        size_t tail;
+    };
+    std::vector<std::vector<Entry>> entries;
+    Tails tails;
+    std::vector<std::string> unread = fold_set(not_read);
+    for (const std::string& rel : files) {
+        if (m3u_fold(rel) == m3u_fold(kFavoritesFile))
+            continue;
+        std::vector<uint8_t> raw;
+        std::string path = root + "/" + rel;
+        if (fs ? !fs_read(*fs, path, raw, 1u << 20) : read_or_tmp(path, raw, 1u << 20) <= 0)
+            continue;
+        Playlist pl;
+        pl.source = rel;
+        std::string base = base_of(rel);
+        size_t dot = base.rfind('.');
+        pl.name = dot == std::string::npos ? base : base.substr(0, dot);
+        std::string dir = rel.find('/') == std::string::npos ? "" : dir_of(rel);
+        std::vector<Entry> es;
+        for (const M3uEntry& e : m3u_entries(m3u_text(raw, ends_with_ci(rel.c_str(), ".m3u8")), dir, root)) {
+            auto x = exact.find(e.rel);
+            bool held = x == exact.end() && not_read_has(unread, m3u_fold(e.rel));
+            auto f = x == exact.end() && !held ? folded.find(m3u_fold(e.rel)) : folded.end();
+            uint32_t k = x != exact.end() ? x->second : f != folded.end() ? f->second : kNone;
+            std::string tail = k == kNone && !held ? m3u_tail(e.line) : "";
+            es.push_back({k, e.cue, tail.empty() ? SIZE_MAX : tails.want(dir, tail)});
+        }
+        entries.push_back(std::move(es));
+        set.lists.push_back(std::move(pl));
+    }
+    PathsReader r2;
+    if (!tails.empty() && r2.open(data_dir + "/" + kPathsFile, s.head().paths_stamp))
+        while (r2.next(rec, off)) {
+            const std::vector<size_t>* b = tails.bucket(rec.path);
+            if (!b)
+                continue;
+            auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
+            if (it != at.end() && it->first == off && s.track(it->second).id == rec.id)
+                tails.offer(*b, rec.path, (uint32_t)(it - at.begin()));
+        }
+    tails.hold(not_read);
+    for (size_t i = 0; i < set.lists.size(); i++) {
+        Playlist& pl = set.lists[i];
+        auto add = [&](uint32_t k, int cue) {
+            uint32_t off = at[k].first;
+            bool whole = track_sub(s.track(at[k].second)) == 0;
+            size_t was = pl.tracks.size();
+            for (; k < at.size() && at[k].first == off; k++)
+                if (whole || !cue || track_sub(s.track(at[k].second)) == cue)
+                    pl.tracks.push_back(at[k].second);
+            return pl.tracks.size() > was;
+        };
+        for (const Entry& e : entries[i]) {
+            uint32_t k = e.k != kNone || e.tail == SIZE_MAX ? e.k : tails.best(e.tail);
+            if (k == kNone || k == kHeld || !add(k, e.cue))
+                pl.skipped++;
+        }
+        if (paths && pl.tracks.empty() && !own_list(pl.source))
+            log_info("funeos: playlist %s: hidden, %u entries not in the library\n", pl.name.c_str(), pl.skipped);
+        else if (pl.skipped)
+            log_info("funeos: playlist %s: %u entries not in the library\n", pl.name.c_str(), pl.skipped);
+    }
+    if (paths)
+        set.lists.erase(std::remove_if(set.lists.begin(), set.lists.end(),
+                                       [](const Playlist& pl) { return pl.tracks.empty() && !own_list(pl.source); }),
+                        set.lists.end());
+    std::sort(set.lists.begin(), set.lists.end(), [](const Playlist& x, const Playlist& y) {
+        std::string a = section_key(x.name, false).sort, b = section_key(y.name, false).sort;
+        return a != b ? a < b : x.source < y.source;
+    });
+    return set;
+}
+
+std::vector<uint8_t> playlists_bytes(const PlaylistSet& set)
+{
+    std::vector<uint8_t> out(kMagic, kMagic + 8);
+    put(out, set.stamp);
+    put(out, (uint32_t)set.lists.size());
+    for (const Playlist& p : set.lists) {
+        put_str(out, p.name);
+        put_str(out, p.source);
+        put(out, p.skipped);
+        put(out, (uint32_t)p.tracks.size());
+        for (uint32_t t : p.tracks)
+            put(out, t);
+    }
+    put(out, crc32(out.data(), out.size()));
+    return out;
+}
+
+bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out)
+{
+    if (in.size() < 24 || memcmp(in.data(), kMagic, 8) != 0)
+        return false;
+    uint32_t crc;
+    memcpy(&crc, in.data() + in.size() - 4, 4);
+    if (crc != crc32(in.data(), in.size() - 4))
+        return false;
+    Reader r{in, 8};
+    PlaylistSet set;
+    set.stamp = r.get<uint64_t>();
+    uint32_t n = r.get<uint32_t>();
+    for (uint32_t i = 0; r.ok && i < n; i++) {
+        Playlist p;
+        p.name = r.str();
+        p.source = r.str();
+        p.skipped = r.get<uint32_t>();
+        uint32_t k = r.get<uint32_t>();
+        if (!r.ok || k > (in.size() - r.at) / 4)
+            return false;
+        p.tracks.resize(k);
+        if (k)
+            memcpy(p.tracks.data(), in.data() + r.at, (size_t)k * 4);
+        r.at += (size_t)k * 4;
+        set.lists.push_back(std::move(p));
+    }
+    if (!r.ok || r.at != in.size() - 4)
+        return false;
+    out = std::move(set);
+    return true;
+}
+
+bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& out)
+{
+    std::vector<uint8_t> in;
+    PlaylistSet set;
+    if (!read_file(data_dir + "/" + kPlaylistsFile, in, 16u << 20) || !parse_playlists(in, set) || set.stamp != stamp)
+        return false;
+    out = std::move(set);
+    return true;
+}
+
+bool writable_list(const std::string& source)
+{
+    return ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(source) != m3u_fold(kFavoritesFile);
+}
+
+void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const std::vector<std::string>& not_read)
+{
+    snap_ = snap;
+    uint64_t stamp = snap ? snap->head().paths_stamp : 0;
+    if (stamp != fold_stamp_) {
+        tried_.clear();
+        first_.clear();
+        alias_.clear();
+        fold_stamp_ = stamp;
+    }
+    std::unordered_map<uint64_t, std::vector<size_t>> want;
+    auto alias = [this](const M3uItem& it) {
+        auto a = alias_.find(m3u_fold(it.rel));
+        return a == alias_.end() ? std::string() : a->second;
+    };
+    for (size_t i = 0; i < doc.items.size(); i++) {
+        M3uItem& it = doc.items[i];
+        it.ref = kNone;
+        it.run = 1;
+        if (!it.entry || it.rel.empty())
+            continue;
+        std::string other = alias(it), tail = it.cue ? "#" + std::to_string(it.cue) : "";
+        for (const std::string* p : {&it.rel, &other})
+            if (!p->empty())
+                for (uint64_t salt = 0; salt < 4; salt++)
+                    want[hash64(*p + tail, salt)].push_back(i);
+    }
+    PathRec rec;
+    for (uint32_t t = 0; snap && !want.empty() && t < snap->tracks(); t++) {
+        auto it = want.find(snap->track(t).id);
+        if (it == want.end())
+            continue;
+        bool read = false;
+        for (size_t i : it->second)
+            if (doc.items[i].ref == kNone) {
+                if (!read && !snap->path(t, rec))
+                    break;
+                read = true;
+                if ((rec.path == doc.items[i].rel || rec.path == alias(doc.items[i])) &&
+                    track_sub(snap->track(t)) == doc.items[i].cue)
+                    doc.items[i].ref = t;
+            }
+    }
+    auto pick = [snap](uint32_t first, int cue) {
+        if (!cue || !track_sub(snap->track(first)))
+            return first;
+        for (uint32_t t = first; t < snap->tracks() && snap->track(t).path == snap->track(first).path; t++)
+            if (track_sub(snap->track(t)) == cue)
+                return t;
+        return kNone;
+    };
+    std::unordered_map<std::string, std::vector<size_t>> folded;
+    std::unordered_map<std::string, std::pair<std::string, std::vector<size_t>>> tailed;
+    std::vector<std::string> unread = fold_set(not_read);
+    bool fresh = false;
+    for (size_t i = 0; i < doc.items.size(); i++)
+        if (doc.items[i].entry && !doc.items[i].rel.empty() && doc.items[i].ref == kNone &&
+            !not_read_has(unread, m3u_fold(doc.items[i].rel))) {
+            std::string k = m3u_fold(doc.items[i].rel);
+            auto f = first_.find(k);
+            if (snap && f != first_.end()) {
+                doc.items[i].ref = pick(f->second, doc.items[i].cue);
+                continue;
+            }
+            std::string tail = m3u_tail(doc.items[i].text), tk = tail.empty() ? "" : k + '\n' + tail;
+            auto g = tk.empty() ? first_.end() : first_.find(tk);
+            if (snap && g != first_.end()) {
+                doc.items[i].ref = pick(g->second, doc.items[i].cue);
+                continue;
+            }
+            fresh = fresh || !tried_.count(k) || (!tk.empty() && !tried_.count(tk));
+            folded[k].push_back(i);
+            if (!tk.empty()) {
+                auto& t = tailed[tk];
+                t.first = tail;
+                t.second.push_back(i);
+            }
+        }
+    PathsReader r;
+    uint32_t off;
+    if (snap && fresh && !data_dir.empty() && r.open(data_dir + "/" + kPathsFile, stamp)) {
+        fold_passes_++;
+        std::vector<std::pair<uint32_t, uint32_t>> at(snap->tracks());
+        for (uint32_t i = 0; i < snap->tracks(); i++)
+            at[i] = {snap->track(i).path, i};
+        std::sort(at.begin(), at.end());
+        std::unordered_map<std::string, std::pair<uint32_t, std::string>> hit;
+        Tails tails;
+        std::unordered_map<std::string, size_t> wants;
+        for (const auto& t : tailed)
+            wants[t.first] = tails.want(dir, t.second.first);
+        while (r.next(rec, off)) {
+            auto f = folded.find(m3u_fold(rec.path));
+            const std::vector<size_t>* b = tails.bucket(rec.path);
+            if (f == folded.end() && !b)
+                continue;
+            auto a = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
+            if (a == at.end() || a->first != off || snap->track(a->second).id != rec.id)
+                continue;
+            if (b)
+                tails.offer(*b, rec.path, a->second);
+            if (f == folded.end())
+                continue;
+            auto h = hit.emplace(f->first, std::make_pair(a->second, rec.path));
+            if (!h.second && h.first->second.first != a->second)
+                h.first->second.first = kNone;
+        }
+        tails.hold(not_read);
+        for (const auto& f : folded) {
+            tried_.insert(f.first);
+            auto h = hit.find(f.first);
+            if (h == hit.end() || h->second.first == kNone)
+                continue;
+            alias_[f.first] = h->second.second;
+            first_[f.first] = h->second.first;
+            for (size_t i : f.second)
+                doc.items[i].ref = pick(h->second.first, doc.items[i].cue);
+        }
+        for (const auto& t : tailed) {
+            tried_.insert(t.first);
+            uint32_t best = tails.best(wants[t.first]);
+            if (best == kNone || best == kHeld || first_.count(t.first.substr(0, t.first.find('\n'))))
+                continue;
+            first_[t.first] = best;
+            for (size_t i : t.second.second)
+                doc.items[i].ref = pick(best, doc.items[i].cue);
+        }
+    }
+    for (M3uItem& it : doc.items)
+        if (expand && snap && it.entry && !it.cue && it.ref != kNone && track_sub(snap->track(it.ref)))
+            while (it.ref + it.run < snap->tracks() && snap->track(it.ref + it.run).path == snap->track(it.ref).path)
+                it.run++;
+    index();
+}
+
+void ListDoc::index()
+{
+    list.tracks.clear();
+    list.skipped = 0;
+    for (const M3uItem& it : doc.items)
+        if (it.entry) {
+            for (uint32_t k = 0; it.ref != kNone && k < it.run; k++)
+                list.tracks.push_back(it.ref + k);
+            if (it.ref == kNone)
+                list.skipped++;
+        }
+}
+
+int ListDoc::add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique)
+{
+    std::unordered_set<uint32_t> have;
+    if (unique)
+        have.insert(list.tracks.begin(), list.tracks.end());
+    int n = 0;
+    PathRec rec;
+    for (uint32_t t : tracks) {
+        if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
+            continue;
+        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rec.path, dir, track_sub(s.track(t)))].ref = t;
+        n++;
+    }
+    if (n)
+        index();
+    return n;
+}
+
+long ListDoc::entry_of(size_t row, uint32_t track) const
+{
+    size_t k = 0;
+    for (size_t i = 0; i < doc.items.size(); i++) {
+        const M3uItem& it = doc.items[i];
+        if (!it.entry || it.ref == kNone)
+            continue;
+        if (row < k + it.run) {
+            if (it.ref + (row - k) == track)
+                return (long)i;
+            break;
+        }
+        k += it.run;
+    }
+    for (size_t i = 0; i < doc.items.size(); i++) {
+        const M3uItem& it = doc.items[i];
+        if (it.entry && it.ref != kNone && track >= it.ref && track - it.ref < it.run)
+            return (long)i;
+    }
+    return -1;
+}
+
+long ListDoc::unfold(long i, uint32_t track)
+{
+    M3uItem& it = doc.items[(size_t)i];
+    if (it.run <= 1 || !snap_)
+        return i;
+    uint32_t ref = it.ref, run = it.run;
+    std::vector<int> cues;
+    for (uint32_t k = 0; k < run; k++)
+        cues.push_back(track_sub(snap_->track(ref + k)));
+    m3u_split(doc, (size_t)i, cues);
+    for (uint32_t k = 0; k < run; k++)
+        doc.items[(size_t)i + k].ref = ref + k;
+    return i + (long)(track - ref);
+}
+
+size_t ListDoc::row_of(size_t i) const
+{
+    size_t row = 0;
+    for (size_t k = 0; k < i; k++)
+        if (doc.items[k].entry && doc.items[k].ref != kNone)
+            row += doc.items[k].run;
+    return row;
+}
+
+bool ListDoc::remove_row(size_t row, uint32_t track)
+{
+    long i = entry_of(row, track);
+    if (i < 0)
+        return false;
+    m3u_erase(doc, (size_t)unfold(i, track));
+    index();
+    return true;
+}
+
+long ListDoc::move_row(size_t row, uint32_t track, int d)
+{
+    long i = entry_of(row, track);
+    if (i < 0 || d == 0)
+        return -1;
+    size_t at = row_of((size_t)i) + (track - doc.items[(size_t)i].ref);
+    if ((d > 0 && at + 1 >= list.tracks.size()) || (d < 0 && at == 0))
+        return -1;
+    i = unfold(i, track);
+    for (long j = i + (d > 0 ? 1 : -1); j >= 0 && j < (long)doc.items.size(); j += d > 0 ? 1 : -1)
+        if (doc.items[(size_t)j].entry && doc.items[(size_t)j].ref != kNone) {
+            size_t step = doc.items[(size_t)j].run;
+            m3u_swap(doc, (size_t)i, (size_t)j);
+            index();
+            return (long)(d > 0 ? at + step : at - step);
+        }
+    index();
+    return -1;
+}
+
+long ListDoc::move_to(size_t row, uint32_t track, size_t to)
+{
+    long i = entry_of(row, track);
+    if (i < 0 || to >= list.tracks.size())
+        return -1;
+    size_t at = row_of((size_t)i) + (track - doc.items[(size_t)i].ref);
+    if (to == at)
+        return (long)at;
+    i = unfold(i, track);
+    size_t j = 0, k = 0;
+    for (; j < doc.items.size(); j++) {
+        const M3uItem& it = doc.items[j];
+        if (!it.entry || it.ref == kNone)
+            continue;
+        if (to < k + it.run)
+            break;
+        k += it.run;
+    }
+    for (size_t x : {(size_t)i, j}) {
+        std::string& t = doc.items[x].text;
+        if (!t.empty() && t.back() != '\n')
+            t += doc.eol;
+    }
+    size_t ms = m3u_unit(doc, (size_t)i), me = (size_t)i + 1, n = me - ms;
+    size_t moved;
+    if (to > at) {
+        std::rotate(doc.items.begin() + (long)ms, doc.items.begin() + (long)me, doc.items.begin() + (long)j + 1);
+        moved = j;
+    } else {
+        size_t ts = m3u_unit(doc, j);
+        std::rotate(doc.items.begin() + (long)ts, doc.items.begin() + (long)ms, doc.items.begin() + (long)me);
+        moved = ts + n - 1;
+    }
+    index();
+    return (long)row_of(moved);
+}
+
+}

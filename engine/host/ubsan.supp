@@ -1,0 +1,6 @@
+shift-base:*/codec/dp_dec.c
+shift-exponent:*/codec/dp_dec.c
+shift-base:*/codec/matrix_dec.c
+shift-base:*/tremor-*/misc.h
+shift-base:*/libogg-*/src/bitwise.c
+signed-integer-overflow:*/dr_flac.h

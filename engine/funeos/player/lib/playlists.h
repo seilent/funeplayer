@@ -1,0 +1,79 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "index.h"
+#include "m3u.h"
+
+namespace fd {
+
+class TreeFs;
+
+struct Playlist {
+    std::string name, source;
+    uint32_t skipped = 0;
+    std::vector<uint32_t> tracks;
+};
+
+struct PlaylistSet {
+    uint64_t stamp = 0;
+    std::vector<Playlist> lists;
+};
+
+constexpr const char* kPlaylistsFile = "playlists.bin";
+constexpr const char* kFavoritesFile = "Playlists/favorites.m3u8";
+constexpr const char* kLibraryOrigin = ":library";
+constexpr const char* kBookOrigin = ":book:";
+
+std::string book_origin(uint64_t key);
+bool is_book_origin(const std::string& origin);
+
+struct M3uEntry {
+    std::string rel, line;
+    int cue = 0;
+};
+
+bool is_playlist(const char* name);
+std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8);
+std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& dir, const std::string& root);
+PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
+                            const std::vector<std::string>& files, const TreeFs* fs = nullptr,
+                            const std::vector<std::string>& not_read = {});
+std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);
+bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out);
+bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& out);
+bool writable_list(const std::string& source);
+
+class ListDoc {
+public:
+    M3u doc;
+    Playlist list;
+    std::string dir;
+    bool expand = false;
+    void resolve(const Snapshot* s, const std::string& data_dir, const std::vector<std::string>& not_read = {});
+    void index();
+    uint32_t fold_passes() const { return fold_passes_; }
+    int add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
+    bool remove_row(size_t row, uint32_t track);
+    long move_row(size_t row, uint32_t track, int d);
+    long move_to(size_t row, uint32_t track, size_t to);
+
+private:
+    long entry_of(size_t row, uint32_t track) const;
+    long unfold(long i, uint32_t track);
+    size_t row_of(size_t i) const;
+
+    const Snapshot* snap_ = nullptr;
+
+    std::unordered_map<std::string, std::string> alias_;
+    std::unordered_map<std::string, uint32_t> first_;
+    std::unordered_set<std::string> tried_;
+    uint64_t fold_stamp_ = 0;
+    uint32_t fold_passes_ = 0;
+};
+
+}

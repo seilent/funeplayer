@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="scrobble.xml" />
+    <exclude domain="file" path="scrobble/" />
+    <exclude domain="file" path="art/" />
+    <exclude domain="file" path="core/crash.rec" />
+</full-backup-content>

@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cover_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/fp_color_bg"
+    android:layoutDirection="ltr">
+
+    <ImageView
+        android:id="@+id/cover_art"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@color/fp_color_tile"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY" />
+
+    <TextView
+        android:id="@+id/cover_artist"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/selawkb"
+        android:includeFontPadding="false"
+        android:fallbackLineSpacing="false"
+        android:layoutDirection="ltr"
+        android:gravity="left"
+        android:textDirection="firstStrong"
+        android:singleLine="true"
+        android:ellipsize="none"
+        android:textColor="@android:color/white" />
+
+    <TextView
+        android:id="@+id/cover_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/selawk"
+        android:includeFontPadding="false"
+        android:fallbackLineSpacing="false"
+        android:layoutDirection="ltr"
+        android:gravity="left"
+        android:textDirection="firstStrong"
+        android:singleLine="true"
+        android:ellipsize="none"
+        android:textColor="@android:color/white" />
+
+    <FrameLayout
+        android:id="@+id/cover_ring0"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content">
+
+        <ImageView
+            android:id="@+id/cover_ring_image0"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:src="@drawable/fp_ring" />
+
+        <ImageView
+            android:id="@+id/cover_glyph0"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:src="@drawable/fp_glyph_previous" />
+    </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/cover_ring1"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content">
+
+        <ImageView
+            android:id="@+id/cover_ring_image1"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:src="@drawable/fp_ring" />
+
+        <ImageView
+            android:id="@+id/cover_glyph1"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:src="@drawable/fp_glyph_play" />
+    </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/cover_ring2"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content">
+
+        <ImageView
+            android:id="@+id/cover_ring_image2"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:src="@drawable/fp_ring" />
+
+        <ImageView
+            android:id="@+id/cover_glyph2"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
+            android:scaleType="fitXY"
+            android:src="@drawable/fp_glyph_next" />
+    </FrameLayout>
+</FrameLayout>

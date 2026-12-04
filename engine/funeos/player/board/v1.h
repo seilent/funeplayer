@@ -1,0 +1,221 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <linux/input-event-codes.h>
+
+#include "kinds.h"
+
+namespace fd::board {
+
+constexpr const char* kName = "v1";
+constexpr uint8_t kSvcBoard = 1;
+
+constexpr int kScreenW = 240;
+constexpr int kScreenH = 320;
+constexpr int kBackdropW = kScreenW, kBackdropH = kScreenH;
+constexpr int kFbBpp = 16;
+constexpr int kFbRed = 11, kFbGreen = 5, kFbBlue = 0;
+constexpr bool kFbRotated = false;
+constexpr bool kFbFlip = false;
+constexpr bool kFbTe = false;
+constexpr Display kDisplay = Display::Fbdev;
+constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
+constexpr bool kHosted = false;
+
+constexpr const char* kInputTouch = "hyn_ts";
+constexpr const char* kInputKeys = "md-gpio-keys";
+constexpr const char* kInputKeyDevs[] = {"md-gpio-keys"};
+constexpr const char* kInputAdcKeys = "jz adc keyboard";
+constexpr const char* kInputRing = "";
+constexpr const char* kInputRemote = "earpods_adc";
+constexpr const char* kJackSwitch = "";
+constexpr const char* kRemoteSw = "";
+constexpr const char* kInputPad = "";
+constexpr uint16_t kPadBus = 0, kPadVendor = 0, kPadProduct = 0;
+constexpr const char* kPadPhys = "";
+constexpr const char* kPadLink = "";
+constexpr JackKind kJackKind = JackKind::None;
+constexpr const char* kJackExtcon = "";
+constexpr const char* kJackWakeCount = "";
+constexpr const char* kHoldSwitch = "";
+constexpr int kTouchRawW = 240, kTouchRawH = 320;
+constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
+constexpr int kKeyPrev = KEY_NEXTSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_PREVIOUSSONG;
+constexpr int kKeyPower = KEY_POWER;
+constexpr int kKeyVolUp = KEY_VOLUMEUP, kKeyVolDown = KEY_VOLUMEDOWN;
+constexpr KeyMap kKeyMap = KeyMap::Nav;
+constexpr bool kPrevNextVol = false;
+constexpr bool kCwLouder = false;
+constexpr int kAdcHoldMs = 500;
+
+constexpr unsigned kPcmCard = 0, kPcmDevice = 0;
+constexpr const char* kPcmName = "";
+constexpr const char* kCtlLeft = "Left Playback Volume";
+constexpr const char* kCtlRight = "Right Playback Volume";
+constexpr const char* kCtlBalanceL = "";
+constexpr const char* kCtlBalanceR = "";
+constexpr const char* kCtlMute = "";
+constexpr const char* kCodecSzcParam = "";
+constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
+constexpr const char* kCtlPort = "Output Port Switch";
+constexpr CodecTable kCodecTables[] = {{"", "", 0}};
+constexpr const char* kCtlFilter = "Digital Filter";
+constexpr const char* kCtlDop = "DOP_EN";
+constexpr const char* kCtlDre = "DRE_EN";
+constexpr const char* kCtlNos = "NOS_EN";
+constexpr int kNosFilter = 4;
+constexpr bool kHasDre = true;
+constexpr const char* kCtlFullScale = "Output Full Scale";
+constexpr bool kHasFullScale = true;
+constexpr const char* kCtlRouteKept = "";
+constexpr int kGainDefault = 3;
+constexpr bool kPanNearMove = true;
+constexpr bool kScrollNearMove = true;
+constexpr bool kMipPan = true;
+constexpr bool kWarpPrefetch = false;
+constexpr int kNpStartMs = 120;
+constexpr BackendKind kBackend = BackendKind::Cpu;
+constexpr bool kGlyphsAhead = false;
+constexpr bool kFontCopyLock = false;
+constexpr bool kCpuBoost = true;
+constexpr bool kBoostMovesOnly = true;
+constexpr bool kUiRt = false;
+constexpr bool kOutPace = false;
+constexpr bool kWordResident = true;
+constexpr bool kWordColor = false;
+constexpr bool kWordNamed = false;
+constexpr bool kMoveMaskResident = true;
+constexpr bool kPressArriveHome = true;
+constexpr bool kTilePrewarm = false;
+constexpr bool kHasNav = true;
+constexpr bool kScaleRow = false;
+constexpr bool kBootLogo = true;
+constexpr bool kRescue = true;
+constexpr int kRescueKey = KEY_PLAYPAUSE;
+constexpr bool kHasWifi = true;
+constexpr bool kWifi24Only = true;
+constexpr int kWifiHelperMs = 10000;
+constexpr int kAicWifiHelperMs = kWifiHelperMs;
+constexpr int kWebPeers = 2;
+constexpr bool kSleep = true;
+constexpr bool kLateStage = true;
+constexpr bool kLdacSink = true;
+constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
+constexpr bool kMixerStrict = true;
+constexpr bool kMixerReadback = false;
+constexpr bool kMuteByVolume = true;
+constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
+constexpr int kVolumeIndexDb2[] = {-255};
+constexpr bool kVolumeCurve = true;
+constexpr int kVolumeFloorDb2 = -132;
+constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
+                          10.4, 60};
+constexpr bool kPcmCleared = true;
+constexpr bool kUsbCleared = true;
+constexpr bool kAdbdKick = true;
+constexpr bool kUsbDac = true;
+constexpr int kOutputPortPcm = 2;
+constexpr int kOutputPortDop = 2;
+constexpr int kOutputPortOff = -1;
+constexpr bool kPcmNeedsJack = false;
+constexpr int kRunAheadMs = 0;
+constexpr int kJackDetectMs = 0;
+constexpr bool kLpaSleep = false;
+constexpr bool kBtRidesSleep = false;
+constexpr const char* kBtUart = "";
+constexpr std::array<const char*, 0> kWakeIrqRtc{}, kWakeIrqBt{};
+constexpr bool kSleepWithRoute = true;
+constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaWakeMarginMs = 0, kLpaNoStepMs = 0;
+constexpr bool kDop = true;
+constexpr unsigned kDopMaxRate = 705600;
+constexpr bool kStartPace = true;
+constexpr bool kStartPostpone = true;
+constexpr int kStartCostPct = 8;
+constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", "nos"};
+
+constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";
+constexpr int kBacklightMax = 101;
+constexpr int kBacklightTop = 100;
+constexpr const char* kLed = "/sys/class/leds/sgm31324-leds/led_pattern";
+constexpr LedKind kLedKind = LedKind::Pattern;
+constexpr const char* kLedRed = "";
+constexpr const char* kLedBlue = "";
+constexpr bool kLedLampLevels = false;
+constexpr int kLedPatterns = 51;
+constexpr std::array<LedPwm, 0> kLedPwm{};
+constexpr std::array<std::array<uint8_t, 3>, 3> kLedLights{{{{0, 1, 2}}, {{1, 2, 3}}, {{2, 3, 4}}}};
+constexpr std::array<LedLight, 5> kLedBlocks{{{0, 31}, {10, 31}, {20, 31}, {31, 31}, {41, 31}}};
+constexpr std::array<LedPick, 10> kLedPicks{{
+    {"blue", "blue", 1}, {"deepBlue", "deep blue", 9}, {"yellow", "yellow", 2}, {"seaBlue", "sea blue", 3},
+    {"orange", "orange", 4}, {"green", "green", 8}, {"magenta", "magenta", 10}, {"redPulse", "red pulse", 6},
+    {"white", "white", 31}, {"off", "off", 0},
+}};
+constexpr std::array<int8_t, 11> kLedDefaults{{0, 2, 3, 4, 8, 5, 1, 6, -1, -1, 7}};
+constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
+constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
+constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
+constexpr const char* kAxpReg = "/sys/class/axp/axp_reg";
+constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_voltage_limit";
+constexpr const char* kCellVoltage = "/sys/class/power_supply/battery/voltage_now";
+constexpr const char* kChargeCurrent = "/sys/class/power_supply/usb/constant_charge_current_max";
+constexpr int kChargeNormal = 780;
+constexpr const char* kCardPresent = "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present";
+constexpr const char* kCardHost = "";
+constexpr Gadget kGadget = Gadget::Configfs;
+constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";
+constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file";
+constexpr const char* kGadgetInquiry = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string";
+constexpr bool kAdbToggle = true;
+constexpr const char* kAdbScript = "/etc/init.d/adb/S440adb";
+constexpr bool kUacFeedback = true;
+constexpr const char* kUsbRole = "/sys/devices/platform/tcs1421/tcs1421_cfg";
+constexpr bool kSdManaged = true;
+constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
+                         791700, 56972};
+constexpr bool kArtAhead = true;
+constexpr long kAheadFloorKb = 9728;
+constexpr long kAheadSwitchKb = 5888;
+constexpr long kAheadMarginKb = 1024;
+constexpr bool kArtAskedFirst = false;
+constexpr bool kArtPreload = false;
+constexpr bool kSaverGroundCut = false;
+constexpr bool kBackdropRows = true;
+constexpr bool kMixBands = true;
+constexpr int kSaverPhases = 4;
+constexpr bool kBtCleared = true;
+constexpr uint32_t kReceiverPeriod = 256;
+constexpr uint32_t kReceiverPeriods = 3;
+constexpr uint32_t kPcmRateMin = 32000;
+constexpr uint32_t kPcmRateMax = 384000;
+constexpr const char* kInternalCardId = "hibysoundcard";
+constexpr bool kCompanionCleared = true;
+constexpr int kPhoneRingKb = 5120;
+constexpr uint32_t kStreamPoolChunks = 80;
+constexpr uint32_t kStreamMoovKb = 2048;
+constexpr uint32_t kPhoneNextChunks = 16;
+constexpr bool kPhoneWav = true;
+constexpr bool kExfatReadOnly = false;
+constexpr bool kExfatTreePass = true;
+constexpr bool kExfatUtf8Charset = false;
+constexpr const char* kMount = "/usr/data/mnt/sd_0";
+constexpr const char* kMountRoot = "";
+constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kCardGroup = "nodelayed_meta,noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr bool kMtp = true;
+constexpr int kMtpId = 1010;
+constexpr int kMtpUsbBuffer = 0x10000;
+constexpr int kWebId = 1061;
+constexpr char kMkfs[] = "/sbin/mkdosfs";
+constexpr const char* kMkfsLabel = "FUNEV1";
+constexpr bool kMkfsExcl = false;
+constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
+constexpr const char* kUpdateFile = "v1.upt";
+constexpr const char* kUpdateOther = "update.upt";
+constexpr const char* kRecoveryNames[] = {"v1.upt", "update.upt"};
+constexpr const char* kUpdateProduct = "";
+constexpr const char* kDeviceName = "fune v1";
+constexpr const char* kUsbMaker = "fune";
+
+}

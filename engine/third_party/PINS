@@ -1,0 +1,17 @@
+dr_rev=dfe8377631000664666519fdb83da193fd8037f4
+"dr_flac.h https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_flac.h 111144e778f55738db6851cb226015c419e00d04b916a09506d4856d9cff945c"
+"dr_wav.h https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_wav.h 03e70c1a2d9787cd7ed3e966c075bea7bac6373f759db9cd7ca9ccdfc4ec4493"
+"alac-c38887c5c5e64a4b31108733bd79ca9b2496d987 https://github.com/macosforge/alac/archive/c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz 98635ece42fb1c3fceb75eaa4b5164d866e09f0195b3e7ec4085f1123c5e272f"
+"libogg-1.3.5 https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz 0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664"
+"tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad https://gitlab.xiph.org/xiph/tremor/-/archive/820fb3237ea81af44c9cc468c8b4e20128e3e5ad/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz 3974455fe776a41615f60e05c85733c1bb78bff310794cbb0236f8af4b44f583"
+"opus-1.5.2 https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz 65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
+"opusfile-0.12 https://downloads.xiph.org/releases/opus/opusfile-0.12.tar.gz 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b"
+build.sh f0acfbea036389f1076df54a06567812cff9d93d926bcc53376bbae7657da73b
+d82ab1dc1be3807cacf22179d5f35e97c74c69526fcbae35b0239c5341101c31  patches/tremor-rescale64.patch
+own mp3_sha=997b7ee18de6e6b81e2a83f1ea9fc62aef25c62b28d48db95635f49e65de0a2f
+own mac_ver=13.46
+own mac_url=https://monkeysaudio.com/files/MAC_1346_SDK.zip
+own mac_sha=17359c36099b7e1000da40306905f027088ac798fed1cb5e2405c33aaa030f83
+own usb_ver=1.0.30
+own usb_url=https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
+own usb_sha=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf

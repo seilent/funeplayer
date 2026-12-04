@@ -1,0 +1,13 @@
+vorbisfile.c
+mdct.c
+block.c
+window.c
+synthesis.c
+info.c
+floor1.c
+floor0.c
+res012.c
+mapping0.c
+registry.c
+codebook.c
+sharedbook.c

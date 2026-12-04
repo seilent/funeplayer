@@ -1,0 +1,6 @@
+codec/ALACDecoder.cpp
+codec/ALACBitUtilities.c
+codec/ag_dec.c
+codec/dp_dec.c
+codec/matrix_dec.c
+codec/EndianPortable.c

@@ -1,0 +1,160 @@
+package net.seilent.funeplayer
+
+import android.app.Activity
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.util.TypedValue
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.annotation.VisibleForTesting
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import net.seilent.funekit.Platform
+import net.seilent.funekit.Surface
+import net.seilent.funekit.appPpi
+import net.seilent.funekit.dpiReject
+import net.seilent.funekit.navMode
+import net.seilent.funekit.scale
+import net.seilent.funekit.api.Library
+import net.seilent.funekit.api.Listing
+import net.seilent.funekit.api.Row
+import net.seilent.funeplayer.client.FuneClient
+import net.seilent.funekit.screens.posture.postures
+import java.util.zip.CRC32
+
+const val READ = "read"
+const val READ_TAG = "fp-read"
+const val CLIENT_TAG = "fp-client"
+const val READ_PAGES = 40
+const val READ_ARTS = 20
+const val PAGE_COUNT = 50
+const val ART_DP = 48
+const val CLIENT_WAIT_MS = 30_000L
+const val POSTURE_WAIT_MS = 5_000L
+private const val FRAME_MS = 16L
+private const val INSET_TRIES = 120
+
+fun scaleLines(activity: Activity, insets: WindowInsetsCompat): List<String> {
+    val d = Platform.dpi(activity)
+    val w = Platform.window(activity, insets, d)
+    val nav = navMode(w)
+    val home = scale(w, nav, Surface.Home)
+    val page = scale(w, nav, Surface.Page)
+    return listOf(
+        "xdpi ${d.x}, ydpi ${d.y}, density ${activity.resources.displayMetrics.densityDpi}, stable ${d.stable}",
+        "mode ${d.modeW} x ${d.modeH}, ${d.modeSizes} mode sizes, logical ${d.logicalW} x ${d.logicalH}",
+        "app ppi ${appPpi(d) ?: "none"}, ${dpiReject(d)?.let { "untrusted: ${it.name.lowercase()}" } ?: "trusted"}",
+        "fit ${home.stdPpu} px/u, ${home.w} x ${home.h} u",
+        "page ${page.stdPpu} px/u, ${page.w} x ${page.h} u",
+    )
+}
+
+private fun micros(t0: Long): Long = (SystemClock.elapsedRealtimeNanos() - t0) / 1000
+
+private fun crc(b: ByteArray): Long = CRC32().apply { update(b) }.value
+
+suspend fun readClient(library: Library, artSide: Int, log: (String) -> Unit, waitMs: Long = CLIENT_WAIT_MS) {
+    val g = withTimeoutOrNull(waitMs) { library.generation.first { it > 0L } }
+    if (g == null) {
+        log("client timeout")
+        return
+    }
+    val view = library.view(g)
+    val total = view.page(Listing.Songs, 0, 0).total
+    val span = (total - PAGE_COUNT).coerceAtLeast(0)
+    val rows = ArrayList<Row>()
+    for (i in 0 until READ_PAGES) {
+        val o = (span.toLong() * i / (READ_PAGES - 1)).toInt()
+        val t0 = SystemClock.elapsedRealtimeNanos()
+        val got = view.page(Listing.Songs, o, PAGE_COUNT)
+        log("page us=${micros(t0)} offset=$o asked=$PAGE_COUNT read=${got.rows.size}")
+        rows += got.rows
+    }
+    for (l in view.sections(Listing.Songs).map { it.toInt() }.distinct().sorted()) {
+        val t0 = SystemClock.elapsedRealtimeNanos()
+        val got = view.jump(Listing.Songs, l, PAGE_COUNT)
+        log("jump us=${micros(t0)} letter=$l offset=${got?.offset ?: -1} read=${got?.rows?.size ?: 0}")
+    }
+    val want = FuneClient.PAGE_ROWS
+    val end = (total - want).coerceAtLeast(0)
+    val t0 = SystemClock.elapsedRealtimeNanos()
+    val largest = view.page(Listing.Songs, end, want)
+    log("largest us=${micros(t0)} offset=$end asked=$want read=${largest.rows.size}")
+    for (r in rows.filter { it.art != null }.distinctBy { it.id }.take(READ_ARTS)) {
+        val ref = r.art ?: continue
+        val a0 = SystemClock.elapsedRealtimeNanos()
+        val b = view.art(ref, artSide) ?: continue
+        log("art us=${micros(a0)} track=${r.id} bytes=${b.size} crc=${crc(b)}")
+    }
+}
+
+class ReadActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        val mode = intent.getStringExtra(READ)
+        lifecycleScope.launch {
+            try {
+                when (mode) {
+                    "scale" -> scale()
+                    "posture" -> posture()
+                    "client" -> client()
+                    "idle" -> idle()
+                    else -> Log.i(READ_TAG, "read: no mode $mode")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.i(READ_TAG, "read: $mode failed ${e.javaClass.simpleName}")
+            } finally {
+                finish()
+            }
+        }
+    }
+
+    private suspend fun scale() {
+        var insets = ViewCompat.getRootWindowInsets(window.decorView)
+        var n = 0
+        while (insets == null && n++ < INSET_TRIES) {
+            delay(FRAME_MS)
+            insets = ViewCompat.getRootWindowInsets(window.decorView)
+        }
+        if (insets == null) {
+            Log.i(READ_TAG, "scale: no insets")
+            return
+        }
+        for (l in scaleLines(this, insets)) Log.i(READ_TAG, l)
+    }
+
+    private suspend fun posture() {
+        val got = withTimeoutOrNull(POSTURE_WAIT_MS) { listOf(postures(this@ReadActivity).first()) }
+        if (got == null) {
+            Log.i(READ_TAG, "posture: none")
+            return
+        }
+        Log.i(READ_TAG, got[0]?.let { "posture: half opened, fold y ${it.top} to ${it.bottom} px" } ?: "posture: flat")
+    }
+
+    private fun idle() {
+        val c = (application as FuneApp).idle
+        val r = c.returned.takeIf { it != Long.MIN_VALUE }
+        Log.i(READ_TAG, "idle: uptime ${SystemClock.uptimeMillis()} last ${c.last} returned ${r ?: "none"} gap ${r?.let { it - c.last } ?: "none"}")
+    }
+
+    private suspend fun client() {
+        val side = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, ART_DP.toFloat(), resources.displayMetrics).toInt()
+        readClient(clientOf(this).library, side, { Log.i(CLIENT_TAG, it) })
+    }
+
+    companion object {
+        @VisibleForTesting
+        var clientOf: (ReadActivity) -> FuneClient = { PlayerLink.of(it) }
+    }
+}

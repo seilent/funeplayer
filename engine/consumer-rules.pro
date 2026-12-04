@@ -1,0 +1,3 @@
+-keep interface net.seilent.funeplayer.engine.JniHost { *; }
+-keep class * implements net.seilent.funeplayer.engine.JniHost { *; }
+-keep class net.seilent.funeplayer.engine.JniCore { *; }

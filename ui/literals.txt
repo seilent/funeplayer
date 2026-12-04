@@ -1,0 +1,33 @@
+app/src/main/kotlin/net/seilent/funeplayer/launcher/ui/Home.kt NEWEST 3 FB FB-newest the apps subtitle names the three newest apps
+app/src/main/kotlin/net/seilent/funeplayer/launcher/ui/Launcher.kt PERCENT 100 fos player/ui/rows.cpp:1306 battery percent from ACTION_BATTERY_CHANGED level and scale (funeOS ui/rows.cpp draw_status takes the battery in percent)
+app/src/main/kotlin/net/seilent/funeplayer/launcher/ui/Launcher.kt TEN 10 fos player/ui/app.cpp:9958 two digit minutes in the clock text (funeOS ui/app.cpp clock_text, w.tm_min < 10 ? "0" : "")
+app/src/main/kotlin/net/seilent/funeplayer/launcher/ui/Launcher.kt HOUR_SHIFT 11 fos player/ui/app.cpp:9957 the 12h clock hour is (h + 11) % 12 + 1, 1 to 12 with no am or pm (funeOS ui/app.cpp clock_text, ClockMode::H12)
+app/src/main/kotlin/net/seilent/funeplayer/launcher/ui/Launcher.kt HOURS_12 12 fos player/ui/app.cpp:9957 the 12h clock hour is (h + 11) % 12 + 1, 1 to 12 with no am or pm (funeOS ui/app.cpp clock_text, ClockMode::H12)
+app/src/main/kotlin/net/seilent/funeplayer/launcher/ui/LyricsOffset.kt STEP_MS 100 fos player/ui/lyroff.h:8 the lyrics offset steps 100 ms (kLyrOffsetStep, LyricsOffsetField::step lyroff.cpp:40)
+app/src/main/kotlin/net/seilent/funeplayer/launcher/ui/LyricsOffset.kt COARSE_MS 1000 fos player/ui/lyroff.h:9 a volume key on the offset HUD steps 1000 ms (kLyrOffsetCoarse, LyricsOffsetField::step lyroff.cpp:40)
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverLayout.kt HALF 2 fos player/ui/nowplaying.cpp:1535 the cover ring glyph slot is half the ring, as now playing's (funeOS ui/nowplaying.cpp draw_rings size / 2, NpPaint.kt npRings)
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverViews.kt NEXT_RING 2 FB FB-cover-look the third ring holds next, in the heart slot of now playing's ring row (NP_RINGS, previous and play or pause before it)
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverState.kt FIELDS 5 FB FB-cover-state the cover snapshot state file holds five lines: track, title, artist, side and the art file name
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverPush.kt DEBOUNCE_MS 250L FB FB-cover-debounce a track or queue change waits 250 ms for the next before a full cover update (funeplayer's own value, unverified as a cost)
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverPush.kt MAX_ART_BYTES 480000 FB FB-cover-art the cover art bitmap stays at or under 480000 bytes, 489 px square at RGB_565 (funeplayer's own value, under the widget bitmap and oneway parcel limits)
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverPush.kt BYTES_565 2 platform Bitmap.Config.RGB_565 an RGB_565 pixel is two bytes
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverWidget.kt PAUSE_CODE 127 platform KeyEvent.KEYCODE_MEDIA_PAUSE the pause action's request code is the pause key code, KEYCODE_MEDIA_PAUSE, as Media3's PlaybackPendingIntentBuilder takes the key code
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverSize.kt TRUSTED 128 platform Display.FLAG_TRUSTED the hidden Display.FLAG_TRUSTED (android-all 35)
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverSize.kt DECORATIONS 64 platform Display.FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS the hidden Display.FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS (android-all 35)
+app/src/main/kotlin/net/seilent/funeplayer/widget/CoverLaunch.kt ASK_MS 60000L FB FB-cover-ask a cover now playing ask older than 60 s is dropped at the next start or resume, so a cancelled unlock seen much later opens nothing (funeplayer's own value)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt BITS16 16 fos player/ui/app.cpp:14234 the about sheet's output line names a 16 bit output S16_LE (funeOS pcm_format)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt BITS24 24 fos player/ui/app.cpp:14234 the about sheet's output line names a 24 bit output S24_LE and a wider one S32_LE (funeOS pcm_format)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt WIDTH_OFF 100 fos player/ui/prefs.h:42 stereo width off (unity), funeOS kWidths
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt WIDTH_50 50 fos player/ui/prefs.h:42 stereo width 50%, funeOS kWidths
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt WIDTH_75 75 fos player/ui/prefs.h:42 stereo width 75%, funeOS kWidths
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt WIDTH_125 125 fos player/ui/prefs.h:42 stereo width 125%, funeOS kWidths
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt WIDTH_150 150 fos player/ui/prefs.h:42 stereo width 150%, funeOS kWidths
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt WIDTH_200 200 fos player/ui/prefs.h:42 stereo width 200%, funeOS kWidths
+ui/src/main/kotlin/net/seilent/funeplayer/ui/music/VolumeSource.kt PCT 100 fos player/ui/player.h:362 the volume number is a percent from 0 to 100 (funeOS Player::percent); on Android's routes round(100 x index / max) and the drag stride ceil(100 / max) (FALLBACK number and stride)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt MIB 1048576L fos player/ui/settings.cpp:1610 the about sheet's card space comes in MiB and card_size_word takes it to bytes (funeOS v0.4.5 ui/settings.cpp card_size_word, mib * 1048576)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt MB 1000000L fos player/ui/settings.cpp:1610 card space under 1000 mb reads in decimal mb (funeOS v0.4.5 ui/settings.cpp card_size_word, (b + 500000) / 1000000)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt MB_HALF 500000L fos player/ui/settings.cpp:1610 card space rounds to the nearest mb (funeOS v0.4.5 ui/settings.cpp card_size_word, (b + 500000) / 1000000)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt GB_MB 1000L fos player/ui/settings.cpp:1611 card space from 1000 mb reads in gb (funeOS v0.4.5 ui/settings.cpp card_size_word, mb < 1000)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt TENTH 100000000L fos player/ui/settings.cpp:1613 card space in gb reads in tenths of a decimal gb (funeOS v0.4.5 ui/settings.cpp card_size_word, (b + 50000000) / 100000000)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt TENTH_HALF 50000000L fos player/ui/settings.cpp:1613 card space rounds to the nearest tenth of a gb (funeOS v0.4.5 ui/settings.cpp card_size_word, (b + 50000000) / 100000000)
+ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt TENTHS 10L fos player/ui/settings.cpp:1614 the gb word splits tenths into whole gb and one decimal (funeOS v0.4.5 ui/settings.cpp card_size_word, tenths / 10 and tenths % 10)

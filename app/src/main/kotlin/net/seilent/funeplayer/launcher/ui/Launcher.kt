@@ -1,0 +1,1347 @@
+package net.seilent.funeplayer.launcher.ui
+
+import android.app.ActivityOptions
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
+import android.graphics.Rect
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import net.seilent.funekit.screens.saver.KeepOn
+import net.seilent.funekit.screens.saver.SaverGate
+import net.seilent.funekit.screens.saver.SaverMode
+import net.seilent.funeplayer.Bars
+import net.seilent.funeplayer.BuildConfig
+import java.util.Calendar
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import net.seilent.funekit.Dpi
+import net.seilent.funekit.FuneTheme
+import net.seilent.funekit.Insets
+import net.seilent.funekit.Nav
+import net.seilent.funekit.Platform
+import net.seilent.funekit.Roles
+import net.seilent.funekit.Scale
+import net.seilent.funekit.Surface
+import net.seilent.funekit.Window
+import net.seilent.funekit.gen.Tok
+import net.seilent.funekit.kept
+import net.seilent.funekit.kit.Accent
+import net.seilent.funekit.kit.Chrome
+import net.seilent.funekit.kit.Edges
+import net.seilent.funekit.kit.Ink
+import net.seilent.funekit.kit.Menu
+import net.seilent.funekit.kit.MenuForm
+import net.seilent.funekit.kit.Play
+import net.seilent.funekit.kit.RowInk
+import net.seilent.funekit.kit.Rows
+import net.seilent.funekit.kit.Scheme
+import net.seilent.funekit.kit.StatusState
+import net.seilent.funekit.kit.Toast
+import net.seilent.funekit.kit.groundBands
+import net.seilent.funekit.kit.home.HomeInk
+import net.seilent.funekit.kit.hostGround
+import net.seilent.funekit.kit.motion.MoveForms
+import net.seilent.funekit.kit.motion.MoveKind
+import net.seilent.funekit.kit.motion.OverKind
+import net.seilent.funekit.kit.motion.Overlay
+import net.seilent.funekit.kit.motion.PageMove
+import net.seilent.funekit.kit.navBand
+import net.seilent.funekit.kit.overlay.VolumeHud
+import net.seilent.funekit.kit.pen64
+import net.seilent.funekit.kit.pxSize
+import net.seilent.funekit.kit.quickplay.QuickplayState
+import net.seilent.funekit.kit.rememberChrome
+import net.seilent.funekit.kit.rememberCovers
+import net.seilent.funekit.kit.roleStyle
+import net.seilent.funekit.kit.stack.InputGate
+import net.seilent.funekit.kit.stack.MovePaint
+import net.seilent.funekit.kit.stack.PageKind
+import net.seilent.funekit.kit.stack.PageStack
+import net.seilent.funekit.kit.stack.Phase
+import net.seilent.funekit.kit.stack.PlayOpen
+import net.seilent.funekit.kit.stack.Turn
+import net.seilent.funekit.kit.stack.watchHeld
+import net.seilent.funekit.kit.textWidth
+import net.seilent.funekit.kit.touch.Arbiter
+import net.seilent.funekit.kit.touch.Gesture
+import net.seilent.funekit.kit.touch.Kind
+import net.seilent.funekit.kit.touch.ListTouch
+import net.seilent.funekit.kit.touch.RowSpec
+import net.seilent.funekit.kit.touch.Swipe
+import net.seilent.funekit.kit.touch.Swipes
+import net.seilent.funekit.kit.touch.arbiter
+import net.seilent.funekit.kit.touch.rememberListTouch
+import net.seilent.funekit.kit.touch.rememberPlatformFling
+import net.seilent.funekit.navMode
+import net.seilent.funekit.px
+import net.seilent.funekit.scale
+import net.seilent.funeplayer.R
+import net.seilent.funekit.api.Busy
+import net.seilent.funekit.api.Disconnected
+import net.seilent.funekit.api.FailFast
+import net.seilent.funekit.api.Refused
+import net.seilent.funekit.artist.PickLink
+import net.seilent.funekit.api.Listing
+import net.seilent.funekit.api.engine.EqView
+import net.seilent.funekit.api.engine.Root
+import net.seilent.funekit.api.engine.Sound
+import net.seilent.funeplayer.client.Deletes
+import net.seilent.funeplayer.client.LyricFetch
+import net.seilent.funeplayer.client.Photos
+import net.seilent.funeplayer.client.Scans
+import net.seilent.funeplayer.launcher.AppEntry
+import net.seilent.funeplayer.launcher.AppRow
+import net.seilent.funeplayer.launcher.Apps
+import net.seilent.funeplayer.launcher.PhoneFetch
+import net.seilent.funeplayer.launcher.PhoneKey
+import net.seilent.funeplayer.launcher.AudioVolume
+import net.seilent.funeplayer.launcher.Prefs
+import net.seilent.funeplayer.madeUp
+import net.seilent.funeplayer.nowplaying.NowPlaying
+import net.seilent.funeplayer.settings.PlayerRows
+import net.seilent.funeplayer.settings.SettingsActs
+import net.seilent.funeplayer.settings.UsbAsker
+import net.seilent.funeplayer.settings.eqFile
+import net.seilent.funeplayer.settings.eqTypes
+import net.seilent.funeplayer.settings.rememberSettingsActs
+import net.seilent.funeplayer.settings.rememberSettingsInfo
+import net.seilent.funeplayer.settings.rememberUsbAsks
+import net.seilent.funeplayer.settings.writeEq
+import kotlinx.coroutines.flow.StateFlow
+import net.seilent.funekit.screens.eq.EqId
+import net.seilent.funekit.screens.eq.EqPage
+import net.seilent.funekit.screens.eq.EqRowsPane
+import net.seilent.funekit.screens.eq.EqScreen
+import net.seilent.funekit.screens.host.HomeLayer
+import net.seilent.funekit.screens.host.IdleClock
+import net.seilent.funekit.screens.host.MenuHost
+import net.seilent.funekit.screens.host.MusicApp
+import net.seilent.funekit.screens.host.MusicEnv
+import net.seilent.funekit.screens.host.MusicHost
+import net.seilent.funekit.screens.host.MusicModels
+import net.seilent.funekit.screens.host.PhoneSession
+import net.seilent.funekit.screens.host.QpSource
+import net.seilent.funekit.screens.host.Shown
+import net.seilent.funekit.screens.host.VolumeLevel
+import net.seilent.funekit.screens.host.npHasTrack
+import net.seilent.funekit.screens.host.playOf
+import net.seilent.funekit.screens.host.rememberHomeState
+import net.seilent.funekit.screens.host.rememberMusicHost
+import net.seilent.funekit.screens.music.MusicPage
+import net.seilent.funekit.screens.music.MusicSource
+import net.seilent.funekit.screens.music.PageId
+import net.seilent.funekit.screens.music.PageModels
+import net.seilent.funeplayer.ui.eq.CORRECTION_HEADER
+import net.seilent.funeplayer.ui.eq.EQ_HEADER
+import net.seilent.funeplayer.ui.eq.EngineEq
+import net.seilent.funeplayer.ui.music.VolumeSource
+import net.seilent.funekit.screens.music.nowplaying.NpPicture
+import net.seilent.funekit.screens.music.nowplaying.NpSplit
+import net.seilent.funekit.screens.music.nowplaying.OffsetEdit
+import net.seilent.funekit.screens.music.nowplaying.PhoneLyrics
+import net.seilent.funekit.screens.music.overlay.SheetDelete
+import net.seilent.funekit.screens.music.overlay.SheetTarget
+import net.seilent.funekit.screens.music.pivotBy
+import net.seilent.funekit.screens.music.pivotPan
+import net.seilent.funekit.screens.music.pivotSwitch
+import net.seilent.funeplayer.ui.pageModel
+import net.seilent.funekit.screens.host.MusicEntry
+import net.seilent.funekit.screens.host.NpKeyVerb
+import net.seilent.funekit.screens.host.isNp
+import net.seilent.funekit.screens.host.musicPopKind
+import net.seilent.funekit.screens.host.npOpenForm
+import net.seilent.funekit.screens.host.pageModels
+import net.seilent.funekit.screens.posture.rememberPosture
+import net.seilent.funekit.screens.settings.ArtBrowseId
+import net.seilent.funekit.screens.settings.ArtBrowseScreen
+import net.seilent.funekit.screens.settings.ArtPickId
+import net.seilent.funekit.screens.settings.ArtPickScreen
+import net.seilent.funekit.screens.settings.HeaderLook
+import net.seilent.funekit.screens.settings.PickView
+import net.seilent.funekit.screens.settings.RescanId
+import net.seilent.funekit.screens.settings.RescanScreen
+import net.seilent.funekit.screens.settings.SETTINGS
+import net.seilent.funekit.screens.settings.SettingsId
+import net.seilent.funekit.screens.settings.SettingsPage
+import net.seilent.funekit.screens.settings.SettingsScreen
+import net.seilent.funeplayer.ui.settings.ActSheet
+import net.seilent.funeplayer.ui.settings.ArtTarget
+import net.seilent.funeplayer.ui.settings.Clock
+import net.seilent.funeplayer.ui.settings.Look
+import net.seilent.funeplayer.ui.settings.SettingsAct
+import net.seilent.funeplayer.ui.settings.settingRows
+import net.seilent.funeplayer.useMadeUp
+import net.seilent.funeplayer.windowCarry
+import net.seilent.funeplayer.wire.PickWindow
+
+private const val PERCENT = 100
+private const val TEN = 10
+private const val HOUR_SHIFT = 11
+private const val HOURS_12 = 12
+private const val TAG = "fp-player"
+private const val EQ_TYPE = "text/plain"
+private const val EXPORTED = "exported"
+private const val CARD_GONE = "card not available"
+private const val PARAMETRIC = " ParametricEQ.txt"
+private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+private const val STREAM_DEVICES_CHANGED = "android.media.STREAM_DEVICES_CHANGED_ACTION"
+private const val STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+
+private val noSound = MutableStateFlow<Sound?>(null)
+
+sealed interface Screen {
+    data object Drawer : Screen
+
+    sealed interface Paged : Screen {
+        val entry: Long
+        val page: PageId
+    }
+
+    data class Music(val music: MusicEntry) : Paged {
+        override val entry: Long get() = music.entry
+        override val page: MusicPage get() = music.page
+    }
+
+    data class Settings(override val entry: Long, override val page: SettingsId = SettingsId(SETTINGS)) : Paged
+
+    data class Eq(override val entry: Long, override val page: EqId = EqId(EQ_HEADER), val pivot: String? = null) : Paged
+
+    data class Rescan(override val entry: Long, val ticket: Long, val link: Long, override val page: RescanId = RescanId()) : Paged
+
+    data class ArtBrowse(override val entry: Long, val target: ArtTarget, override val page: ArtBrowseId = ArtBrowseId(target.name)) : Paged
+
+    data class ArtPick(override val entry: Long, val target: ArtTarget, val offer: Long, val views: List<PickView>, val browse: Boolean) : Paged {
+        override val page: PageId get() = ArtPickId
+    }
+}
+
+data class Layers(
+    val pages: Map<Screen, Shown>,
+    val painter: Boolean,
+    val grid: Boolean,
+    val menu: Boolean = false,
+    val volume: Boolean = false,
+)
+
+fun layersShown(phase: Phase, top: Screen?, turn: Turn<Screen>?, grid: Boolean, jumpSettled: Boolean, over: OverKind? = null): Layers {
+    val rest = phase == Phase.Rest
+    val modal = over == OverKind.Sheet || over == OverKind.Dlg || over == OverKind.Keyboard
+    val pages = listOfNotNull(top, turn?.from, turn?.to).distinct().associateWith { p ->
+        val visible = rest && p == top && !jumpSettled
+        Shown(visible, !visible || modal)
+    }
+    return Layers(
+        pages = pages,
+        painter = !rest && turn != null,
+        grid = grid,
+        menu = modal,
+        volume = over == OverKind.Volume,
+    )
+}
+
+fun popKindOf(t: Turn<Screen>, fromItem: Boolean, keys: List<HomeKey>, models: PageModels): MoveKind {
+    return musicPopKind(t, { (it as? Screen.Music)?.music }, models) { w -> keys.any { it.word == w } } ?: if (fromItem) MoveKind.T4h else MoveKind.T4n
+}
+
+internal fun thumbsAtTurn(
+    t: Turn<Screen>,
+    drawer: Drawer?,
+    rows: Int,
+    drawerPx: Int,
+    poke: () -> Unit,
+) {
+    for (sc in listOfNotNull(t.from, t.to).distinct()) {
+        when (sc) {
+            Screen.Drawer -> drawer?.let {
+                it.fade.track(it.thumbAt(rows, drawerPx) != null, false, t.at)
+                poke()
+            }
+            is Screen.Music, is Screen.Settings, is Screen.Eq, is Screen.Rescan, is Screen.ArtBrowse, is Screen.ArtPick -> Unit
+        }
+    }
+}
+
+internal fun thumbAtSwap(
+    top: Screen,
+    at: Long,
+    drawer: Drawer?,
+    poke: () -> Unit,
+) {
+    when (top) {
+        Screen.Drawer -> drawer?.let {
+            it.fade.show(at)
+            poke()
+        }
+        is Screen.Music, is Screen.Settings, is Screen.Eq, is Screen.Rescan, is Screen.ArtBrowse, is Screen.ArtPick -> Unit
+    }
+}
+
+class LauncherModels : ViewModel() {
+    val music = MusicModels()
+    val pages = pageModels { entry, page -> pageModel(entry, page, music.hub) }
+    var npHandled = 0L
+
+    override fun onCleared() = pages.retain(emptySet())
+}
+
+fun clockText(ms: Long, clock: Clock): String {
+    val c = Calendar.getInstance().apply { timeInMillis = ms }
+    if (clock == Clock.Off || c.get(Calendar.YEAR) < Tok.settings_clockYearMin) return ""
+    val h = c.get(Calendar.HOUR_OF_DAY).let { if (clock == Clock.H12) (it + HOUR_SHIFT) % HOURS_12 + 1 else it }
+    val m = c.get(Calendar.MINUTE)
+    return "$h:${if (m < TEN) "0" else ""}$m"
+}
+
+internal fun plugged(i: Intent?): Int = i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+
+internal fun offAfter(c: Context): Long {
+    val v = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 0)
+    return if (v <= 0 || v == Int.MAX_VALUE) 0L else v.toLong()
+}
+
+@Composable
+internal fun rememberOffAfter(): Long {
+    val context = LocalContext.current
+    var ms by remember(context) { mutableLongStateOf(offAfter(context)) }
+    DisposableEffect(context) {
+        val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(self: Boolean) {
+                ms = offAfter(context)
+            }
+        }
+        context.contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.SCREEN_OFF_TIMEOUT), false, o)
+        onDispose { context.contentResolver.unregisterContentObserver(o) }
+    }
+    return ms
+}
+
+private fun level(i: Intent?): Int {
+    val l = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+    val s = i?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+    return if (l < 0 || s <= 0) -1 else l * PERCENT / s
+}
+
+@Composable
+fun rememberStatus(play: Play, look: Look, plate: Boolean, volume: VolumeLevel, sound: StateFlow<Sound?>, onPlug: (Int) -> Unit = {}): StatusState {
+    val context = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    var battery by remember { mutableIntStateOf(-1) }
+    val plug by rememberUpdatedState(onPlug)
+    DisposableEffect(context) {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (i.action == Intent.ACTION_BATTERY_CHANGED) {
+                    battery = level(i)
+                    plug(plugged(i))
+                } else {
+                    tick++
+                }
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        val sticky = ContextCompat.registerReceiver(context, r, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+        battery = level(sticky)
+        plug(plugged(sticky))
+        onDispose { context.unregisterReceiver(r) }
+    }
+    val reading = look.volume && !plate
+    val vol = if (reading) {
+        var pct by remember(volume) { mutableIntStateOf(volume.percent()) }
+        DisposableEffect(context, volume) {
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    if (i.getIntExtra(STREAM_TYPE, -1) == AudioManager.STREAM_MUSIC) pct = volume.percent()
+                }
+            }
+            val f = IntentFilter().apply {
+                addAction(VOLUME_CHANGED)
+                addAction(STREAM_DEVICES_CHANGED)
+            }
+            ContextCompat.registerReceiver(context, r, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+            onDispose { context.unregisterReceiver(r) }
+        }
+        LaunchedEffect(volume, sound) { sound.collect { pct = volume.percent() } }
+        pct
+    } else {
+        -1
+    }
+    val clock = remember(tick, look.clock) { clockText(System.currentTimeMillis(), look.clock) }
+    return remember(clock, battery, look.percent, play, vol) { StatusState(clock, battery, look.percent, play, false, -1, vol) }
+}
+
+@Composable
+internal fun rememberNpSplit(activity: ComponentActivity, w: Window, nav: Nav, npScale: Scale, left: Int): NpSplit? {
+    val fold by rememberPosture(activity)
+    return remember(npScale, fold, left) { fold?.let { NpSplit.of(w, nav, it, left) } }
+}
+
+fun pageScaleKey(w: Window, nav: Nav, bars: Insets, widthDp: Int, heightDp: Int, dpi: Dpi): List<Any> = listOf(
+    w.widthPx, w.heightPx, w.statusBars.top, w.navigationBars.left, w.navigationBars.right, w.navigationBars.bottom,
+    w.cutout.left, w.cutout.right, w.cutout.top, w.systemGestures.left, w.systemGestures.right, nav,
+    bars.left, bars.top, bars.right, bars.bottom, widthDp, heightDp,
+    dpi.x, dpi.y, dpi.stable, dpi.modeW, dpi.modeH, dpi.modeSizes, dpi.logicalW, dpi.logicalH,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun barsSeen(density: Density): Insets {
+    val b = WindowInsets.systemBarsIgnoringVisibility
+    return Insets(b.getLeft(density, LayoutDirection.Ltr), b.getTop(density), b.getRight(density, LayoutDirection.Ltr), b.getBottom(density))
+}
+
+fun rowOn(row: Boolean, raw: Nav): Boolean = row || raw != Nav.Buttons
+
+fun navHidden(row: Boolean, inMultiWindow: Boolean): Boolean = !row && !inMultiWindow
+
+fun laidNav(raw: Nav, hidden: Boolean): Nav = if (hidden && raw == Nav.Buttons) Nav.None else raw
+
+class LaidScales(val home: Scale, val page: Scale, val np: Scale, val raw: Nav, val laid: Nav)
+
+internal class LauncherSeam(
+    val read: (ComponentActivity, View, Dpi) -> Window?,
+    val built: (LaidScales) -> Unit = {},
+    val stack: (PageStack<Screen>) -> Unit = {},
+    val menu: (Menu) -> Unit = {},
+) {
+    companion object {
+        val Root = LauncherSeam({ a, v, d -> ViewCompat.getRootWindowInsets(v)?.let { Platform.window(a, it, d) } })
+    }
+}
+
+@Composable
+internal fun Launcher(
+    apps: Apps?,
+    homes: Int,
+    safe: Boolean,
+    quickplay: (CoroutineScope) -> QpSource?,
+    music: (suspend () -> MusicSource)? = null,
+    photos: (suspend () -> Photos)? = null,
+    deletes: (suspend () -> Deletes)? = null,
+    scans: (suspend () -> Scans)? = null,
+    lyricFetch: (suspend () -> LyricFetch)? = null,
+    cover: Boolean = false,
+    npAsk: Long = 0L,
+    onNpTop: (Boolean) -> Unit = {},
+    gate: InputGate? = null,
+    volumeKeys: VolumeKeys? = null,
+    idle: IdleClock? = null,
+    saverKeys: SaverKeys? = null,
+    playKeys: PlayKeys? = null,
+    inMultiWindow: Boolean = false,
+    onBars: (Bars) -> Unit = {},
+    seam: LauncherSeam = LauncherSeam.Root,
+    onRetry: () -> Unit,
+) {
+    val activity = LocalActivity.current as ComponentActivity
+    val view = LocalView.current
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    var rowLaid by remember { mutableStateOf(Look.of(Prefs.of(activity).values.value).navBar) }
+    val bars = barsSeen(density)
+    val dpi = remember(config) { Platform.dpi(activity) }
+    val w = seam.read(activity, view, dpi)
+    if (w == null) {
+        Box(Modifier.fillMaxSize().hostGround())
+        return
+    }
+    val raw = navMode(w)
+    val row = rowOn(rowLaid, raw)
+    val nav = laidNav(raw, navHidden(row, inMultiWindow))
+    val key = pageScaleKey(w, nav, bars, config.screenWidthDp, config.screenHeightDp, dpi)
+    val home = remember(key) { scale(w, nav, Surface.Home) }
+    val page = remember(key) { scale(w, nav, Surface.Page) }
+    val npScale = remember(key) { scale(w, nav, Surface.NowPlaying) }
+    val npSplit = rememberNpSplit(activity, w, nav, npScale, page.left)
+    SideEffect { seam.built(LaidScales(home, page, npScale, raw, nav)) }
+    FuneTheme(page) {
+        Box(Modifier.fillMaxSize().hostGround()) {
+            Box(Modifier.offset { IntOffset(page.left, 0) }.pxSize(page.widthPx, page.heightPx)) {
+                LauncherPages(
+                    apps, quickplay, home, page, homes, safe, onRetry, music = music, photos = photos, deletes = deletes, scans = scans,
+                    lyricFetch = lyricFetch, npScale = npScale,
+                    npSplit = npSplit, cover = cover, npAsk = npAsk, onNpTop = onNpTop, gate = gate, volumeKeys = volumeKeys,
+                    idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = raw, rowLaid = row, onLaid = { rowLaid = it }, onBars = onBars,
+                    bottomBar = w.navigationBars.bottom > 0, onMenu = seam.menu, onStack = seam.stack,
+                )
+            }
+        }
+    }
+}
+
+private fun launcherLog(line: String) {
+    Log.w(TAG, line)
+}
+
+internal fun moveStart(t: Turn<Screen>, drawer: ListTouch?) {
+    drawer?.land()
+    when (t.from) {
+        Screen.Drawer -> drawer?.cancel()
+        null, is Screen.Settings, is Screen.Music, is Screen.Eq, is Screen.Rescan, is Screen.ArtBrowse, is Screen.ArtPick -> Unit
+    }
+}
+
+internal fun jumpPage(stack: PageStack<Screen>, jump: Overlay): Float =
+    if (stack.overlay === jump && !stack.jumpSettled) jump.jumpLook(stack.clock).page else 1f
+
+internal fun isNp(s: Screen): Boolean = s is Screen.Music && isNp(s.music)
+
+internal fun npDestination(stack: PageStack<Screen>, open: PlayOpen? = null): Boolean {
+    if (stack.armed && open?.state == PlayOpen.State.Armed) return false
+    val t = stack.turn
+    val dest = if (stack.phase != Phase.Rest && t != null) t.to else stack.top
+    return dest?.let(::isNp) == true
+}
+
+internal fun cardReturned(was: List<Root>, now: List<Root>): Boolean =
+    now.any { r -> r.available && was.any { it.id == r.id && !it.available } }
+
+internal fun cutShown(stack: PageStack<Screen>, o: Overlay?) {
+    if (o != null && stack.overlay === o) stack.cutOverlay(o)
+}
+
+@Composable
+fun WarmHome(homes: Int, stack: PageStack<Screen>, kind: (Turn<Screen>) -> MoveKind, leave: (() -> Unit) -> Unit, onHome: () -> Unit) {
+    LaunchedEffect(homes) {
+        if (homes > 0) {
+            leave {
+                onHome()
+                stack.home(kind)
+            }
+        }
+    }
+}
+
+internal class DrawerSet(
+    val apps: Apps,
+    val appRows: List<AppRow>,
+    val state: DrawerState,
+    val drawer: Drawer,
+    val rows: List<DrawerRow>,
+    val touch: ListTouch,
+)
+
+@Composable
+private fun rememberDrawer(apps: Apps, page: Scale): DrawerSet {
+    val context = LocalContext.current
+    val all by apps.rows.collectAsStateWithLifecycle()
+    val appRows = remember(all) { all.filter { it.app.pkg != context.packageName } }
+    val chrome = rememberChrome(page, DRAWER, emptyList())
+    val state = remember { DrawerState() }
+    val drawer = remember(page, chrome) { Drawer(page, chrome, state) }
+    val rows = remember(appRows) { drawerRows(appRows) }
+    val touch = rememberListTouch(Kind.List, page, rows = RowSpec(drawer.geo.pitch, drawer.geo.bottom - drawer.geo.top), fling = rememberPlatformFling())
+    val counted = remember { arrayOfNulls<List<DrawerRow>>(1) }
+    SideEffect {
+        apps.iconPx = Rows.appTile(page, 0, true).w
+        touch.onScroll = { drawer.afterScroll(rows, touch.px, it) }
+        if (counted[0] !== rows) {
+            touch.count(rows.size, drawerAnchor(counted[0], rows, touch.first))
+            counted[0] = rows
+        }
+    }
+    return remember(apps, appRows, drawer, rows, touch) { DrawerSet(apps, appRows, state, drawer, rows, touch) }
+}
+
+@Composable
+internal fun LauncherPages(
+    apps: Apps?,
+    quickplay: (CoroutineScope) -> QpSource?,
+    home: Scale,
+    page: Scale,
+    homes: Int,
+    safe: Boolean,
+    onRetry: () -> Unit,
+    onLists: ((drawer: ListTouch, state: DrawerState, openDrawer: (Boolean) -> Unit) -> Unit)? = null,
+    music: (suspend () -> MusicSource)? = null,
+    photos: (suspend () -> Photos)? = null,
+    deletes: (suspend () -> Deletes)? = null,
+    scans: (suspend () -> Scans)? = null,
+    lyricFetch: (suspend () -> LyricFetch)? = null,
+    npScale: Scale = page,
+    npSplit: NpSplit? = null,
+    cover: Boolean = false,
+    npAsk: Long = 0L,
+    onNpTop: (Boolean) -> Unit = {},
+    gate: InputGate? = null,
+    volumeKeys: VolumeKeys? = null,
+    onMove: (MovePaint) -> Unit = {},
+    onInks: (HomeInk, Chrome) -> Unit = { _, _ -> },
+    onQuickplay: (QuickplayState) -> Unit = {},
+    usbAsker: UsbAsker? = null,
+    onMenu: (Menu) -> Unit = {},
+    onVolume: (VolumeHud) -> Unit = {},
+    onToast: (Toast) -> Unit = {},
+    launch: ((AppEntry, Rect?) -> Unit)? = null,
+    onSettingsChromes: (Map<SettingsId, Chrome>) -> Unit = {},
+    prefs: Prefs = Prefs.of(LocalContext.current),
+    idle: IdleClock? = null,
+    saverKeys: SaverKeys? = null,
+    playKeys: PlayKeys? = null,
+    raw: Nav = page.nav,
+    rowLaid: Boolean = true,
+    onLaid: (Boolean) -> Unit = {},
+    onBars: (Bars) -> Unit = {},
+    bottomBar: Boolean = false,
+    onStatus: (StatusState) -> Unit = {},
+    onStack: (PageStack<Screen>) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val owner = LocalActivity.current as ComponentActivity
+    val holder = remember(owner) { ViewModelProvider(owner)[LauncherModels::class.java] }
+    val models = holder.pages
+    val np = holder.music.np
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val fonts = LocalFontFamilyResolver.current
+    val m = rememberTextMeasurer()
+    val ds = if (apps != null) rememberDrawer(apps, page) else null
+    val stored by prefs.values.collectAsStateWithLifecycle()
+    val look = remember(stored) { Look.of(stored, if (BuildConfig.SAVER_ON) SaverMode.On else SaverMode.Off) }
+    val accentOff = look.accentOff
+    val accent = Accent.color(look.accentHue, accentOff)
+    val scope = rememberCoroutineScope()
+    val inputGate = remember(gate) { gate ?: InputGate() }
+    val source = remember(safe) { if (safe) null else quickplay(scope) }
+    val musicSource by produceState<MusicSource?>(null, music, safe) { value = if (safe) null else music?.invoke() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val phone = remember(context, lifecycle) { phoneSessions(context, lifecycle, scope) }
+    val photoSource by produceState<Photos?>(null, photos, safe) { value = if (safe) null else photos?.invoke() }
+    val deleteSource by produceState<Deletes?>(null, deletes, safe) { value = if (safe) null else deletes?.invoke() }
+    val scanSource by produceState<Scans?>(null, scans, safe) { value = if (safe) null else scans?.invoke() }
+    val fetchSource by produceState<LyricFetch?>(null, lyricFetch, safe) { value = if (safe) null else lyricFetch?.invoke() }
+    val npShown = remember { MutableStateFlow(false) }
+    val backdropIn = remember { MutableStateFlow(BackdropInputs(null, null, 0, 0, safe)) }
+    val artistPhoto = remember(context, lifecycle) { artistBackdrop(lifecycle, scope, backdropIn, phone, ::launcherLog) }
+    SideEffect { backdropIn.value = BackdropInputs(photoSource, musicSource?.player?.state, npScale.widthPx, npScale.heightPx, safe) }
+
+    val keys = remember(safe, cover) { homeKeys(safe, cover) }
+    val appRows = ds?.appRows
+    val sub = remember(appRows, home, density, fonts) {
+        appRows?.let { appsSub(appsNames(it, context.packageName), appsSubMax64(home), subWidth64(m, fonts, home, density)) } ?: ""
+    }
+    val listsN by produceState(0, musicSource) {
+        val src = musicSource ?: return@produceState
+        combine(src.playlists.revision, src.library.generation) { r, g -> r to g }.collectLatest {
+            try {
+                value = src.viewed { v -> v.page(Listing.Playlists, 0, 0).total }
+            } catch (e: Disconnected) {
+                launcherLog("lists: ${e.message}")
+            } catch (e: Busy) {
+                launcherLog("lists: ${e.message}")
+            }
+        }
+    }
+    val covers = rememberCovers()
+
+    val bands = remember(page.heightPx, accentOff) { groundBands(page.heightPx, accentOff) }
+    val jumpOverlay = remember { Overlay(OverKind.Jump) }
+    val grid = remember(page) { page.kept() }
+    val a = remember(page.touchPpu) { Arbiter(page) }
+    val now: () -> Long = { SystemClock.uptimeMillis() }
+    val usbOffered = remember(context) { context.resources.getBoolean(R.bool.usb_ask_offered) }
+    val usbAsks = rememberUsbAsks(musicSource?.settings, usbOffered && !cover, usbAsker, ::launcherLog) { b -> scope.launch(FailFast) { b() } }
+    var made by remember { mutableStateOf(madeUp(context)) }
+    var noBrowser by remember { mutableStateOf(false) }
+    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture)
+    val settingsPivots = rememberUpdatedState(remember(settingsInfo) { settingRows(settingsInfo) })
+    val sheetActs = remember { arrayOfNulls<SettingsActs>(1) }
+    val actSheet = remember { arrayOfNulls<Overlay>(1) }
+    val rebuildDlg = remember { arrayOfNulls<Overlay>(1) }
+    val settingsPage = remember { SettingsPage(SettingsId(SETTINGS), PlayerRows(settingsPivots) { sheetActs[0] }, HeaderLook.Settings) }
+
+    var frame by remember { mutableLongStateOf(0L) }
+    val wake = remember { Channel<Unit>(Channel.CONFLATED) }
+    val poke: () -> Unit = { wake.trySend(Unit) }
+    LaunchedEffect(ds?.touch) {
+        val t = ds?.touch ?: return@LaunchedEffect
+        snapshotFlow { t.px to t.moving }
+            .collect { wake.trySend(Unit) }
+    }
+
+    val keep = rememberSaveable(saver = StackSaver) { StackKeep(null) }
+    var fromItem by rememberSaveable { mutableStateOf(false) }
+    val move = remember { PageMove() }
+    val movePaint = remember { MovePaint(move) }
+    val toast = remember { Toast() }
+    val eqView = remember(musicSource) { musicSource?.eq?.view ?: MutableStateFlow(EqView()) }.collectAsStateWithLifecycle()
+    val correctionView = remember(musicSource) { musicSource?.correction?.view ?: MutableStateFlow(EqView()) }.collectAsStateWithLifecycle()
+    val eqRun: (suspend () -> Unit) -> Unit = { b -> scope.launch(FailFast) { b() } }
+    val eqRows = remember { HashMap<Boolean, EngineEq>() }
+    var eqAsker by rememberSaveable { mutableStateOf(false) }
+    val eqPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val e = eqRows[eqAsker]
+        if (uri != null && e != null) eqRun {
+            val (name, text) = withContext(Dispatchers.IO) { eqFile(context, uri, ::launcherLog) }
+            e.imported(name, text)
+        }
+    }
+    var eqExport by rememberSaveable { mutableStateOf<String?>(null) }
+    val eqSave = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(EQ_TYPE)) { uri ->
+        val text = eqExport
+        eqExport = null
+        if (uri != null && text != null) eqRun {
+            val name = withContext(Dispatchers.IO) { writeEq(context, uri, text, ::launcherLog) }
+            if (name == null) toast.show(now(), CARD_GONE, "") else toast.show(now(), EXPORTED, name.removeSuffix(PARAMETRIC))
+        }
+    }
+    val saveFile: (String, String) -> Unit = { name, text ->
+        eqExport = text
+        eqSave.launch(name)
+    }
+    val hosts = remember { arrayOfNulls<MusicHost<Screen>>(1) }
+    val phoneFetch = remember(fetchSource) { fetchSource?.let { PhoneFetch(it, { np.phone }, npShown, { a -> hosts[0]?.typed(a) != null }, ::launcherLog) } }
+    DisposableEffect(phoneFetch) { onDispose { phoneFetch?.shutdown() } }
+    LaunchedEffect(phoneFetch, musicSource) {
+        val f = phoneFetch ?: return@LaunchedEffect
+        val online = fetchSource?.online ?: return@LaunchedEffect
+        val sources = fetchSource?.sources ?: return@LaunchedEffect
+        launch { snapshotFlow { np.phone.let { PhoneKey.of(it) to it?.durationMs } }.collect { f.kit.poke() } }
+        launch { npShown.collect { f.kit.poke() } }
+        launch { musicSource?.lyrics?.fetch?.collect { if (it) f.phone.sources(null) } }
+        launch { sources.drop(1).collect { s -> f.phone.sources(s.firstOrNull { !it.second }?.first) } }
+        online.drop(1).collect { f.phone.retry() }
+    }
+    val eqPage = remember {
+        val rows = EngineEq(false, { musicSource?.eq }, eqView, eqRun, {
+            eqAsker = false
+            eqPick.launch(eqTypes)
+        }, saveFile, { a, b -> toast.show(now(), a, b) }, ::launcherLog) { hosts[0]?.typed(it) != null }
+        eqRows[false] = rows
+        EqPage(EqId(EQ_HEADER), EqRowsPane(EQ_HEADER, rows))
+    }
+    val correctionPage = remember {
+        val rows = EngineEq(true, { musicSource?.correction }, correctionView, eqRun, {
+            eqAsker = true
+            eqPick.launch(eqTypes)
+        }, saveFile, { a, b -> toast.show(now(), a, b) }, ::launcherLog) { hosts[0]?.typed(it) != null }
+        eqRows[true] = rows
+        EqPage(EqId(CORRECTION_HEADER), EqRowsPane(CORRECTION_HEADER, rows))
+    }
+    val homeState = rememberHomeState(
+        keys, remember(sub, listsN) { homeSub(sub, listsN) }, home, source, look.quickplay, now, poke, toast, covers, m, fonts, density, ::launcherLog,
+    )
+    LaunchedEffect(homeState, ds) {
+        val d = ds
+        while (true) {
+            withFrameMillis { t ->
+                d?.drawer?.press?.look(t)
+                homeState.tick(t)
+                frame = t
+                if (d != null) d.drawer.tick(t, d.drawer.thumbAt(d.rows.size, d.touch.px) != null, d.touch.moving || d.touch.scroll.dragging)
+            }
+            val drawerBusy = d != null && (d.drawer.animating(frame, d.touch.px) || d.touch.moving || d.touch.scroll.dragging)
+            val busy = homeState.animating(frame) || drawerBusy
+            if (busy) continue
+            val at = listOfNotNull(homeState.wakeAt(frame), d?.drawer?.wakeAt(frame)).minOrNull()
+            if (at == null) wake.receive() else withTimeoutOrNull(at - frame) { wake.receive() }
+        }
+    }
+    val menuHost = remember { MenuHost() }
+    val volume = remember(musicSource) { VolumeSource(musicSource?.settings, AudioVolume(context)) }
+    val drawerNow by rememberUpdatedState(ds)
+    val offsetWant = remember { Channel<Pair<Long, Int>>(Channel.CONFLATED) }
+    val browses = remember { HashMap<Long, BrowseRun>() }
+    val pickArt = remember { arrayOfNulls<(Screen.ArtPick, Int, IntRect?) -> Unit>(1) }
+    val picked = remember { HashSet<Long>() }
+    fun stopOffer(id: Long) {
+        val ph = photoSource ?: return
+        scope.launch(FailFast) {
+            try {
+                ph.stop(id)
+            } catch (e: Disconnected) {
+                launcherLog("pick stop: ${e.message}")
+            } catch (e: Refused) {
+                launcherLog("pick stop: ${e.message}")
+            }
+        }
+    }
+    val armBand = raw == Nav.Buttons && page.nav == Nav.None
+    val adapter = object : MusicApp<Screen> {
+        override fun music(s: Screen): MusicEntry? = (s as? Screen.Music)?.music
+
+        override fun screen(e: MusicEntry): Screen = Screen.Music(e)
+
+        override fun homeHas(word: String): Boolean = homeState.has(word)
+
+        override fun homeItem(word: String): Int = homeState.item(word)
+
+        override fun homeBusy(now: Long): Boolean = homeState.panning(now)
+
+        override fun homeLand() = homeState.land()
+
+        override fun homeFront(): Boolean = homeState.front
+
+        override val bottomBand: Boolean get() = (armBand && bottomBar) || look.gestures
+
+        override fun cancel(top: Screen?) {
+            when (top) {
+                null -> homeState.cancel()
+                Screen.Drawer -> drawerNow?.touch?.cancel()
+                is Screen.Settings, is Screen.Music, is Screen.Eq, is Screen.Rescan, is Screen.ArtBrowse, is Screen.ArtPick -> Unit
+            }
+        }
+
+        override fun log(line: String) = launcherLog(line)
+
+        override fun settings(s: Screen): SettingsScreen? = (s as? Screen.Settings)?.let { SettingsScreen(it.entry, it.page) }
+
+        override val settingsPages: List<SettingsPage> = listOf(settingsPage)
+
+        override fun eq(s: Screen): EqScreen? = (s as? Screen.Eq)?.let { EqScreen(it.entry, it.page, it.pivot) }
+
+        override val eqPages: List<EqPage> = listOf(eqPage, correctionPage)
+
+        override fun rescan(s: Screen): RescanScreen? = (s as? Screen.Rescan)?.let { RescanScreen(it.entry, it.ticket, it.page) }
+
+        override fun artBrowse(s: Screen): ArtBrowseScreen? = (s as? Screen.ArtBrowse)?.let { b ->
+            browses[b.entry]?.let { r ->
+                ArtBrowseScreen(b.entry, b.page, r.view, { n -> r.tileOf(n)?.let { sheetActs[0]?.tile(r.target, r.session, it) } }) { q ->
+                    if (PickLink.isLink(q)) sheetActs[0]?.link(r.target, q.trim(), true) else r.search(q)
+                }
+            }
+        }
+
+        override fun artPick(s: Screen): ArtPickScreen? = (s as? Screen.ArtPick)?.let { p -> ArtPickScreen(p.entry, p.views) { n, w -> pickArt[0]?.invoke(p, n, w) } }
+
+        override val phone: StateFlow<PhoneSession?> = phone
+
+        override val backdrop: StateFlow<NpPicture?> = artistPhoto.picture
+
+        override fun npArtHold(): Boolean = sheetActs[0]?.held(artistPhoto.ref(), artistPhoto.ask(), np.shown.artist) == true
+
+        override fun npKeyArt(): List<NpKeyVerb> = sheetActs[0]?.keyArt(artistPhoto.ref()).orEmpty()
+
+        override val lyricsView: Boolean = true
+
+        override val lyricsMode: Boolean get() = prefs.lyricsMode
+
+        override fun lyricsModeChanged(on: Boolean) {
+            prefs.setLyricsMode(on)
+        }
+
+        override fun offset(track: Long): OffsetEdit =
+            LyricsOffset(track, np.lyrics.offsetMs, { t, ms -> offsetWant.trySend(t to ms) }) { hosts[0]?.typed(it) != null }
+
+        override val phoneLyrics: PhoneLyrics? = phoneFetch?.kit
+
+        override suspend fun sheetDelete(t: SheetTarget): SheetDelete? = deleteSource?.let { sheetDeleteOf(t, it) }
+
+        override suspend fun deleting(t: SheetTarget): Boolean = deleteSource?.let { sheetDeletingOf(t, it) } == true
+    }
+    LaunchedEffect(musicSource) {
+        val l = musicSource?.lyrics ?: return@LaunchedEffect
+        for ((t, ms) in offsetWant) {
+            try {
+                l.setOffset(t, ms)
+            } catch (e: Disconnected) {
+                launcherLog("lyrics offset: ${e.message}")
+            }
+        }
+    }
+    val musicHost = rememberMusicHost(
+        adapter, holder.music, models, MusicEnv(page, npScale, m, fonts, density, covers, bands, accent, accentOff, a, now, poke, grid),
+        musicSource, npSplit, volume, toast, jumpOverlay, menuHost, movePaint, idle,
+    )
+    val feed = musicHost.feed
+    val ringLit = feed != null
+    fun rowInk(d: Drawer): (DrawerRow) -> RowInk = { d.ink(m, fonts, density, it, accentOff, covers) }
+    val sides = launcherSides(
+        home,
+        page,
+        homeState.paint(ringLit),
+        homeState::off,
+        ds?.let { DrawerPagePaint(it.drawer, it.rows, it.touch, bands, accent, accentOff, rowInk(it.drawer), homeState.ink.keys.indexOf(HomeKey.Apps)) },
+        npScale,
+        { sc -> musicHost.side(sc) },
+    ) { sm -> musicHost.side(sm) }
+    val sidesNow by rememberUpdatedState(sides)
+    val keysNow by rememberUpdatedState(keys)
+    val popKind = musicHost.popKind
+    val stack = remember {
+        PageStack<Screen>(
+            MoveForms.board(page.board),
+            { musicHost.kind(it) ?: PageKind.Plain },
+            pageBack = { sc, _ -> musicHost.pageBack(sc) },
+            retargets = musicHost::retargets,
+            move = move,
+            ready = { sc -> musicHost.ready(sc) ?: true },
+            enter = musicHost::enter,
+            drop = { sc ->
+                (sc as? Screen.ArtBrowse)?.let { browses.remove(it.entry)?.stop() }
+                offerLeft(picked, sc)?.let(::stopOffer)
+                musicHost.drop(sc)
+            },
+            started = {
+                musicHost.started(it)
+                thumbsAtTurn(it, drawerNow?.drawer, drawerNow?.rows?.size ?: 0, drawerNow?.touch?.px ?: 0, poke)
+                if (it.kind == MoveKind.T8) it.to?.let { under -> thumbAtSwap(under, it.at, drawerNow?.drawer, poke) }
+            },
+            starting = {
+                homeState.starting(it)
+                moveStart(it, drawerNow?.touch)
+                musicHost.starting(it)
+            },
+            swapped = { top, at ->
+                musicHost.swapped(top, at)
+                thumbAtSwap(top, at, drawerNow?.drawer, poke)
+            },
+            closing = { o, _ -> musicHost.closing(o) },
+            dropped = { top, at ->
+                musicHost.dropped(top, at)
+                thumbAtSwap(top, at, drawerNow?.drawer, poke)
+            },
+            isNp = musicHost::isNp,
+            gate = inputGate,
+            albumOf = musicHost::albumOf,
+            found = musicHost::found,
+        ) { t ->
+            val sd = sidesNow
+            movePaint.ends(t, sd.home(), sd.side(t.from), sd.side(t.to), sd.forms)
+        }.also {
+            musicHost.stack = it
+            restoreStack(it, keep.restored, models) { ds?.let { d -> d.state.reset(d.rows) } }
+            if (holder.music.searchQuery.isEmpty()) restoredSearch(it, models)?.let { q -> holder.music.searchQuery = q }
+        }
+    }
+    SideEffect {
+        stack.forms = MoveForms.board(page.board)
+        keep.save = { savedStack(stack, models) }
+        onMove(movePaint)
+        onInks(homeState.ink, musicHost.chromes.hub)
+        onQuickplay(homeState.quickplay)
+        onStack(stack)
+        onSettingsChromes(musicHost.settingsChromes)
+        musicHost.applied()
+    }
+    LaunchedEffect(stack.turn) { if (stack.turn == null) movePaint.landed() }
+    LaunchedEffect(musicSource, musicHost) {
+        val roots = musicSource?.library?.roots ?: return@LaunchedEffect
+        var was = roots.value
+        roots.collect { next ->
+            if (cardReturned(was, next)) {
+                musicHost.closeLibrarySheets(newCard = true)
+                cutShown(stack, actSheet[0])
+            }
+            if (next != was) cutShown(stack, rebuildDlg[0])
+            was = next
+        }
+    }
+    val rescanLink = remember { longArrayOf(0L) }
+    LaunchedEffect(scanSource, musicHost) {
+        val link = scanSource?.link ?: return@LaunchedEffect
+        link.collect { l ->
+            if (l != rescanLink[0]) {
+                musicHost.forgetRescan()
+                rescanLink[0] = 0L
+            }
+        }
+    }
+    DisposableEffect(stack) { onDispose { inputGate.dispose() } }
+    musicHost.StackClock { t -> popKindOf(t, fromItem, keysNow, models) }
+    fun openSheet(sh: ActSheet): Overlay? {
+        val o = musicHost.openSheet(sh) { i -> sheetActs[0]?.picked(sh, i) ?: true }
+        if (o != null) actSheet[0] = o.takeIf { sh.form == MenuForm.Sheet }
+        if (o != null) rebuildDlg[0] = o.takeIf { SettingsAct.Rebuild in sh.acts }
+        return o
+    }
+    val cardFits = remember(page, fonts, density, covers) {
+        val title = textWidth(Roles.dialogItem, roleStyle(Roles.dialogItem, page, density, Ink.white), fonts, density, covers, page.board.fontHanMinPx)
+        val value = textWidth(Roles.settingsValue, roleStyle(Roles.settingsValue, page, density, Ink.white), fonts, density, covers, page.board.fontHanMinPx)
+        val edge = pen64(Tok.edge, page.ppu)
+        val gutter = pen64(Tok.gutter, page.ppu)
+        val right = pen64(page.widthPx.toFloat()) - edge
+        val fits: (String, String) -> Boolean = { t, v -> edge + pen64(title(t)) + gutter + pen64(value(v)) <= right }
+        fits
+    }
+    val settingsActs = rememberSettingsActs(
+        scope, musicSource, settingsInfo, { openSheet(it) }, usbAsks,
+        onMadeUp = {
+            useMadeUp(context, it)
+            made = madeUp(context)
+        },
+        onNoBrowser = { noBrowser = it },
+        onEq = { stack.push(Screen.Eq(stack.entry()), MoveKind.T3) },
+        onCorrection = { stack.push(Screen.Eq(stack.entry(), EqId(CORRECTION_HEADER)), MoveKind.T3) },
+        scans = scanSource,
+        toast = { a, b -> toast.show(now(), a, b) },
+        onRescan = { n, link ->
+            rescanLink[0] = link
+            stack.pushAtRest(Screen.Rescan(stack.entry(), n, link), MoveKind.T3) { scanSource?.link?.value == link && stack.top is Screen.Settings }
+        },
+        log = ::launcherLog,
+        photos = photoSource,
+        fetch = fetchSource,
+        onLook = { prefs.write(it) },
+        reopen = { o, sh, pick -> musicHost.reopenSheet(o, sh, pick) },
+        fits = cardFits,
+        onBrowseArt = { t ->
+            photoSource?.let { ph ->
+                val e = stack.entry()
+                browses[e] = BrowseRun(ph, scope, t, px(Tok.gridTile, page.stdPpu), ::launcherLog).also { it.start("") }
+                stack.pushAtRest(Screen.ArtBrowse(e, t), MoveKind.T3)
+            }
+        },
+        offered = { o, t, r, browse ->
+            val views = try {
+                r?.takeIf { it.offers.isNotEmpty() }?.let { offers -> photoSource?.let { pickViews(it, offers) } }
+            } catch (e: Disconnected) {
+                launcherLog("pick image: ${e.message}")
+                null
+            }
+            offerUnshown(r, views)?.let(::stopOffer)
+            stack.cutOverlay(o) {
+                if (r != null && views != null) stack.push(Screen.ArtPick(stack.entry(), t, r.id, views, browse), MoveKind.T3) else refusal(r, views)?.let { toast.show(now(), it, t.name) }
+            }
+        },
+        typed = { hosts[0]?.typed(it) != null },
+    )
+    SideEffect {
+        pickArt[0] = { p, n, w ->
+            picked += p.entry
+            stack.leave(pickLeaves(stack.pages, p)::contains, popKind)
+            photoSource?.let { ph ->
+                scope.launch(FailFast) {
+                    try {
+                        ph.pick(p.offer, n, w?.let { PickWindow(it.left, it.top, it.width, it.height) }, p.target.name, p.target.mbid, p.target.library)
+                    } catch (e: Disconnected) {
+                        launcherLog("pick: ${e.message}")
+                    } catch (e: Refused) {
+                        launcherLog("pick: ${e.message}")
+                    } catch (e: IllegalStateException) {
+                        launcherLog("pick: ${e.message}")
+                    }
+                }
+            }
+        }
+    }
+    SideEffect {
+        sheetActs[0] = settingsActs
+        hosts[0] = musicHost
+        onMenu(menuHost.menu)
+        onVolume(musicHost.hud)
+        onToast(toast)
+    }
+
+    fun openDrawer(item: Boolean) {
+        val d = ds ?: return
+        fromItem = item
+        homeState.land()
+        d.touch.halt()
+        d.touch.toRow(0)
+        d.state.reset(d.rows)
+        poke()
+        stack.push(Screen.Drawer, if (item) MoveKind.T2 else MoveKind.T2w)
+    }
+    if (onLists != null && ds != null) SideEffect { onLists(ds.touch, ds.state, ::openDrawer) }
+
+    fun openSettings() {
+        homeState.land()
+        poke()
+        stack.push(Screen.Settings(stack.entry()), MoveKind.T2)
+    }
+
+    DisposableEffect(volumeKeys) {
+        volumeKeys?.press = { d -> if (!musicHost.fieldKey(d)) musicHost.volPress(d) }
+        onDispose { volumeKeys?.press = null }
+    }
+    DisposableEffect(playKeys, musicHost) {
+        playKeys?.held = musicHost::openNpKeys
+        onDispose { playKeys?.held = null }
+    }
+    DisposableEffect(saverKeys, musicHost) {
+        saverKeys?.onKey = musicHost::saverKey
+        saverKeys?.onLand = musicHost::saverLand
+        onDispose {
+            saverKeys?.onKey = null
+            saverKeys?.onLand = null
+        }
+    }
+
+    val atHome = stack.top == null
+    val rest = stack.phase == Phase.Rest
+    val turn = stack.turn
+    val still = rest && stack.overlay == null && !stack.moving
+    LaunchedEffect(look.navBar, still) { if (still && look.navBar != rowLaid) onLaid(look.navBar) }
+    LaunchedEffect(look.black, still, musicHost.saverShown) { if (still && !musicHost.saverShown) Ink.scheme = if (look.black) Scheme.Black else Scheme.Dark }
+    val ime = WindowInsets.ime
+    LaunchedEffect(rowLaid, musicHost.saverShown, ime) {
+        snapshotFlow { ime.getBottom(density) > 0 }.collect { onBars(Bars(rowLaid, musicHost.saverShown, it)) }
+    }
+    val edges = page.edgeBack && look.gestures
+    WarmHome(homes, stack, musicHost.homeKind, musicHost::leaveEntry) {
+        musicHost.warm()
+        fromItem = false
+        if (stack.top == null) homeState.leave() else homeState.cut()
+    }
+    var downs by remember { mutableIntStateOf(0) }
+    LaunchedEffect(npAsk) {
+        val stamp = npAsk
+        if (stamp <= holder.npHandled) return@LaunchedEffect
+        if (safe || music == null) {
+            holder.npHandled = stamp
+            return@LaunchedEffect
+        }
+        if (stack.moving && !stack.armed) stack.touch()
+        val left = CompletableDeferred<Int?>()
+        musicHost.leaveEntry({
+            if (stack.overlay != null) stack.close()
+            left.complete(downs)
+        }) { left.complete(null) }
+        val start = left.await()
+        if (start == null) {
+            holder.npHandled = stamp
+            return@LaunchedEffect
+        }
+        val src = snapshotFlow { musicSource }.filterNotNull().first()
+        val gen = src.library.generation
+        val state = src.player.state
+        val waits = gen.value <= 0 || state.value.track != null
+        val open = waits && combine(gen, state, snapshotFlow { (downs != start) to (stack.phase == Phase.Rest && stack.overlay == null && npHasTrack(np)) }) { g, st, (touched, ready) ->
+            when {
+                touched -> false
+                st.track == null && g > 0 -> false
+                st.track != null && ready -> true
+                else -> null
+            }
+        }.filterNotNull().first()
+        if (open) {
+            while (stack.top == null && homeState.pan.moving(now())) withFrameMillis { }
+            if (downs == start) musicHost.openNp(npOpenForm(stack.top == null, homeState.front))
+        }
+        holder.npHandled = stamp
+    }
+    val npDest = npDestination(stack, musicHost.opened)
+    SideEffect {
+        onNpTop(npDest)
+        npShown.value = npDest
+    }
+    val homePan = remember(stack, homeState) { homeState.homePan(stack) }
+    val heldTarget by rememberUpdatedState { o: Offset, at: Long ->
+        fun inBox(b: Edges?) = b != null && o.x >= b.x0 && o.x < b.x1 && o.y >= b.y0 && o.y < b.y1
+        val ov = stack.overlay
+        val from = stack.turn?.from
+        when {
+            ov != null && (ov.kind == OverKind.Sheet || ov.kind == OverKind.Dlg) -> menuHost.menu.backTarget(o.x, o.y, ov, at, if (page.navOn) navBand(page).y0 else page.heightPx)
+            ov != null || stack.phase != Phase.Exit -> false
+            from == Screen.Drawer -> inBox(ds?.drawer?.chrome?.headerBox())
+            else -> musicHost.heldTarget(from, o) ?: false
+        }
+    }
+    val heldBand by rememberUpdatedState { x: Float, width: Int -> if (edges) a.edgeAt(x, width) else Gesture.Edge.None }
+    val heldSlop by rememberUpdatedState(a.slop)
+    SideEffect {
+        inputGate.carry = { x, y -> windowCarry(page.left, movePaint.carry(x - page.left, y, stack.clock)) }
+        inputGate.holds = { ev -> stack.hold(ev.eventTime, heldTarget(Offset(ev.x - page.left, ev.y), ev.eventTime), heldBand(ev.x - page.left, page.widthPx)) }
+    }
+    DisposableEffect(inputGate) {
+        onDispose {
+            inputGate.carry = null
+            inputGate.holds = null
+        }
+    }
+    val over = stack.overlay
+    val shown = layersShown(stack.phase, stack.top, turn, over === jumpOverlay, stack.jumpSettled, over?.kind)
+    var plugged by remember { mutableIntStateOf(0) }
+    val status = rememberStatus(playOf(feed), look, shown.volume, volume, musicSource?.settings?.sound ?: noSound) { plugged = it }
+    val offAfterMs = rememberOffAfter()
+    val saverGate = rememberUpdatedState(SaverGate(look.saver, plugged, offAfterMs, KeepOn(look.keepCharge, look.keepPlaying)))
+    SideEffect { onStatus(status) }
+    SideEffect { ds?.state?.composed = Screen.Drawer in shown.pages }
+    val swipes = if (atHome) {
+        Swipes(
+            edges = false,
+            bottom = armBand && bottomBar,
+            turn = true,
+            acts = { homeState.acts(it) || (!homeState.front && it == Swipe.Left && !cover) },
+            onSwipe = { s, _ -> if (s == Swipe.Left && !homeState.front) openDrawer(false) },
+            pan = homePan,
+        )
+    } else {
+        val pivotTop = musicHost.pivot(stack.top)
+        val npOn = stack.top?.let(musicHost::isNp) == true
+        val reveal = armBand && bottomBar
+        val npUp = npOn && look.gestures && !musicHost.npLyricsShown
+        Swipes(
+            edges = edges,
+            bottom = reveal || npUp,
+            turn = pivotTop != null || npOn,
+            acts = { s ->
+                (s == Swipe.Up && npUp && !reveal) ||
+                    ((s == Swipe.Left || s == Swipe.Right) &&
+                        (a.gesture.edge != Gesture.Edge.None || pivotTop == null || pivotTop.first.canSwitch(pivotBy(s))))
+            },
+            pan = if (npOn) {
+                musicHost.npPan
+            } else {
+                pivotTop?.let { (m, c) -> pivotPan(m, c, { page.ppu }, now) { stack.phase == Phase.Rest && stack.overlay == null && a.gesture.edge == Gesture.Edge.None } }
+            },
+            onSwipe = { s, e ->
+                if ((e == Gesture.Edge.Left && s == Swipe.Right) || (e == Gesture.Edge.Right && s == Swipe.Left)) {
+                    stack.edgeBack(popKind)
+                } else if (pivotTop != null && rest && pivotBy(s) != 0 && pivotTop.first.canSwitch(pivotBy(s))) {
+                    pivotSwitch(pivotTop.first, pivotTop.second, pivotTop.first.pivot + pivotBy(s), now())
+                } else if (npOn && rest) {
+                    musicHost.skip(s)
+                }
+            },
+        )
+    }
+    Box(
+        Modifier.pxSize(page.widthPx, page.heightPx)
+            .pointerInput(stack, homeState) {
+                awaitEachGesture {
+                    val d = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    downs++
+                    homeState.downBefore()
+                    musicHost.down()
+                    homeState.downAfter(d.position)
+                    val moving = stack.moving
+                    var up: Long? = null
+                    var upX: Float? = null
+                    try {
+                        if (moving || stack.heldTap(d.uptimeMillis)) watchHeld(stack, d, heldSlop, heldTarget(d.position, d.uptimeMillis), heldBand(d.position.x, size.width), popKind)
+                        var e = currentEvent
+                        while (e.changes.any { it.pressed }) e = awaitPointerEvent(PointerEventPass.Initial)
+                        up = e.changes.maxOfOrNull { it.uptimeMillis }
+                        upX = e.changes.firstOrNull()?.position?.x
+                    } finally {
+                        val t = up ?: now()
+                        musicHost.up(t, upX)
+                        drawerNow?.state?.fade?.release(t)
+                        drawerNow?.state?.jump?.fade?.release(t)
+                    }
+                }
+            }
+            .arbiter(a, swipes),
+    ) {
+        HomeLayer(
+            homeState, musicHost, holder.music, musicSource, page, a,
+            onEntry = { k ->
+                when (k) {
+                    HomeKey.Apps -> openDrawer(true)
+                    HomeKey.Music -> musicHost.openPage(MusicPage.Hub)
+                    HomeKey.Playlists -> musicHost.openPage(MusicPage.Playlists)
+                    HomeKey.History -> musicHost.openPage(MusicPage.History)
+                    HomeKey.Settings -> openSettings()
+                    HomeKey.Retry -> onRetry()
+                    else -> Unit
+                }
+            },
+        )
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = jumpPage(stack, jumpOverlay) }) {
+            musicHost.SettingsPages(shown.pages)
+            musicHost.EqPages(shown.pages)
+            musicHost.RescanPages(shown.pages)
+            musicHost.ArtBrowsePages(shown.pages)
+            musicHost.ArtPickPages(shown.pages)
+            musicHost.MusicPages(shown.pages, status)
+            if (ds != null) shown.pages[Screen.Drawer]?.let { d ->
+                DrawerLayer(
+                    ds.drawer, ds.rows, rowInk(ds.drawer), bands, ds.apps, a, ds.touch, { frame }, now, accent, accentOff,
+                    live = !atHome && rest, visible = d.visible, poke = poke,
+                    onBack = { stack.back(popKind) },
+                    onJump = { letter ->
+                        ds.drawer.jump.open(drawerLetters(ds.rows), letter, grid.stdContentBottom)
+                        musicHost.openJump(Screen.Drawer)
+                    },
+                    onLaunch = { app, b ->
+                        val opts = b?.let { ActivityOptions.makeClipRevealAnimation(view, it.left, it.top, it.width(), it.height()).toBundle() }
+                        val hook = launch
+                        if (hook != null) hook(app, b) else ds.apps.launch(app, b, opts)
+                    },
+                    frozen = d.frozen,
+                    leavesLit = { stack.moving },
+                )
+            }
+        }
+        val painting = shown.painter && turn != null
+        musicHost.MoveCanvas(painting)
+        musicHost.JumpHost({ sc -> if (sc == Screen.Drawer) ds?.drawer?.jump else null }) { sc, l ->
+            if (sc == Screen.Drawer && ds != null) {
+                ds.drawer.jumpTo(ds.rows, ds.touch, l, now())
+                poke()
+            }
+        }
+        musicHost.MenuOverlayHost()
+        musicHost.EntryHost()
+        if (!cover) musicHost.SaverHost(saverGate)
+        musicHost.ToastHost(shown.volume)
+        musicHost.VolumeHost()
+        if (!cover) musicHost.SaverInput()
+    }
+}

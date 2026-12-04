@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+usage() {
+    echo "usage: tools/funeos-sync.sh engine <funeos-sha> --audit <file> [--accept]" >&2
+    exit 2
+}
+
+[ $# -ge 4 ] && [ $# -le 5 ] || usage
+case $1 in
+    engine) ;;
+    *) echo "funeos-sync: unknown set $1" >&2; exit 2 ;;
+esac
+[ "$3" = --audit ] || usage
+audited=$4
+[ -f "$audited" ] || { echo "funeos-sync: no audit file $audited" >&2; exit 2; }
+accept=0
+if [ $# -eq 5 ]; then
+    [ "$5" = --accept ] || usage
+    accept=1
+fi
+
+[ -n "${FUNEOS:-}" ] || { echo "funeos-sync: set FUNEOS to the funeOS checkout" >&2; exit 2; }
+funeos=$FUNEOS
+full=$(git -C "$funeos" rev-parse --verify "$2^{commit}")
+
+tmp=$(mktemp -d)
+trap 'rm -rf "${tmp:?}"' EXIT
+
+value() {
+    local v
+    v=$(sed -nE "s/^constexpr [a-z0-9_ ]+ $2 = ([0-9.]+);\$/\1/p" "$1")
+    [ "$(printf '%s\n' "$v" | grep -c .)" -eq 1 ] || { echo "funeos-sync: no single $2 in $1" >&2; exit 1; }
+    echo "$v"
+}
+
+token() {
+    awk -v n="$2" '
+        /^inline constexpr Token kTokens\[\] = \{$/ { on = 1; next }
+        on && /^};$/ { on = 0 }
+        on && /^ *\{"/ { v[i++] = $NF }
+        $0 ~ "^inline constexpr int32_t " n " = [(]int32_t[)]kTokens[[][0-9]+[]][.]num;$" {
+            match($0, /\[[0-9]+\]/)
+            k = substr($0, RSTART + 1, RLENGTH - 2)
+        }
+        END { if (k != "") { x = v[k]; sub(/\},?$/, "", x); print x } }' "$1"
+}
+
+keys() {
+    grep -E '^[[:space:]]*constexpr' "$1" | grep -oE '\bk[A-Z][A-Za-z0-9]*[[:space:]]*(=|\{|\[)' | grep -oE '^k[A-Za-z0-9]+' |
+        LC_ALL=C sort -u
+}
+
+engine() {
+    local set old=engine/funeos/player stop=0 fail=0 f s a b from n e
+    git -C "$funeos" show "$full:player/engine.txt" > "$tmp/engine.txt" 2>/dev/null ||
+        { echo "funeos-sync: $full has no player/engine.txt" >&2; exit 1; }
+    mapfile -t set < <(grep -v '^$' "$tmp/engine.txt" | LC_ALL=C sort)
+    git -C "$funeos" archive "$full" player/tools/engine-board.h player/tools/engine-tokens.h player/tools/rulesid.sh "${set[@]/#/player/}" |
+        tar -x -C "$tmp"
+
+    { [ -d "$old" ] && (cd "$old" && find . -type f | sed 's|^\./||' | LC_ALL=C sort); } > "$tmp/old.list" || true
+    printf '%s\n' "${set[@]}" > "$tmp/new.list"
+    if ! cmp -s "$tmp/old.list" "$tmp/new.list"; then
+        echo "funeos-sync: set files removed (<) or added (>) upstream:"
+        diff "$tmp/old.list" "$tmp/new.list" || true
+        stop=1
+    fi
+    for f in "${set[@]}"; do
+        [ -f "$old/$f" ] || continue
+        diff -u "$old/$f" "$tmp/player/$f" || stop=1
+    done
+
+    for f in "${set[@]}"; do
+        s=$(sha256sum "$tmp/player/$f" | cut -d' ' -f1)
+        if ! awk -v s="$s" -v p="player/$f" 'NF == 2 && $1 == s && $2 == p { hit = 1 } END { exit !hit }' "$audited"; then
+            echo "funeos-sync: player/$f at $full ($s) is not in the clean audit $audited"
+            fail=1
+        fi
+    done
+
+    a=$(value "$tmp/player/audio/src/engine.h" kFadeMs)
+    b=$(value engine/android/sinkramp.h kSinkRampMs)
+    awk -v a="$a" -v b="$b" 'BEGIN { exit !(a + 0 == b + 0) }' ||
+        { echo "funeos-sync: audio/src/engine.h kFadeMs $a, engine/android/sinkramp.h kSinkRampMs $b"; fail=1; }
+    a=$(value "$tmp/player/audio/src/output.cpp" kRampMs)
+    b=$(value engine/android/sinkramp.h kSinkGainMs)
+    awk -v a="$a" -v b="$b" 'BEGIN { exit !(a + 0 == b + 0) }' ||
+        { echo "funeos-sync: audio/src/output.cpp kRampMs $a, engine/android/sinkramp.h kSinkGainMs $b"; fail=1; }
+    a=$(value "$tmp/player/audio/src/output.cpp" kVolTickMs)
+    b=$(value engine/android/sinkramp.h kSinkTickMs)
+    awk -v a="$a" -v b="$b" 'BEGIN { exit !(a + 0 == b + 0) }' ||
+        { echo "funeos-sync: audio/src/output.cpp kVolTickMs $a, engine/android/sinkramp.h kSinkTickMs $b"; fail=1; }
+    b=$(value engine/android/aac_mediacodec.cpp kOpenUnits)
+    for f in dec_mp4 dec_adts; do
+        a=$(value "$tmp/player/audio/src/$f.cpp" kAacOpenUnits)
+        [ "$a" = "$b" ] ||
+            { echo "funeos-sync: audio/src/$f.cpp kAacOpenUnits $a, engine/android/aac_mediacodec.cpp kOpenUnits $b"; fail=1; }
+    done
+    while read -r n e; do
+        a=$(token "$tmp/player/ui/tokens.h" "$n")
+        b=$((e))
+        [ -n "$a" ] && [ "$a" = "$b" ] ||
+            { echo "funeos-sync: ui/tokens.h $n ${a:-missing}, engine/android/tokens_android.h $n $b"; fail=1; }
+    done < <(sed -nE 's/^inline constexpr int32_t ([a-z][A-Za-z0-9_]*) = (.+);$/\1 \2/p' engine/android/tokens_android.h)
+
+    keys "$tmp/player/tools/engine-board.h" > "$tmp/board.keys"
+    keys engine/android/board_android.h > "$tmp/android.keys"
+    if ! cmp -s "$tmp/board.keys" "$tmp/android.keys"; then
+        echo "funeos-sync: engine/android/board_android.h keys (<) differ from tools/engine-board.h (>):"
+        diff "$tmp/android.keys" "$tmp/board.keys" || true
+        fail=1
+    fi
+
+    from=$(cat engine/FUNEOS_FROM 2>/dev/null || true)
+    for f in tools/engine-board.h tools/engine-tokens.h tools/rulesid.sh; do
+        if [ -n "$from" ] && git -C "$funeos" show "$from:player/$f" > "$tmp/from.h" 2>/dev/null; then
+            diff -u --label "$from:player/$f" --label "$full:player/$f" "$tmp/from.h" "$tmp/player/$f" || stop=1
+        else
+            echo "funeos-sync: no player/$f at engine/FUNEOS_FROM ${from:-(none)} to diff against"
+            stop=1
+        fi
+    done
+
+    sed -n '/^struct MemBudget {$/,/^};$/p' "$tmp/player/board/kinds.h" | sed '1d;$d' | sed 's/=[^,;]*//g; s/;.*//' |
+        awk -F, '{ n = split($1, w, " "); print w[n]; for (i = 2; i <= NF; i++) { gsub(/ /, "", $i); print $i } }' |
+        LC_ALL=C sort > "$tmp/mem.fields"
+    grep -oE '\bm\.[a-z_0-9]+ =' engine/android/board_android.h | sed 's/^m\.//; s/ =$//' | LC_ALL=C sort > "$tmp/mem.set"
+    if [ ! -s "$tmp/mem.fields" ] || ! cmp -s "$tmp/mem.set" "$tmp/mem.fields"; then
+        echo "funeos-sync: the m. fields of engine/android/board_android.h (<) differ from board/kinds.h MemBudget (>):"
+        diff "$tmp/mem.set" "$tmp/mem.fields" || true
+        fail=1
+    fi
+
+    tools/pins.sh "$tmp/player/audio" tools/third-party.sh > "$tmp/PINS"
+    if ! cmp -s engine/third_party/PINS "$tmp/PINS"; then
+        echo "funeos-sync: third party pins or build rules of audio/build.sh changed (< engine/third_party/PINS, > $full):"
+        diff engine/third_party/PINS "$tmp/PINS" || true
+        echo "funeos-sync: after --accept, rerun tools/third-party.sh and update engine/CMakeLists.txt"
+        stop=1
+    fi
+
+    if [ "$fail" -ne 0 ]; then
+        echo "funeos-sync: stopped, pins unchanged" >&2
+        exit 1
+    fi
+    if [ "$accept" -eq 0 ]; then
+        [ "$stop" -eq 0 ] && echo "funeos-sync: clean against $full; --accept writes the pins"
+        [ "$stop" -ne 0 ] && echo "funeos-sync: stopped, pins unchanged; review, then --accept" >&2
+        exit "$stop"
+    fi
+
+    rm -rf "${old:?}"
+    mkdir -p "$old"
+    (cd "$tmp/player" && cp --parents "${set[@]}" "$root/$old/")
+    (cd engine/funeos && find player -type f | LC_ALL=C sort | xargs sha256sum) | sha256sum | cut -d' ' -f1 > engine/SET.sha256
+    echo "$full" > engine/FUNEOS_FROM
+    echo "funeos-sync: pinned $full, set $(cat engine/SET.sha256)"
+}
+
+engine

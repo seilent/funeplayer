@@ -1,0 +1,10 @@
+libusb/core.c
+libusb/descriptor.c
+libusb/hotplug.c
+libusb/io.c
+libusb/sync.c
+libusb/strerror.c
+libusb/os/linux_usbfs.c
+libusb/os/events_posix.c
+libusb/os/threads_posix.c
+libusb/os/linux_netlink.c

@@ -1,0 +1,3 @@
+Launcher and music player for Android DAPs, built on the funeOS audio engine.
+
+Set it as home, or use it only as a player.

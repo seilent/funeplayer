@@ -1,0 +1,27 @@
+FB-newest 2026-11-11 the apps subtitle names the three newest apps
+FB-cover-look 2026-11-13 the cover widget ring row holds previous, play or pause and next
+FB-cover-state pending the cover snapshot state file holds track, title, artist, side and the art file name
+FB-cover-debounce pending a track or queue change waits 250 ms for the next before a full cover update
+FB-cover-art pending the cover art bitmap stays at or under 480000 bytes
+FB-cover-ask pending a cover now playing ask older than 60 s is dropped
+FB-ready pending a play asked before the library has a ready generation plays nothing, untaps its press and shows no toast
+FB-eq-pivot pending the eq and correction eq pages show one pivot with no name: one set plays on every output
+FB-eq-import pending IMPORT on the eq and correction eq pages opens Android's document picker for a ParametricEQ or GraphicEQ file; nothing shows from the picker closing to the toast, where funeOS marks the file importing while a GraphicEQ fit runs
+FB-eq-export pending EXPORT PRESET opens Android's create document picker with the suggested file name, where funeOS writes the file to the card's EQ folder; a failed write toasts card not available
+FB-photo-sheet 2026-12-01 a long press on now playing's artist photo opens a sheet with the artist, the photo's source and credit, block image and wrong artist for a fetched photo, pick image, undo pick for a picked image, and art credits, where funeOS's sheet has no undo pick or art credits; with no photo a blank or placeholder artist line takes no hold, and a line whose split names are all placeholders takes it and opens nothing, where funeOS answers from the track's names
+FB-art-credits 2026-12-01 SCREENS has ART CREDITS after the artist photo rows, a sheet of every card and fetched photo credit by artist; every row takes a press and one with a web page opens it, as funeCOMP's credit rows
+FB-art-sources 2026-12-01 while ARTIST PHOTO is on, SCREENS has a row per photo source in fetch order, on, off or no key; its sheet turns it off or on, moves it up or down, clears its photos and shows whether its key is set, as funeCOMP's art sources
+FB-art-blocked 2026-12-01 BLOCKED, shown while photos are blocked, lists each blocked photo and wrong artist by artist with its source, and a row's unblock lifts it, as funeCOMP's blocked list
+FB-art-cache 2026-12-01 CLEAR CACHE shows the fetched photos' size in mb and asks before clearing every fetched photo but the picked ones, as funeCOMP's clear cache
+FB-pick-sheet 2026-12-01 pick image opens a sheet titled with the artist holding paste link, browse and from gallery, as funeCOMP's pick sheet; from gallery opens Android's photo picker, and a picked file that is no image toasts not an image, as funeCOMP's gallery pick
+FB-pick-loading 2026-12-01 while an offer resolves a sheet titled with the artist shows loading and cancel, cancel or back stops it, and a refused offer toasts its reason over the artist, as funeCOMP's resolving sheet; a preview that will not read refuses as link not reachable, and an artist with no photo shows blank
+FB-art-picked 2026-12-01 PICKED, shown while photos are picked, lists each pick by artist with its source, no image or link broken; a row's sheet holds undo pick, and try again for a broken link, as funeCOMP's picked list
+FB-pick-link 2026-12-01 paste link opens a text entry of up to 2048 bytes, and a link typed in the browse page's search offers the same way, as funeCOMP's paste link
+FB-art-key 2026-12-01 fanart.tv's key row reads set or not set as funeCOMP's; it opens an empty plain text entry of 1 to 64 bytes, the key shown in clear with the keyboard's learning on, that stores what is typed, done with nothing typed changing nothing; funeCOMP's entry is secret and starts on the stored key, and this entry stays plain until the kit's text entry has a secret form
+FB-art-key-clear 2026-12-01 while fanart.tv's key is set its source sheet has clear key after the key row, which clears the stored key; funeCOMP clears it by emptying its entry on the stored key
+FB-lock-under pending over a locked keyguard the lock fills the plain dark ground (color.bg) behind its sheet, where funeOS draws the page under; Android shows no app window under a locked keyguard
+FB-rebuild-out pending a held RESCAN LIBRARY with a picked folder not present toasts folder not present over the folder's name and asks nothing, where funeOS answers a card out with its card notes
+FB-keep-charging pending POWER has on while charging (off, any, ac, wireless, dock from Android 13) keeping the screen on while plugged in; funeOS has no keep awake row
+FB-keep-playing pending POWER has on while playing keeping now playing and lyrics on while music plays; funeOS has no keep awake row
+FB-saver-cover pending the cover display shows no saver; funeOS has no cover display
+FB-folders-remove 2026-12-01 the library folders sheet lists the folders and the dot folder rule as lines, then add folder and remove folder, and a folder is removed through a remove folder sheet; funeOS has one root there and no removal; the lines pass the sheet's frame from 5 folders at 480 x 800, 6 at 720 x 1280 and 13 to 14 at 1080 x 2160, and remove folder needs a drag from 4, 5 and 12 to 13, until the kit scrolls long sheets as funeOS v0.4.5 does

@@ -1,0 +1,176 @@
+package net.seilent.funeplayer.launcher
+
+import android.app.ActivityManager
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.UserHandle
+import android.os.UserManager
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.StateFlow
+import net.seilent.funekit.kit.art.Art
+import java.io.File
+
+class Apps internal constructor(private val context: Context, handler: Handler) {
+    private val launcher = context.getSystemService(LauncherApps::class.java)
+    private val users = context.getSystemService(UserManager::class.java)
+    private val am = context.getSystemService(ActivityManager::class.java)
+    private val model = AppModel(::query)
+    @Volatile
+    var iconPx = am.launcherLargeIconSize
+    val icons = IconCache(File(context.cacheDir, "icons"), Art.get(context), { iconPx }, render = ::render)
+    val rows: StateFlow<List<AppRow>> = model.rows
+
+    internal val callback = object : LauncherApps.Callback() {
+        override fun onPackageAdded(packageName: String, user: UserHandle) {
+            refresh(user, listOf(packageName))
+        }
+
+        override fun onPackageChanged(packageName: String, user: UserHandle) {
+            refresh(user, listOf(packageName))
+        }
+
+        override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            drop(user, listOf(packageName))
+        }
+
+        override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+            refresh(user, packageNames.toList())
+        }
+
+        override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+            drop(user, packageNames.toList())
+        }
+    }
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            reload()
+        }
+    }
+
+    init {
+        launcher.registerCallback(callback, handler)
+        val filter = IntentFilter()
+        for (a in RELOAD) filter.addAction(a)
+        ContextCompat.registerReceiver(context, receiver, filter, null, handler, ContextCompat.RECEIVER_NOT_EXPORTED)
+        handler.post { reload() }
+    }
+
+    fun launch(app: AppEntry, bounds: Rect?, opts: Bundle?): Boolean {
+        val user = users.getUserForSerialNumber(app.user) ?: return false
+        return try {
+            launcher.startMainActivity(ComponentName(app.pkg, app.cls), user, bounds, opts)
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        } catch (e: SecurityException) {
+            false
+        }
+    }
+
+    private fun reload() {
+        val serials = users.userProfiles.map { users.getSerialNumberForUser(it) }.distinct()
+        model.load(serials)
+        icons.sweep(model.rows.value.map { it.app }, serials)
+    }
+
+    private fun refresh(user: UserHandle, pkgs: List<String>) {
+        val serial = users.getSerialNumberForUser(user)
+        val fresh = model.refresh(serial, pkgs)
+        for (p in pkgs) icons.prune(serial, p, fresh.filter { it.pkg == p })
+    }
+
+    private fun drop(user: UserHandle, pkgs: List<String>) {
+        val serial = users.getSerialNumberForUser(user)
+        model.drop(serial, pkgs)
+        for (p in pkgs) icons.prune(serial, p, emptyList())
+    }
+
+    private fun query(user: Long, pkg: String?): List<AppEntry> {
+        val handle = users.getUserForSerialNumber(user) ?: return emptyList()
+        val list = try {
+            launcher.getActivityList(pkg, handle)
+        } catch (e: SecurityException) {
+            return emptyList()
+        }
+        val versions = HashMap<String, Triple<Long, Long, Long>>()
+        return list.map { info ->
+            val p = info.componentName.packageName
+            val (v, t, i) = versions.getOrPut(p) { version(p, info) }
+            AppEntry(p, info.componentName.className, user, info.label.toString(), v, t, i)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun version(pkg: String, info: LauncherActivityInfo): Triple<Long, Long, Long> = try {
+        val p = context.packageManager.getPackageInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+        val code = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
+        Triple(code, p.lastUpdateTime, p.firstInstallTime)
+    } catch (e: PackageManager.NameNotFoundException) {
+        Triple(0L, info.firstInstallTime, info.firstInstallTime)
+    }
+
+    private fun render(app: AppEntry, size: Int): Bitmap? {
+        val user = users.getUserForSerialNumber(app.user) ?: return null
+        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(ComponentName(app.pkg, app.cls))
+        val icon = try {
+            launcher.resolveActivity(main, user)?.getIcon(am.launcherLargeIconDensity)
+        } catch (e: SecurityException) {
+            null
+        } ?: return null
+        val b = square(icon, size).apply { density = Bitmap.DENSITY_NONE }
+        val d = BitmapDrawable(context.resources, b)
+        val badged = context.packageManager.getUserBadgedIcon(d, user)
+        return if (badged === d) b else square(badged, size)
+    }
+
+    companion object {
+        internal fun square(icon: Drawable, size: Int): Bitmap {
+            val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            if (icon is AdaptiveIconDrawable) {
+                val viewport = 1f / (1 + 2 * AdaptiveIconDrawable.getExtraInsetFraction())
+                val half = (size / (viewport * 2)).toInt()
+                val mid = size / 2
+                for (layer in listOfNotNull(icon.background, icon.foreground)) {
+                    layer.setBounds(mid - half, mid - half, mid + half, mid + half)
+                    layer.draw(c)
+                }
+            } else {
+                icon.setBounds(0, 0, size, size)
+                icon.draw(c)
+            }
+            return b
+        }
+
+        private val RELOAD = listOf(
+            Intent.ACTION_LOCALE_CHANGED,
+            Intent.ACTION_MANAGED_PROFILE_ADDED,
+            Intent.ACTION_MANAGED_PROFILE_REMOVED,
+            Intent.ACTION_MANAGED_PROFILE_AVAILABLE,
+            Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE,
+            Intent.ACTION_MANAGED_PROFILE_UNLOCKED,
+        )
+        private var apps: Apps? = null
+
+        @Synchronized
+        fun get(context: Context): Apps = apps ?: Apps(context.applicationContext, Handler(HandlerThread("fp-apps").apply { start() }.looper)).also { apps = it }
+    }
+}

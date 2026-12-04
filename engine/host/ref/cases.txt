@@ -1,0 +1,191 @@
+f44.flac.dec dec f44.flac ref44.s16 exact
+f96.flac.dec dec f96.flac ref96.s32 exact
+f192.flac.dec dec f192.flac ref192.s32 exact
+f44a.flac.dec dec f44a.flac ref44.s16@part44a exact
+f44b.flac.dec dec f44b.flac ref44.s16@part44b exact
+f96a.flac.dec dec f96a.flac ref96.s32@part96a exact
+f96b.flac.dec dec f96b.flac ref96.s32@part96b exact
+f48.flac.dec dec f48.flac ref48.s16 exact
+f88.flac.dec dec f88.flac ref88.s32 exact
+f176.flac.dec dec f176.flac ref176.s32 exact
+w44.wav.dec dec w44.wav ref44.s16 exact
+w96.wav.dec dec w96.wav ref96.s32 exact
+w48.wav.dec dec w48.wav ref48.s16 exact
+w88.wav.dec dec w88.wav ref88.s32 exact
+w176.wav.dec dec w176.wav ref176.s32 exact
+mono44.wav.dec dec mono44.wav refmono.s16 exact
+a44.aiff.dec dec a44.aiff ref44.s16 exact
+a44s.aifc.dec dec a44s.aifc ref44.s16 exact
+a96.aiff.dec dec a96.aiff ref96.s32 exact
+amono.aiff.dec dec amono.aiff refmono.s16 exact
+a44a.aiff.dec dec a44a.aiff ref44.s16@part44a exact
+a44b.aiff.dec dec a44b.aiff ref44.s16@part44b exact
+af.aifc.dec dec af.aifc - refuse "aiff is float pcm" the set refuses float AIFF
+c44.caf.dec dec c44.caf ref44.s16 exact
+c44be.caf.dec dec c44be.caf ref44.s16 exact
+c96.caf.dec dec c96.caf ref96.s32 exact
+c44a.caf.dec dec c44a.caf ref44.s16@part44a exact
+c44b.caf.dec dec c44b.caf ref44.s16@part44b exact
+l44.caf.dec dec l44.caf ref44.s16 exact
+l44a.caf.dec dec l44a.caf ref44.s16@part44a exact
+l44b.caf.dec dec l44b.caf ref44.s16@part44b exact
+l96.caf.dec dec l96.caf ref96.s32 exact
+lmono.caf.dec dec lmono.caf refmono.s16 exact
+l44.m4a.dec dec l44.m4a ref44.s16 exact
+l44a.m4a.dec dec l44a.m4a ref44.s16@part44a exact
+l44b.m4a.dec dec l44b.m4a ref44.s16@part44b exact
+l96.m4a.dec dec l96.m4a ref96.s32 exact
+l96a.m4a.dec dec l96a.m4a ref96.s32@part96a exact
+l96b.m4a.dec dec l96b.m4a ref96.s32@part96b exact
+lw96.m4a.dec dec lw96.m4a ref96.s32 exact
+e44-c1000.ape.dec dec e44-c1000.ape ref44.s16 exact
+e44-c2000.ape.dec dec e44-c2000.ape ref44.s16 exact
+e44-c3000.ape.dec dec e44-c3000.ape ref44.s16 exact
+e44-c4000.ape.dec dec e44-c4000.ape ref44.s16 exact
+e44-id3.ape.dec dec e44-id3.ape ref44.s16 exact
+e96-c2000.ape.dec dec e96-c2000.ape ref96.s32 exact
+e96-c3000.ape.dec dec e96-c3000.ape ref96.s32 exact
+emono.ape.dec dec emono.ape refmono.s16 exact
+e44a.ape.dec dec e44a.ape ref44.s16@part44a exact
+e44b.ape.dec dec e44b.ape ref44.s16@part44b exact
+e44-c5000.ape.dec dec e44-c5000.ape - refuse "ape level 5000 at 44100 Hz is outside the decode budget" level 5000 is past the decode budget of make_ape() without any_level
+e44-c5000.ape.any dec+any e44-c5000.ape ref44.s16 exact
+e96-c4000.ape.dec dec e96-c4000.ape - refuse "ape level 4000 at 96000 Hz is outside the decode budget" level 4000 above 96000 samples per second over the channels is past the decode budget
+e96-c4000.ape.any dec+any e96-c4000.ape ref96.s32 exact
+e96-c5000.ape.dec dec e96-c5000.ape - refuse "ape level 5000 at 96000 Hz is outside the decode budget" level 5000 is past the decode budget of make_ape() without any_level
+e96-c5000.ape.any dec+any e96-c5000.ape ref96.s32 exact
+v44.ogg.dec dec v44.ogg v44.s16 close -85 -65 the Vorbis bound, max abs at the bound plus 20, a lossy decode against ffmpeg
+o48.opus.dec dec o48.opus o48.s16 close -85 -65 the Opus bound, max abs at the bound plus 20, a lossy decode against ffmpeg
+m44.mp3.dec dec m44.mp3 m44.s32 count lame close -80 -60 the dr_mp3 decode has the LAME frame count and is within funeOS's MP3 bound of ffmpeg's decode
+v44a.ogg.dec dec v44a.ogg v44a.s16 close -85 -65 the Vorbis bound, max abs at the bound plus 20, a lossy decode against ffmpeg
+o48a.opus.dec dec o48a.opus o48a.s16 close -85 -65 the Opus bound, max abs at the bound plus 20, a lossy decode against ffmpeg
+m44a.mp3.dec dec m44a.mp3 m44a.s32 count lame close -80 -60 the dr_mp3 decode has the LAME frame count and is within funeOS's MP3 bound of ffmpeg's decode
+v44b.ogg.dec dec v44b.ogg v44b.s16 close -85 -65 the Vorbis bound, max abs at the bound plus 20, a lossy decode against ffmpeg
+o48b.opus.dec dec o48b.opus o48b.s16 close -85 -65 the Opus bound, max abs at the bound plus 20, a lossy decode against ffmpeg
+m44b.mp3.dec dec m44b.mp3 m44b.s32 count lame close -80 -60 the dr_mp3 decode has the LAME frame count and is within funeOS's MP3 bound of ffmpeg's decode
+mc44l.mp3.dec dec mc44l.mp3 - count lame the dr_mp3 decode has the LAME frame count of its Xing frame
+mv44l.mp3.dec dec mv44l.mp3 - count lame the dr_mp3 decode has the LAME frame count of its Xing frame
+mv44x.mp3.dec dec mv44x.mp3 - count lame the dr_mp3 decode has the LAME frame count of its Xing frame
+d64.dsf.dec dec d64.dsf - count dsd no ffmpeg PCM form equals the DSD filter of the set, so the frame count from the header is the check
+d128.dsf.dec dec d128.dsf - count dsd no ffmpeg PCM form equals the DSD filter of the set, so the frame count from the header is the check
+d64.dff.dec dec d64.dff - count dsd no ffmpeg PCM form equals the DSD filter of the set, so the frame count from the header is the check
+d256.dsf.dec dec d256.dsf - count dsd no ffmpeg PCM form equals the DSD filter of the set; written into fix/ by the render
+d256h.dsf.dec dec d256h.dsf - count dsd no ffmpeg PCM form equals the DSD filter of the set; written into fix/ by the render
+d256w.dsf.dec dec d256w.dsf - count dsd no ffmpeg PCM form equals the DSD filter of the set; written into fix/ by the render
+d512.dsf.dec dec d512.dsf - count dsd no ffmpeg PCM form equals the DSD filter of the set; written into fix/ by the render
+a44.m4a.dec dec a44.m4a a44.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+s44.m4a.dec dec s44.m4a a44.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+t44.aac.dec dec t44.aac a44.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+a44a.m4a.dec dec a44a.m4a a44a.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+s44a.m4a.dec dec s44a.m4a a44a.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+t44a.aac.dec dec t44a.aac a44a.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+a44b.m4a.dec dec a44b.m4a a44b.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+s44b.m4a.dec dec s44b.m4a a44b.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+t44b.aac.dec dec t44b.aac a44b.s16 device the host has no AAC core; on a device the bar is -80 rms and -60 max abs
+he1-fci.m4a.dec dec he1-fci.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+he1-fce.m4a.dec dec he1-fce.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+he1-fsi.m4a.dec dec he1-fsi.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+he1-fse.m4a.dec dec he1-fse.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+herate.m4a.dec dec herate.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+he1-xci.m4a.dec dec he1-xci.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+he1-xsi.m4a.dec dec he1-xsi.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+he1-xce.m4a.dec dec he1-xce.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+he1-xse.m4a.dec dec he1-xse.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+he2-xse.m4a.dec dec he2-xse.m4a - device the host has no AAC core; SBR over an LC core passes the LC check, audio/src/dec_mp4.cpp:52-55 at v0.4.5, a device case
+f44.flac.eng16 eng16 f44.flac ref44.s16 exact
+w44.wav.eng16 eng16 w44.wav ref44.s16 exact
+a44.aiff.eng16 eng16 a44.aiff ref44.s16 exact
+a44s.aifc.eng16 eng16 a44s.aifc ref44.s16 exact
+c44.caf.eng16 eng16 c44.caf ref44.s16 exact
+c44be.caf.eng16 eng16 c44be.caf ref44.s16 exact
+l44.m4a.eng16 eng16 l44.m4a ref44.s16 exact
+l44.caf.eng16 eng16 l44.caf ref44.s16 exact
+f48.flac.eng16 eng16 f48.flac ref48.s16 exact
+w48.wav.eng16 eng16 w48.wav ref48.s16 exact
+e44-c2000.ape.eng16 eng16 e44-c2000.ape ref44.s16 exact
+f96.flac.eng24 eng24 f96.flac ref96.s32 exact
+f96.flac.eng32 eng32 f96.flac ref96.s32 exact
+f192.flac.eng24 eng24 f192.flac ref192.s32 exact
+f192.flac.eng32 eng32 f192.flac ref192.s32 exact
+w96.wav.eng24 eng24 w96.wav ref96.s32 exact
+w96.wav.eng32 eng32 w96.wav ref96.s32 exact
+a96.aiff.eng24 eng24 a96.aiff ref96.s32 exact
+a96.aiff.eng32 eng32 a96.aiff ref96.s32 exact
+c96.caf.eng24 eng24 c96.caf ref96.s32 exact
+c96.caf.eng32 eng32 c96.caf ref96.s32 exact
+l96.m4a.eng24 eng24 l96.m4a ref96.s32 exact
+l96.m4a.eng32 eng32 l96.m4a ref96.s32 exact
+l96.caf.eng24 eng24 l96.caf ref96.s32 exact
+l96.caf.eng32 eng32 l96.caf ref96.s32 exact
+lw96.m4a.eng24 eng24 lw96.m4a ref96.s32 exact
+lw96.m4a.eng32 eng32 lw96.m4a ref96.s32 exact
+f88.flac.eng24 eng24 f88.flac ref88.s32 exact
+f88.flac.eng32 eng32 f88.flac ref88.s32 exact
+w88.wav.eng24 eng24 w88.wav ref88.s32 exact
+w88.wav.eng32 eng32 w88.wav ref88.s32 exact
+f176.flac.eng24 eng24 f176.flac ref176.s32 exact
+f176.flac.eng32 eng32 f176.flac ref176.s32 exact
+w176.wav.eng24 eng24 w176.wav ref176.s32 exact
+w176.wav.eng32 eng32 w176.wav ref176.s32 exact
+e96-c3000.ape.eng24 eng24 e96-c3000.ape ref96.s32 exact
+e96-c3000.ape.eng32 eng32 e96-c3000.ape ref96.s32 exact
+m44.mp3.eng24 eng24 m44.mp3 m44.s32 close -80 -60 funeOS's MP3 bound, a lossy decode against ffmpeg
+m44.mp3.eng32 eng32 m44.mp3 m44.s32 close -80 -60 funeOS's MP3 bound, a lossy decode against ffmpeg
+v44.ogg.eng16 eng16 v44.ogg v44.s16 close -85 -65 the Vorbis bound, max abs at the bound plus 20, a lossy decode against ffmpeg
+o48.opus.eng16 eng16 o48.opus o48.s16 close -85 -65 the Opus bound, max abs at the bound plus 20, a lossy decode against ffmpeg
+f44ab.flac.gap gap f44a.flac+f44b.flac ref44.s16 exact
+f96ab.flac.gap gap f96a.flac+f96b.flac ref96.s32 exact
+l44ab.m4a.gap gap l44a.m4a+l44b.m4a ref44.s16 exact
+l96ab.m4a.gap gap l96a.m4a+l96b.m4a ref96.s32 exact
+e44ab.ape.gap gap e44a.ape+e44b.ape ref44.s16 exact
+a44ab.aiff.gap gap a44a.aiff+a44b.aiff ref44.s16 exact
+l44ab.caf.gap gap l44a.caf+l44b.caf ref44.s16 exact
+c44ab.caf.gap gap c44a.caf+c44b.caf ref44.s16 exact
+m44ab.mp3.gap gap m44a.mp3+m44b.mp3 m44a.s32+m44b.s32 close -80 -60 the gapless join, the join max abs under the bound plus 20
+v44ab.ogg.gap gap v44a.ogg+v44b.ogg v44a.s16+v44b.s16 close -85 -65 the gapless join at the Vorbis bound, the join max abs under the bound plus 20
+o48ab.opus.gap gap o48a.opus+o48b.opus o48a.s16+o48b.s16 close -85 -65 the gapless join at the Opus bound, the join max abs under the bound plus 20
+f44.flac.seek100000 seek:100000 f44.flac ref44.s16 exact
+f44.flac.seek46080 seek:46080 f44.flac ref44.s16 exact
+f44.flac.seek46081 seek:46081 f44.flac ref44.s16 exact
+f96.flac.seek81920 seek:81920 f96.flac ref96.s32 exact
+f96.flac.seek81921 seek:81921 f96.flac ref96.s32 exact
+w96.wav.seek200001 seek:200001 w96.wav ref96.s32 exact
+l44.m4a.seek100000 seek:100000 l44.m4a ref44.s16 exact
+l44.m4a.seek40960 seek:40960 l44.m4a ref44.s16 exact
+l44.m4a.seek40961 seek:40961 l44.m4a ref44.s16 exact
+l96.m4a.seek200001 seek:200001 l96.m4a ref96.s32 exact
+a96.aiff.seek300001 seek:300001 a96.aiff ref96.s32 exact
+a44s.aifc.seek100000 seek:100000 a44s.aifc ref44.s16 exact
+c96.caf.seek300001 seek:300001 c96.caf ref96.s32 exact
+l44.caf.seek100000 seek:100000 l44.caf ref44.s16 exact
+l44.caf.seek200001 seek:200001 l44.caf ref44.s16 exact
+l96.caf.seek300001 seek:300001 l96.caf ref96.s32 exact
+e44-c2000.ape.seek100000 seek:100000 e44-c2000.ape ref44.s16 exact
+e44-c2000.ape.seek73728 seek:73728 e44-c2000.ape ref44.s16 exact
+e44-c2000.ape.seek73729 seek:73729 e44-c2000.ape ref44.s16 exact
+e44-id3.ape.seek200001 seek:200001 e44-id3.ape ref44.s16 exact
+e96-c3000.ape.seek300001 seek:300001 e96-c3000.ape ref96.s32 exact
+m44.mp3.seek100000 seek:100000 m44.mp3 m44.s32 close -80 - a seek at the MP3 bound, best lag and rms only
+m44.mp3.seek1152 seek:1152 m44.mp3 m44.s32 close -80 - a seek at the MP3 bound, best lag and rms only
+m44.mp3.seek5000 seek:5000 m44.mp3 m44.s32 close -80 - a seek at the MP3 bound, best lag and rms only
+v44.ogg.seek100000 seek:100000 v44.ogg v44.s16 close -85 - a seek at the Vorbis bound, best lag and rms only
+v44.ogg.seek49152 seek:49152 v44.ogg v44.s16 close -85 - a seek at the Vorbis bound, best lag and rms only
+o48.opus.seek100000 seek:100000 o48.opus o48.s16 close -60 - a seek at the Opus seek bound, best lag and rms only
+o48.opus.seek96000 seek:96000 o48.opus o48.s16 close -60 - a seek at the Opus seek bound, best lag and rms only
+v44.ogg.seekself100003 seekself:100003 v44.ogg v44.ogg.dec exact
+o48.opus.seekself100003 seekself:100003 o48.opus o48.opus.dec close -60 - a seek against its own decode at the Opus seek bound, best lag and rms only
+mv44x.mp3.seekself5000003 seekself:5000003 mv44x.mp3 mv44x.mp3.dec exact
+part44a.len - - - aux frames of the 44.1 kHz first part, the slice ref44.s16@part44a and the lossy gap part length check
+part44b.len - - - aux frames of the 44.1 kHz second part, the slice ref44.s16@part44b and the lossy gap part length check
+part96a.len - - - aux frames of the 96 kHz first part, the slice ref96.s32@part96a
+part96b.len - - - aux frames of the 96 kHz second part, the slice ref96.s32@part96b
+part48a.len - - - aux frames of the 48 kHz first part, the Opus gap part length check
+part48b.len - - - aux frames of the 48 kHz second part, the Opus gap part length check
+eq10.txt - - - aux the EQ profile the render copies, read by no case
+mn44l.mp3 - - - aux a LAME CBR file with no Xing frame count and no reference decode, read by no case
+t44.delay - - - aux the ADTS priming of t44.aac, a device case
+t44.len - - - aux the ADTS length of t44.aac, a device case
+t44a.delay - - - aux the ADTS priming of t44a.aac, a device case
+t44a.len - - - aux the ADTS length of t44a.aac, a device case
+t44b.delay - - - aux the ADTS priming of t44b.aac, a device case
+t44b.len - - - aux the ADTS length of t44b.aac, a device case
