@@ -50,6 +50,7 @@ import net.seilent.funekit.screens.music.nowplaying.NpPart
 import net.seilent.funekit.screens.music.nowplaying.NpShown
 import net.seilent.funekit.screens.music.nowplaying.NpSplit
 import net.seilent.funekit.screens.music.nowplaying.NpTimeInk
+import net.seilent.funekit.screens.music.nowplaying.npBackRing
 import net.seilent.funekit.screens.music.nowplaying.npFrame
 import net.seilent.funekit.screens.music.nowplaying.npHalf
 import net.seilent.funekit.screens.music.nowplaying.npPage
@@ -149,6 +150,10 @@ class PostureSheetTest {
     private fun DrawScope.parts(d: Drawn, parts: Set<NpPart>) =
         npParts(d.g, d.f, d.ink, d.time, d.art, d.status, accent, accentOff, false, null, parts)
 
+    private fun DrawScope.backRing(h: NpHalf, d: Drawn) {
+        if (NpPart.Back in h.parts) translate(h.x.toFloat(), (h.y - h.dy).toFloat()) { npBackRing(h.g, d.f.back, 1f, null, originClip = h.flat) }
+    }
+
     private fun DrawScope.placed(s: Scale, y: Int, block: DrawScope.() -> Unit) {
         translate(s.left.toFloat(), y.toFloat()) {
             clipRect(0f, 0f, s.widthPx.toFloat(), s.heightPx.toFloat()) { block() }
@@ -203,8 +208,10 @@ class PostureSheetTest {
         }
         return sc.render.tile(FOLDER, "${dev.id}-${form.id}", form.option, notes, sc.draw(dev) {
             placed(whole, 0) {
-                npHalf(uh) { parts(up, uh.parts) }
-                npHalf(lh) { parts(low, lh.parts) }
+                backRing(uh, up)
+                backRing(lh, low)
+                npHalf(uh) { parts(up, uh.parts - NpPart.Back) }
+                npHalf(lh) { parts(low, lh.parts - NpPart.Back) }
             }
         }, marks(dev, nav), whole.stdPpu, null)
     }

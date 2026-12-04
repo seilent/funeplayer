@@ -435,7 +435,7 @@ class SearchLauncherTest {
         rest()
         val st = fake.player.state.value
         val hits = runBlocking { fake.library.view().page(Listing.Search(NAME, Kind.Song), 0, 0).total }
-        assertNull("a search play sets no origin, the hit tracks play by id", st.origin)
+        assertEquals("a search play plays the search's songs listing", Listing.Search(NAME, Kind.Song), st.origin)
         assertEquals("the queue is the hit songs", hits, st.queueSize)
         assertEquals(t.track, st.track)
     }
