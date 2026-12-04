@@ -239,7 +239,10 @@ object ArtScale {
         val decode = { o: BitmapFactory.Options ->
             val r = Region({ b, at -> channel.read(b, at) }, offset, end)
             val b = BitmapFactory.decodeStream(BufferedInputStream(r, BUFFER), null, o)
-            r.error?.let { throw it }
+            r.error?.let {
+                b?.recycle()
+                throw it
+            }
             b
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
