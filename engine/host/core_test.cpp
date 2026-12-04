@@ -7639,6 +7639,194 @@ void play_through_favorites_appends_favorites()
     expect(q.size() == 3 && q[2] == fav, "favorites: the favorite song");
 }
 
+std::vector<w::Row> rows_in(CoreRig& r, const w::Listing& l)
+{
+    w::Query q;
+    q.tag = w::Query::Rows;
+    q.listing = l;
+    q.count = 10;
+    w::Answer a;
+    return r.core->query(uint32_t(r.generation()), q, a) && a.page.on ? a.page.v.rows : std::vector<w::Row>();
+}
+
+std::vector<int64_t> song_rows(const std::vector<w::Row>& rows)
+{
+    std::vector<int64_t> ids;
+    for (const w::Row& row : rows)
+        if (row.kind == w::Kind::Song)
+            ids.push_back(row.id);
+    return ids;
+}
+
+bool play_listing_at(CoreRig& r, const w::Listing& l, int32_t index)
+{
+    w::Call c;
+    c.tag = w::Call::PlayListing;
+    c.listing = l;
+    c.generation = r.generation();
+    c.index = index;
+    return r.call(c).tag == w::Reply::Done;
+}
+
+bool starts_at(CoreRig& r, int32_t index, int64_t id)
+{
+    w::State s = r.core->state();
+    std::vector<int64_t> q = queue_ids(r);
+    return s.index == index && index >= 0 && size_t(index) < q.size() && q[size_t(index)] == id;
+}
+
+bool folder_in(CoreRig& r, int64_t parent, const std::string& name, w::Listing& out)
+{
+    w::Listing l;
+    l.tag = w::Listing::Folder;
+    l.id = parent;
+    for (const w::Row& row : rows_in(r, l))
+        if (row.kind == w::Kind::Folder && (name.empty() || row.title == name)) {
+            out = l;
+            out.id = row.id;
+            return true;
+        }
+    return false;
+}
+
+bool tag_alpha(Dirs& d)
+{
+    return tag_album(d.tree + "/r0/Tones/01 a.mp3", "Alpha") && tag_album(d.tree + "/r0/Tones/02 b.mp3", "Alpha");
+}
+
+w::Listing alpha_search(bool songs)
+{
+    w::Listing l;
+    l.tag = w::Listing::Search;
+    l.query = "alpha";
+    l.has_kind = songs;
+    l.kind = w::Kind::Song;
+    return l;
+}
+
+void a_song_search_plays_its_hits_from_the_tapped_one()
+{
+    const std::string tag = "song search: ";
+    Dirs d;
+    expect(tag_alpha(d), tag + "premise: the two songs are tagged Alpha");
+    CoreRig r(d);
+    expect(r.start() && r.scan(), tag + "two songs scanned");
+    std::vector<int64_t> hits = song_rows(rows_in(r, alpha_search(true)));
+    expect(hits.size() == 2, tag + "premise: the query hits both songs");
+    expect(hits.size() == 2 && play_listing_at(r, alpha_search(true), 1), tag + "the play answers");
+    expect(queue_ids(r) == hits, tag + "the queue is the song hits");
+    expect(hits.size() == 2 && starts_at(r, 1, hits[1]), tag + "the play starts at the second hit");
+}
+
+void a_joined_search_plays_its_songs_part_from_an_index_in_that_part()
+{
+    const std::string tag = "joined search: ";
+    Dirs d;
+    expect(tag_alpha(d), tag + "premise: the two songs are tagged Alpha");
+    CoreRig r(d);
+    expect(r.start() && r.scan(), tag + "two songs scanned");
+    std::vector<w::Row> joined = rows_in(r, alpha_search(false));
+    std::vector<int64_t> hits = song_rows(rows_in(r, alpha_search(true)));
+    expect(std::any_of(joined.begin(), joined.end(), [](const w::Row& row) { return row.kind != w::Kind::Song; }),
+           tag + "premise: the query has an artist or album hit");
+    expect(hits.size() == 2 && song_rows(joined) == hits, tag + "premise: the joined rows hold the two song hits");
+    expect(hits.size() == 2 && play_listing_at(r, alpha_search(false), 1), tag + "the play answers");
+    expect(queue_ids(r) == hits, tag + "the queue is the songs part");
+    expect(hits.size() == 2 && starts_at(r, 1, hits[1]), tag + "index 1 counts in the songs part");
+}
+
+void a_folder_play_queues_its_tracks_depth_first_from_an_index_in_them()
+{
+    const std::string tag = "folder play: ";
+    Dirs d;
+    violet(d);
+    CoreRig r(d);
+    expect(r.start() && r.scan(4), tag + "four songs scanned");
+    w::Listing folder;
+    expect(folder_in(r, 0, "", folder), tag + "premise: a root folder");
+    w::Listing tracks = folder;
+    tracks.tag = w::Listing::FolderTracks;
+    std::vector<int64_t> own = song_rows(rows_in(r, folder));
+    std::vector<int64_t> want = song_rows(rows_in(r, tracks));
+    expect(want.size() == 4 && want != own, tag + "premise: the folder's tracks are not its own songs");
+    expect(want.size() == 4 && std::find(own.begin(), own.end(), want[1]) == own.end(),
+           tag + "premise: the folder's second track is a subfolder's");
+    expect(play_listing_at(r, folder, 1), tag + "the play answers");
+    expect(queue_ids(r) == want, tag + "the queue is the folder's tracks depth first");
+    expect(want.size() == 4 && starts_at(r, 1, want[1]), tag + "index 1 counts in those tracks");
+}
+
+void a_folder_add_queues_its_tracks_depth_first()
+{
+    const std::string tag = "folder add: ";
+    Dirs d;
+    violet(d);
+    CoreRig r(d);
+    expect(r.start() && r.scan(4), tag + "four songs scanned");
+    w::Listing folder;
+    expect(folder_in(r, 0, "", folder), tag + "premise: a root folder");
+    w::Listing tracks = folder;
+    tracks.tag = w::Listing::FolderTracks;
+    std::vector<int64_t> want = song_rows(rows_in(r, tracks));
+    expect(want.size() == 4 && song_rows(rows_in(r, folder)).empty(),
+           tag + "premise: the root's four tracks are in its subfolders");
+    expect(queue_size(r) == 0, tag + "premise: the queue is empty");
+    w::Call add;
+    add.tag = w::Call::EnqueueListing;
+    add.listing = folder;
+    add.generation = r.generation();
+    w::Reply n = r.call(add);
+    expect(n.tag == w::Reply::Id && n.value == 4,
+           tag + "the add answers the root's four tracks, " + std::to_string(n.value));
+    expect(queue_ids(r) == want, tag + "the queue is the root's tracks depth first");
+}
+
+void a_folder_with_own_songs_plays_its_subfolder_tracks_first_and_its_own_songs_last()
+{
+    const std::string tag = "folder with own songs: ";
+    Dirs d;
+    mkdir((d.tree + "/r0/Tones/Sub").c_str(), 0755);
+    copy_file(g_fixtures + "/m44.mp3", d.tree + "/r0/Tones/Sub/01 c.mp3");
+    CoreRig r(d);
+    expect(r.start() && r.scan(3), tag + "three songs scanned");
+    w::Listing root, tones;
+    expect(folder_in(r, 0, "", root) && folder_in(r, root.id, "Tones", tones),
+           tag + "premise: the Tones folder under the root");
+    std::vector<w::Row> rows = rows_in(r, tones);
+    std::vector<int64_t> own = song_rows(rows);
+    std::vector<int64_t> want = songs_by_path(r, {"Tones/Sub/01 c.mp3", "Tones/01 a.mp3", "Tones/02 b.mp3"});
+    expect(rows.size() == 3 && rows[0].kind == w::Kind::Folder && own.size() == 2,
+           tag + "premise: Tones holds the Sub folder and two own songs");
+    expect(play_listing_at(r, tones, 1), tag + "the play answers");
+    expect(queue_ids(r) == want, tag + "the queue is the subfolder's track, then the folder's own songs");
+    expect(want.size() == 3 && starts_at(r, 1, want[1]),
+           tag + "index 1, the tracks less the own songs, is the first own song");
+}
+
+void a_pins_play_counts_its_index_in_its_songs()
+{
+    const std::string tag = "pins play: ";
+    Dirs d;
+    expect(tag_alpha(d), tag + "premise: the two songs are tagged Alpha");
+    CoreRig r(d);
+    expect(r.start() && r.scan(), tag + "two songs scanned");
+    std::vector<int64_t> albums = rows_of(r, w::Listing::Albums), songs = song_ids(r);
+    expect(albums.size() == 1 && songs.size() == 2, tag + "premise: one album and two songs");
+    if (albums.size() != 1 || songs.size() != 2)
+        return;
+    pin(r, w::Kind::Album, albums[0]);
+    pin(r, w::Kind::Song, songs[0]);
+    pin(r, w::Kind::Song, songs[1]);
+    w::Listing pins;
+    pins.tag = w::Listing::Pins;
+    std::vector<w::Row> rows = rows_in(r, pins);
+    expect(rows.size() == 3 && rows[0].kind == w::Kind::Album && song_rows(rows) == songs,
+           tag + "premise: the album pin is before the two song pins");
+    expect(play_listing_at(r, pins, 1), tag + "the play answers");
+    expect(queue_ids(r) == songs, tag + "the queue is the song pins");
+    expect(starts_at(r, 1, songs[1]), tag + "index 1 counts in the song pins");
+}
+
 void play_through_waits_for_the_last_slot()
 {
     Dirs d;
@@ -9292,6 +9480,12 @@ int main(int argc, char** argv)
     play_through_library_appends_every_song_once();
     play_through_playlist_appends_the_list();
     play_through_favorites_appends_favorites();
+    a_song_search_plays_its_hits_from_the_tapped_one();
+    a_joined_search_plays_its_songs_part_from_an_index_in_that_part();
+    a_folder_play_queues_its_tracks_depth_first_from_an_index_in_them();
+    a_folder_add_queues_its_tracks_depth_first();
+    a_folder_with_own_songs_plays_its_subfolder_tracks_first_and_its_own_songs_last();
+    a_pins_play_counts_its_index_in_its_songs();
     play_through_waits_for_the_last_slot();
     play_through_needs_repeat_off();
     play_through_needs_playing();

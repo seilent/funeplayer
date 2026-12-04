@@ -1064,7 +1064,8 @@ bool View::tracks(const w::Listing& l, std::vector<uint32_t>& out) const
     if (!fixed(l, ents))
         return false;
     for (const Ent& e : ents)
-        out.push_back(e.kind == w::Kind::Song ? e.at : fd::kNone);
+        if (e.kind == w::Kind::Song)
+            out.push_back(e.at);
     return true;
 }
 
@@ -2525,7 +2526,10 @@ bool Shelf::listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32
     if (!l.live()) {
         if (!fixed_view(gen, at))
             return false;
-        at->tracks(l, out);
+        w::Listing f = l;
+        if (f.tag == w::Listing::Folder)
+            f.tag = w::Listing::FolderTracks;
+        at->tracks(f, out);
         return true;
     }
     at = current();
@@ -2536,8 +2540,11 @@ bool Shelf::listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32
     }
     Listed rows;
     live_rows(*at, *s, l, rows);
-    for (const w::Row& r : rows.rows)
-        out.push_back(r.kind == w::Kind::Song ? at->track_of(uint64_t(r.id)) : fd::kNone);
+    for (const w::Row& r : rows.rows) {
+        uint32_t t = r.kind == w::Kind::Song ? at->track_of(uint64_t(r.id)) : fd::kNone;
+        if (t != fd::kNone)
+            out.push_back(t);
+    }
     return true;
 }
 
