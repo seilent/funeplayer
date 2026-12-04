@@ -81,7 +81,7 @@ uint32_t target_tracks(const View& v, w::Kind kind, int64_t id, std::vector<uint
 
 const char* usb_reason(const std::string& why)
 {
-    for (const char* x : {kNoDac, kNoPermission, kDacError, kDopChanged})
+    for (const char* x : {kNoDac, kNoPermission, kDacError, kDopChanged, kNotOffered})
         if (why == x)
             return x;
     return kDacError;
@@ -906,6 +906,7 @@ Core::Core(CoreConfig c)
       session_(&eng_, &q_), eq_(eq_config(c_, [this]() { wake(); })),
       del_(shelf_.remover(), [this]() { return shelf_.card_seq(); }, [this]() { wake(); })
 {
+    offers_ = c_.offers;
     session_.set_gain([this](uint32_t row) { return gain_of(row); });
     session_.set_tube([this](uint32_t row) { return tube_of(row); });
     session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });
@@ -932,7 +933,8 @@ bool Core::start()
     if (!shelf_.start(&persist_))
         return false;
     load_sound();
-    set_route(sound_.output);
+    w::Output route = routed();
+    set_route(route);
     route_dirty_ = false;
     dop_ = fd::board::kDop && dop_wanted();
     dop_now_ = dop_;
@@ -948,8 +950,12 @@ bool Core::start()
     router_.start();
     router_.clear(true);
     slot_.reattach();
-    if (sound_.output == w::Output::Usb)
+    if (route == w::Output::Usb)
         slot_.probe();
+    if (sound_.output != w::Output::System && route == sound_.output) {
+        echo_ = w::Output::System;
+        echo_until_ = now_ms() + kRerouteTagMs;
+    }
     bool fresh = load_play();
     fd::log_info("funeplayer: boot %s, resume %s, %s\n", c_.boot.empty() ? "none" : c_.boot.c_str(),
                  resume_word(play_.resume), fresh ? "new boot" : "same boot");
@@ -1061,6 +1067,23 @@ bool Core::release_dac(int64_t wait_ms)
     return slot_.wait_for([this]() { return slot_.state() == DacState::None; }, wait_ms * kNsPerMs);
 }
 
+void Core::offers(uint8_t outputs)
+{
+    {
+        std::lock_guard<std::mutex> l(cmd_mu_);
+        offers_next_ = outputs;
+        offers_posted_++;
+    }
+    wake();
+}
+
+bool Core::offers_taken(int64_t wait_ms)
+{
+    std::unique_lock<std::mutex> l(cmd_mu_);
+    return offers_cv_.wait_for(l, std::chrono::milliseconds(wait_ms),
+                               [this]() { return offers_applied_ == offers_posted_; });
+}
+
 std::string Core::usb_word() const
 {
     std::lock_guard<std::mutex> l(st_mu_);
@@ -1139,6 +1162,7 @@ void Core::ctl_main()
         if (c_.before_cmds)
             c_.before_cmds();
         drain_cmds();
+        drain_offers();
         drain_eq();
         drain_dels();
         drain_events();
@@ -1182,6 +1206,32 @@ void Core::drain_cmds()
         m.reply = std::move(r);
         out_.put(std::move(m));
     }
+}
+
+void Core::drain_offers()
+{
+    uint8_t m;
+    uint64_t seq;
+    {
+        std::lock_guard<std::mutex> l(cmd_mu_);
+        if (offers_applied_ == offers_posted_)
+            return;
+        m = offers_next_;
+        seq = offers_posted_;
+    }
+    w::Output was = routed();
+    offers_ = m;
+    if (routed() != was) {
+        echo_ = was;
+        echo_until_ = now_ms() + kRerouteTagMs;
+        set_route(routed());
+    }
+    sync();
+    {
+        std::lock_guard<std::mutex> l(cmd_mu_);
+        offers_applied_ = seq;
+    }
+    offers_cv_.notify_all();
 }
 
 bool Core::deferred(const w::Call& c)
@@ -1417,6 +1467,12 @@ void Core::on_dac(const DacNote& n)
             volume_.detach();
             if (!has_held_ && has_probed_)
                 current(probed_, probed_name_);
+        }
+        break;
+    case DacNote::Reattached:
+        if (gate_.want() != Route::Usb && !leaving_) {
+            check_name_ = n.name;
+            gate_.check_device(-1);
         }
         break;
     }
@@ -1776,6 +1832,7 @@ bool Core::continues(uint32_t prev, uint32_t row) const
 w::Sound Core::sound() const
 {
     w::Sound s = sound_;
+    s.output = routed();
     s.volume = {};
     s.volume_pct = {};
     s.volume_step_pct = {};
@@ -2056,7 +2113,7 @@ void Core::on_event(const fa::EngineEvent& ev)
         out.bits = std::min(in.bits, bits_of(ev.sink.format));
         out.channels = int32_t(ev.sink.channels);
         bool resampled = usb ? usb_.resampled() : primary_.resampled();
-        bool bit_perfect = sound_.output == w::Output::BitPerfect && gate_.bit_perfect();
+        bool bit_perfect = routed() == w::Output::BitPerfect && gate_.bit_perfect();
         seq_++;
         if (!in_.on || !(in_.v == in) || !out_fmt_.on || !(out_fmt_.v == out)) {
             in_ = in;
@@ -2439,7 +2496,12 @@ w::Reply Core::set_dop(bool on)
 w::Reply Core::update(const w::Sound& s)
 {
     w::Sound was = sound_;
+    w::Output report = routed();
+    if (echo_.on && now_ms() >= echo_until_)
+        echo_ = {};
     sound_ = s;
+    if (s.output == report || (echo_.on && s.output == echo_.v))
+        sound_.output = was.output;
     sound_.volume = {};
     sound_.volume_pct = {};
     sound_.volume_step_pct = {};
@@ -2463,18 +2525,29 @@ w::Reply Core::update(const w::Sound& s)
         moved_ = true;
         fed(regain_feeds(), [&]() { session_.regain(); });
     }
-    if (sound_.output != was.output)
-        set_route(sound_.output);
-    else if (sound_.output == w::Output::Usb && !has_probed_)
+    if (routed() != report)
+        set_route(routed());
+    else if (routed() == w::Output::Usb && !has_probed_)
         slot_.probe();
     save_sound();
     return w::Reply::done();
 }
 
+bool Core::offered(w::Output o) const
+{
+    return o == w::Output::System || (offers_ & offer_bit(o));
+}
+
+w::Output Core::routed() const
+{
+    return offered(sound_.output) ? sound_.output : w::Output::System;
+}
+
 w::Output Core::shown() const
 {
-    if (sound_.output != w::Output::BitPerfect)
-        return sound_.output;
+    w::Output o = routed();
+    if (o != w::Output::BitPerfect)
+        return o;
     return bit_perfect_ ? w::Output::BitPerfect : w::Output::System;
 }
 

@@ -648,7 +648,11 @@ public:
     int32_t release(const std::string& name) override { return up_.usb_name(false, name); }
     void closed(const std::string& name) override { up_.usb_name(true, name); }
     void leaked(const std::string& name) override { up_.usb_leaked(name); }
-    void reattach() override { up_.usb_reattach(); }
+    std::string reattach() override
+    {
+        up_.usb_reattach();
+        return {};
+    }
 
 private:
     Upcalls& up_;

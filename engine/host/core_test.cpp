@@ -858,7 +858,7 @@ public:
     std::vector<uint8_t> desc;
     std::string name = "/dev/bus/usb/001/004";
     fp::Dac dac{0x0001, 0x0002, ""};
-    std::string probe_why, hold_why;
+    std::string probe_why, hold_why, reattach_name;
     std::vector<std::string> hold_script;
     std::atomic<int> hold_ms{0}, release_ms{0}, probe_ms{0};
     std::atomic<int> probes{0}, holds{0}, releases{0}, closes{0}, reattaches{0};
@@ -927,10 +927,12 @@ public:
         note("closed");
     }
     void leaked(const std::string&) override { note("leaked"); }
-    void reattach() override
+    std::string reattach() override
     {
         reattaches++;
         note("reattach");
+        std::lock_guard<std::mutex> l(mu);
+        return reattach_name;
     }
 };
 
@@ -947,7 +949,8 @@ struct CoreRig {
     std::function<void()> before;
 
     explicit CoreRig(Dirs& d, const fd::TreeFs* fs = nullptr, fp::RootTable* roots = nullptr, TestDac* dac = nullptr,
-                     std::string boot = {}, const fp::Remover* remover = nullptr, int64_t lease = 60000)
+                     std::string boot = {}, const fp::Remover* remover = nullptr, int64_t lease = 60000,
+                     uint8_t offers = fp::kOffersAll)
         : dirs(d)
     {
         fp::CoreConfig c;
@@ -959,6 +962,7 @@ struct CoreRig {
         c.remover = remover;
         c.roots = roots;
         c.lease_ms = lease;
+        c.offers = offers;
         c.stream = [this]() {
             auto s = std::make_unique<RealStream>();
             stream = s.get();
@@ -2048,6 +2052,19 @@ int sound_volume(CoreRig& r)
     return -1;
 }
 
+w::Sound sound_item(CoreRig& r)
+{
+    for (const w::Item& i : r.core->items())
+        if (i.tag == w::Item::SoundState)
+            return i.sound;
+    return {};
+}
+
+w::Output sound_output(CoreRig& r)
+{
+    return sound_item(r).output;
+}
+
 int32_t input_rate(CoreRig& r)
 {
     w::State s = r.core->state();
@@ -2868,6 +2885,425 @@ void bit_perfect_to_system_clears_once()
     expect(wait_until([&]() { return r.host.cleared == before + 1; }, 3000), "leaving bit perfect clears");
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     expect(r.host.cleared == before + 1 && r.playing(3000), "once, and plays on the system route");
+}
+
+constexpr uint8_t kNoUsb = fp::offer_bit(w::Output::System) | fp::offer_bit(w::Output::BitPerfect);
+constexpr uint8_t kNoBitPerfect = fp::offer_bit(w::Output::System) | fp::offer_bit(w::Output::Usb);
+
+void fixture_dac(CoreRig& r, TestDac& dac)
+{
+    dac.desc = file_bytes(g_fixtures + "/usb/uac2-async-fb.desc");
+    r.bus->clock_id = 0x29;
+}
+
+void store_usb(Dirs& d)
+{
+    TestDac dac;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    fixture_dac(r, dac);
+    expect(r.start() && r.scan(), "premise: the stored usb rig scans");
+    to_output(r, w::Output::Usb);
+    expect(wait_until([&]() { return sound_volume(r) == fp::kNewDacLevel; }, 3000), "premise: the stored usb probes");
+}
+
+void store_bit_perfect(Dirs& d)
+{
+    CoreRig r(d);
+    expect(r.start() && r.scan(), "premise: the stored bit perfect rig scans");
+    to_output(r, w::Output::BitPerfect);
+    expect(sound_output(r) == w::Output::BitPerfect, "premise: bit perfect stored");
+}
+
+void usb_playing(CoreRig& r)
+{
+    expect(r.start() && r.scan(), "offer leave scans");
+    expect(r.play(w::Output::Usb) && r.playing(5000), "offer leave plays on the dac");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+}
+
+bool offer(CoreRig& r, uint8_t outputs)
+{
+    r.core->offers(outputs);
+    return r.core->offers_taken(3000);
+}
+
+w::Call update_to(w::Output o, int32_t crossfade_ms)
+{
+    w::Call u;
+    u.tag = w::Call::Update;
+    u.sound.output = o;
+    u.sound.crossfade_ms = crossfade_ms;
+    return u;
+}
+
+struct HeldPass {
+    std::atomic<bool> armed{false}, in{false}, go{false};
+
+    void attach(CoreRig& r)
+    {
+        r.before = [this]() {
+            if (!armed.exchange(false))
+                return;
+            in = true;
+            wait_until([this]() { return go.load(); }, 5000);
+        };
+    }
+    void hold(CoreRig& r)
+    {
+        armed = true;
+        w::Call c;
+        c.tag = w::Call::SetRepeat;
+        c.mode = w::Repeat::Off;
+        r.core->post(r.next++, c);
+        expect(wait_until([this]() { return in.load(); }, 3000), "premise: fp-ctl holds before its commands");
+    }
+};
+
+void a_stored_usb_output_not_offered_starts_on_android_with_the_choice_kept()
+{
+    Dirs d;
+    store_usb(d);
+    {
+        TestDac dac;
+        CoreRig r(d, nullptr, nullptr, &dac, {}, nullptr, 60000, kNoUsb);
+        fixture_dac(r, dac);
+        expect(r.start() && r.loaded(2) && wait_until([&]() { return dac.reattaches == 1; }, 3000),
+               "usb not offered: restarts");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        expect(dac.probes == 0, "no probe at the start");
+        expect(sound_output(r) == w::Output::System, "the sound item reports android");
+        expect(r.core->state().route == w::Output::System, "the state route reads android");
+        expect(r.play() && r.playing(5000) && r.stream->opens >= 1 && dac.holds == 0 &&
+                   !r.seen.saw(w::Event::OutputLost),
+               "no hold, the primary stream plays");
+    }
+    TestDac dac;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    fixture_dac(r, dac);
+    expect(r.start(), "usb offered: restarts");
+    expect(wait_until([&]() { return dac.probes == 1; }, 3000) && sound_output(r) == w::Output::Usb,
+           "the kept usb comes back");
+}
+
+void an_update_equal_to_the_reported_output_keeps_the_stored_choice()
+{
+    Dirs d;
+    store_usb(d);
+    {
+        TestDac dac;
+        CoreRig r(d, nullptr, nullptr, &dac, {}, nullptr, 60000, kNoUsb);
+        fixture_dac(r, dac);
+        expect(r.start() && wait_until([&]() { return dac.reattaches == 1; }, 3000), "report update: restarts");
+        expect(r.call(update_to(w::Output::System, 2000)).tag == w::Reply::Done, "report update: the update answers");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        expect(dac.probes == 0, "an update probes nothing");
+    }
+    TestDac dac;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    fixture_dac(r, dac);
+    expect(r.start(), "report update: restarts with every offer");
+    w::Sound s = sound_item(r);
+    expect(s.output == w::Output::Usb && s.crossfade_ms == 2000, "the update kept usb and took the crossfade");
+}
+
+void an_offer_turned_off_while_playing_usb_leaves_through_the_settle()
+{
+    Dirs d;
+    TestDac dac;
+    dac.desc = fp::sim_uac2_desc(false);
+    dac.out_id = 5;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    r.stream->dev = 5;
+    usb_playing(r);
+    expect(offer(r, kNoUsb), "offer off: the core takes the set");
+    expect(wait_until([&]() { return !r.core->state().playing; }, 1000), "an offer turned off pauses");
+    expect(wait_until([&]() { return dac.releases == 1; }, 3000), "an offer turned off releases the dac once");
+    int opens = r.stream->opens;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+    expect(r.stream->opens == opens && !r.core->state().playing, "no primary stream opens during the offer settle");
+    expect(wait_until([&]() { return r.core->state().playing; }, 3000) && r.stream->device() == 5 &&
+               !r.seen.saw(w::Event::OutputLost),
+           "resumes on android's output after the settle");
+    expect(sound_output(r) == w::Output::System, "offer off: the sound item reports android");
+}
+
+void an_offer_turned_on_routes_the_kept_usb_again()
+{
+    Dirs d;
+    store_usb(d);
+    TestDac dac;
+    CoreRig r(d, nullptr, nullptr, &dac, {}, nullptr, 60000, kNoUsb);
+    fixture_dac(r, dac);
+    expect(r.start() && r.loaded(2) && r.play() && r.playing(5000) && dac.holds == 0,
+           "offer on: plays on the primary stream");
+    r.core->offers(fp::kOffersAll);
+    expect(wait_until([&]() { return sound_output(r) == w::Output::Usb; }, 1000),
+           "offer on: the sound item reports usb");
+    expect(wait_until([&]() { return dac.holds == 1 && bus_seen(r, "set freq 44100") >= 1; }, 5000),
+           "an offer turned on plays on the dac");
+}
+
+void a_stored_bit_perfect_not_offered_asks_no_route()
+{
+    Dirs d;
+    store_bit_perfect(d);
+    {
+        CoreRig r(d, nullptr, nullptr, nullptr, {}, nullptr, 60000, kNoBitPerfect);
+        expect(r.start() && r.loaded(2) && r.play() && r.playing(5000), "bit perfect not offered: plays");
+        expect(r.host.asked == 0, "no fp-route ask");
+        expect(sound_output(r) == w::Output::System, "bit perfect not offered: the sound item reports android");
+    }
+    CoreRig r(d);
+    expect(r.start(), "bit perfect offered: restarts");
+    expect(sound_output(r) == w::Output::BitPerfect, "the kept bit perfect comes back");
+}
+
+void updates_sent_across_an_offer_change_keep_the_stored_choice()
+{
+    {
+        Dirs d;
+        store_bit_perfect(d);
+        {
+            HeldPass p;
+            CoreRig r(d);
+            p.attach(r);
+            expect(r.start(), "drain order: restarts");
+            std::this_thread::sleep_for(std::chrono::milliseconds(fp::kRerouteTagMs + 300));
+            p.hold(r);
+            int64_t id = r.next++;
+            r.core->post(id, update_to(w::Output::System, 0));
+            r.core->offers(kNoBitPerfect);
+            p.go = true;
+            w::Reply rep;
+            expect(r.seen.reply(id, rep, 5000) && rep.tag == w::Reply::Done, "drain order: the pick answers done");
+        }
+        CoreRig r(d);
+        expect(r.start(), "drain order: restarts with every offer");
+        expect(sound_output(r) == w::Output::System, "a pick queued before the offer change holds");
+    }
+    Dirs d;
+    store_usb(d);
+    TestDac dac;
+    CoreRig r(d, nullptr, nullptr, &dac, {}, nullptr, 60000, kNoUsb);
+    fixture_dac(r, dac);
+    expect(r.start(), "echo window: restarts");
+    expect(offer(r, fp::kOffersAll), "echo window: the core takes every offer");
+    r.call(update_to(w::Output::System, 2000));
+    r.call(update_to(w::Output::System, 3000));
+    w::Sound s = sound_item(r);
+    expect(s.output == w::Output::Usb && s.crossfade_ms == 3000, "updates inside the echo window keep usb");
+    std::this_thread::sleep_for(std::chrono::milliseconds(fp::kRerouteTagMs + 300));
+    r.call(update_to(w::Output::System, 0));
+    expect(sound_output(r) == w::Output::System, "a pick after the echo window holds");
+}
+
+void a_hold_refused_as_not_offered_during_the_leave_resumes_on_android()
+{
+    Dirs d;
+    TestDac dac;
+    dac.desc = fp::sim_uac2_desc(false);
+    dac.hold_ms = 1000;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    expect(r.start() && r.scan(), "refused leave scans");
+    expect(r.play(w::Output::Usb), "refused leave plays");
+    expect(wait_until([&]() { return dac.holds == 1; }, 3000), "the refused hold runs");
+    {
+        std::lock_guard<std::mutex> l(dac.mu);
+        dac.hold_why = fp::kNotOffered;
+    }
+    expect(offer(r, kNoUsb), "refused leave: the core takes the set");
+    expect(wait_until([&]() { return r.core->state().playing; }, 1000 + fp::kLeaveSettleMs + 3000) &&
+               !r.seen.saw(w::Event::OutputLost),
+           "no replug, plays on android");
+}
+
+void an_offer_turned_on_without_permission_keeps_usb_and_pauses_once()
+{
+    Dirs d;
+    store_usb(d);
+    TestDac dac;
+    dac.hold_why = fp::kNoPermission;
+    CoreRig r(d, nullptr, nullptr, &dac, {}, nullptr, 60000, kNoUsb);
+    fixture_dac(r, dac);
+    expect(r.start() && r.loaded(2) && r.play() && r.playing(5000), "no permission: plays on the primary stream");
+    r.core->offers(fp::kOffersAll);
+    expect(wait_until([&]() { return r.seen.count(w::Event::OutputLost) == 1; }, 5000),
+           "no permission: a lost output");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    expect(r.seen.count(w::Event::OutputLost) == 1 && !r.core->state().playing && sound_output(r) == w::Output::Usb,
+           "pauses once, usb kept");
+    int refused = dac.holds;
+    expect(refused == 2, "premise: the one open after the offer turned on held twice and both were refused, its lpa "
+                         "attempt and its plain fallback");
+    {
+        std::lock_guard<std::mutex> l(dac.mu);
+        dac.hold_why.clear();
+    }
+    w::Call resume;
+    resume.tag = w::Call::Resume;
+    r.call(resume);
+    expect(r.playing(5000) && dac.holds == 3, "a grant then a play holds");
+}
+
+void an_offer_turned_off_then_on_inside_the_settle_resumes_on_the_dac()
+{
+    Dirs d;
+    TestDac dac;
+    dac.desc = fp::sim_uac2_desc(false);
+    dac.out_id = 5;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    r.stream->dev = 5;
+    usb_playing(r);
+    expect(offer(r, kNoUsb), "off then on: the core takes the first set");
+    expect(wait_until([&]() { return dac.releases == 1; }, 3000), "off then on: the dac released once");
+    int64_t released = dac.released_at;
+    int opens = r.stream->opens;
+    expect(offer(r, fp::kOffersAll), "off then on: the core takes every offer");
+    expect(wait_until([&]() { return r.core->state().playing; }, 5000), "off then on: the session resumes at once");
+    int64_t back = mono_ms();
+    expect(wait_until([&]() { return dac.holds == 2; }, 1000) && back - released < fp::kLeaveSettleMs &&
+               r.stream->opens == opens,
+           "an offer turned on inside the settle resumes on the dac");
+}
+
+void an_offer_turned_off_while_paused_on_a_held_dac_releases_it_and_resumes_nothing()
+{
+    Dirs d;
+    TestDac dac;
+    dac.desc = fp::sim_uac2_desc(false);
+    dac.out_id = 5;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    r.stream->dev = 5;
+    usb_playing(r);
+    pause_play(r);
+    expect(offer(r, kNoUsb), "paused offer off: the core takes the set");
+    expect(wait_until([&]() { return dac.releases == 1; }, 3000), "paused offer off: the dac released once");
+    std::this_thread::sleep_for(std::chrono::milliseconds(fp::kLeaveSettleMs + 1000));
+    expect(!r.core->state().playing, "released, nothing resumes");
+}
+
+void an_offer_change_that_keeps_the_route_reroutes_nothing()
+{
+    Dirs d;
+    TestDac dac;
+    dac.desc = fp::sim_uac2_desc(false);
+    dac.out_id = 5;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    r.stream->dev = 5;
+    usb_playing(r);
+    uint32_t n = r.core->sound_saves();
+    int p = dac.probes;
+    size_t c = r.seen.count(w::Event::RouteChanged);
+    expect(offer(r, kNoBitPerfect), "same route: the core takes the set");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    expect(r.core->sound_saves() == n && dac.probes == p && r.seen.count(w::Event::RouteChanged) == c &&
+               r.core->state().playing,
+           "the route stays as it was");
+}
+
+void an_offer_turned_off_while_playing_bit_perfect_clears_once()
+{
+    Dirs d;
+    CoreRig r(d);
+    r.host.answer(packed(1, 44100));
+    r.host.echo = true;
+    expect(r.start() && r.scan() && r.play(w::Output::BitPerfect) && r.playing(5000),
+           "offer clear plays on bit perfect");
+    int before = r.host.cleared;
+    expect(offer(r, kNoBitPerfect), "offer clear: the core takes the set");
+    expect(wait_until([&]() { return r.host.cleared == before + 1; }, 3000), "an offer turned off clears");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    expect(r.host.cleared == before + 1 && r.playing(3000) && r.core->state().route == w::Output::System,
+           "once, and plays on the system route after the offer");
+}
+
+void a_hold_refused_as_not_offered_on_usb_pauses_with_its_word()
+{
+    Dirs d;
+    TestDac dac;
+    dac.desc = fp::sim_uac2_desc(false);
+    dac.hold_why = fp::kNotOffered;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    expect(r.start() && r.scan(), "not offered word: scans");
+    expect(r.play(w::Output::Usb), "not offered word: the play answers");
+    expect(wait_until([&]() { return r.seen.count(w::Event::OutputLost) == 1; }, 5000),
+           "not offered word: a lost output");
+    expect(r.core->usb_word() == fp::kNotOffered && !r.core->state().no_output,
+           "the word shows, no audio output stays off");
+}
+
+void an_offer_post_held_in_a_pass_is_not_taken_until_the_pass_runs()
+{
+    Dirs d;
+    store_usb(d);
+    HeldPass p;
+    TestDac dac;
+    CoreRig r(d, nullptr, nullptr, &dac);
+    fixture_dac(r, dac);
+    p.attach(r);
+    expect(r.start() && wait_until([&]() { return dac.probes == 1; }, 3000), "held offer: restarts on usb");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    size_t c = r.seen.count(w::Event::RouteChanged);
+    p.hold(r);
+    r.core->offers(kNoUsb);
+    expect(!r.core->offers_taken(200), "not taken while the pass is held");
+    r.core->offers(fp::offer_bit(w::Output::System));
+    p.go = true;
+    bool taken = r.core->offers_taken(3000);
+    w::Output o = sound_output(r);
+    expect(taken && o == w::Output::System, "taken means applied");
+    wait_until([&]() { return r.seen.count(w::Event::RouteChanged) > c; }, 1000);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    expect(r.seen.count(w::Event::RouteChanged) == c + 1, "the latest set applies once");
+}
+
+void a_start_that_routes_the_stored_usb_keeps_it_against_an_old_report()
+{
+    Dirs d;
+    {
+        CoreRig r(d, nullptr, nullptr, nullptr, {}, nullptr, 60000, kNoUsb);
+        expect(r.start(), "start echo: the first rig starts");
+        to_output(r, w::Output::Usb);
+        expect(sound_output(r) == w::Output::System, "premise: usb stored, android reported");
+    }
+    CoreRig r(d);
+    expect(r.start(), "start echo: restarts with every offer");
+    r.call(update_to(w::Output::System, 2000));
+    w::Sound s = sound_item(r);
+    expect(s.output == w::Output::Usb && s.crossfade_ms == 2000, "the start echo kept usb");
+    std::this_thread::sleep_for(std::chrono::milliseconds(fp::kRerouteTagMs + 300));
+    r.call(update_to(w::Output::System, 0));
+    expect(sound_output(r) == w::Output::System, "a pick after the start window holds");
+}
+
+void a_dac_handed_back_at_start_plays_nothing_until_android_adds_an_output()
+{
+    Dirs d;
+    store_usb(d);
+    {
+        TestDac dac;
+        dac.reattach_name = dac.name;
+        CoreRig r(d, nullptr, nullptr, &dac, {}, nullptr, 60000, kNoUsb);
+        fixture_dac(r, dac);
+        expect(r.start() && r.loaded(2) && wait_until([&]() { return dac.reattaches == 1; }, 3000),
+               "handed back: restarts");
+        expect(wait_until([&]() { return r.core->gate().checking() != fp::kNoCheck; }, 3000),
+               "premise: the handed back note reaches fp-ctl");
+        expect(r.play() && wait_until([&]() { return replugged(r); }, fp::kLeaveSettleMs + 3000) &&
+                   !r.seen.saw(w::Event::Started),
+               "nothing plays before android has the dac");
+        r.core->added_output();
+        w::Call resume;
+        resume.tag = w::Call::Resume;
+        r.call(resume);
+        expect(r.playing(3000), "the added output ends the check");
+    }
+    TestDac dac;
+    CoreRig r(d, nullptr, nullptr, &dac, {}, nullptr, 60000, kNoUsb);
+    fixture_dac(r, dac);
+    expect(r.start() && r.loaded(2) && wait_until([&]() { return dac.reattaches == 1; }, 3000),
+           "none handed back: restarts");
+    expect(r.play() && r.playing(5000), "premise: with no dac handed back a play plays at once");
 }
 
 struct Burst {
@@ -9358,6 +9794,22 @@ int main(int argc, char** argv)
     no_listed_output_fails_the_check();
     leaving_usb_plays_dsd_as_pcm();
     bit_perfect_to_system_clears_once();
+    a_stored_usb_output_not_offered_starts_on_android_with_the_choice_kept();
+    an_update_equal_to_the_reported_output_keeps_the_stored_choice();
+    an_offer_turned_off_while_playing_usb_leaves_through_the_settle();
+    an_offer_turned_on_routes_the_kept_usb_again();
+    a_stored_bit_perfect_not_offered_asks_no_route();
+    updates_sent_across_an_offer_change_keep_the_stored_choice();
+    a_hold_refused_as_not_offered_during_the_leave_resumes_on_android();
+    an_offer_turned_on_without_permission_keeps_usb_and_pauses_once();
+    an_offer_turned_off_then_on_inside_the_settle_resumes_on_the_dac();
+    an_offer_turned_off_while_paused_on_a_held_dac_releases_it_and_resumes_nothing();
+    an_offer_change_that_keeps_the_route_reroutes_nothing();
+    an_offer_turned_off_while_playing_bit_perfect_clears_once();
+    a_hold_refused_as_not_offered_on_usb_pauses_with_its_word();
+    an_offer_post_held_in_a_pass_is_not_taken_until_the_pass_runs();
+    a_start_that_routes_the_stored_usb_keeps_it_against_an_old_report();
+    a_dac_handed_back_at_start_plays_nothing_until_android_adds_an_output();
     a_second_open_failure_after_the_pause_raises_nothing();
     a_second_refusal_after_the_pause_raises_nothing();
     three_refused_usb_tracks_stop_the_run();

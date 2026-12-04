@@ -44,6 +44,13 @@ constexpr int32_t kNoCheck = INT32_MIN;
 constexpr char kReplugDac[] = "replug the dac";
 constexpr size_t kFailsKept = 64;
 
+constexpr uint8_t offer_bit(w::Output o)
+{
+    return uint8_t(1u << uint8_t(o));
+}
+constexpr uint8_t kOffersAll =
+    offer_bit(w::Output::System) | offer_bit(w::Output::BitPerfect) | offer_bit(w::Output::Usb);
+
 struct FailRecord {
     fa::PcmFormat fmt;
     bool held_back = false, replug = false, timed = false;
@@ -86,6 +93,7 @@ struct CoreConfig {
     std::function<void()> before_cmds;
     std::function<EqImport(const std::string&, const std::atomic<bool>*)> eq_fit;
     std::function<void(const fa::EqProfile&, bool, fa::EqPeaks&)> eq_scan;
+    uint8_t offers = kOffersAll;
 };
 
 class Router {
@@ -254,6 +262,8 @@ public:
     void usb_attached();
     void choose_dop(bool on);
     bool release_dac(int64_t wait_ms);
+    void offers(uint8_t outputs);
+    bool offers_taken(int64_t wait_ms);
     std::string usb_word() const;
     uint32_t failed_opens() const { return gate_.failed(); }
     uint32_t sound_saves() const { return sound_saves_.load(); }
@@ -293,6 +303,7 @@ private:
     void drain_cmds();
     void drain_vols();
     void drain_dacs();
+    void drain_offers();
     void drain_eq();
     void drain_dels();
     void del_viewed();
@@ -338,6 +349,8 @@ private:
     w::Reply delete_tracks(const w::Call& c, int64_t id, bool& owed);
     int32_t reply_deleted(const DelBatch& b);
     void set_route(w::Output o);
+    bool offered(w::Output o) const;
+    w::Output routed() const;
     w::Output shown() const;
     bool apply_dop();
     void on_event(const fa::EngineEvent& ev);
@@ -412,6 +425,9 @@ private:
     std::deque<Dop> dops_;
     std::vector<uint32_t> held_roots_;
     bool held_ = false;
+    uint8_t offers_next_ = kOffersAll;
+    uint64_t offers_posted_ = 0, offers_applied_ = 0;
+    std::condition_variable offers_cv_;
 
     mutable std::mutex st_mu_;
     w::State shown_;
@@ -422,6 +438,9 @@ private:
     std::vector<uint64_t> row_ids_;
     w::Opt<w::Listing> origin_;
     w::Sound sound_;
+    uint8_t offers_ = kOffersAll;
+    w::Opt<w::Output> echo_;
+    int64_t echo_until_ = -1;
     uint32_t eq_gen_ = 0;
     int eq_dsd_ = 0;
     w::Anchor anchor_;

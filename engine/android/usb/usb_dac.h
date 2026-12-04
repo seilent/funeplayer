@@ -33,6 +33,7 @@ constexpr char kDacError[] = "dac error";
 constexpr char kDopChanged[] = "dop changed";
 constexpr char kUnitDead[] = "unit dead";
 constexpr char kNoAnswer[] = "output did not answer";
+constexpr char kNotOffered[] = "usb direct not offered";
 
 enum class DacState : uint8_t { None, Holding, Held, Releasing, Leaked };
 
@@ -63,7 +64,7 @@ public:
     virtual int32_t release(const std::string& name) = 0;
     virtual void closed(const std::string& name) = 0;
     virtual void leaked(const std::string& name) = 0;
-    virtual void reattach() = 0;
+    virtual std::string reattach() = 0;
 };
 
 struct UsbConfig {
@@ -72,7 +73,7 @@ struct UsbConfig {
 };
 
 struct DacNote {
-    enum Kind : uint8_t { Probed, Held, Failed, Released, Gone } kind = Probed;
+    enum Kind : uint8_t { Probed, Held, Failed, Released, Gone, Reattached } kind = Probed;
     std::string why;
     std::string name;
     Dac dac;

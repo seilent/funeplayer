@@ -572,9 +572,14 @@ void DacSlot::run_next()
     case Job::Gone:
         do_gone(q.name);
         break;
-    case Job::Reattach:
-        cfg_.host->reattach();
+    case Job::Reattach: {
+        DacNote n;
+        n.kind = DacNote::Reattached;
+        n.name = cfg_.host->reattach();
+        if (!n.name.empty())
+            note_(n);
         break;
+    }
     }
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -747,7 +752,7 @@ void DacSlot::do_hold(uint64_t id)
             failed(id, g.why.c_str());
         }
         signal();
-        hold_failed(g.name, g.why, g.why != kNoPermission && g.why != kNoDac);
+        hold_failed(g.name, g.why, g.why != kNoPermission && g.why != kNoDac && g.why != kNotOffered);
         return;
     }
     auto h = std::make_unique<DacHold>();

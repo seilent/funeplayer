@@ -152,7 +152,7 @@ public:
     }
     void closed(const std::string&) override { closes++; }
     void leaked(const std::string&) override { leaks++; }
-    void reattach() override {}
+    std::string reattach() override { return {}; }
 };
 
 struct Rig {
