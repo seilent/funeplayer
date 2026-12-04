@@ -28,7 +28,7 @@ class LockManifestTest {
         assertEquals(0, a.flags and flag("FLAG_TURN_SCREEN_ON"))
         assertFalse(a.exported)
         assertEquals(ActivityInfo.LAUNCH_SINGLE_TASK, a.launchMode)
-        assertEquals("net.seilent.funeplayer.lock", a.taskAffinity)
+        assertEquals(ctx.packageName + ".lock", a.taskAffinity)
         assertTrue(a.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS != 0)
         assertEquals(0, a.flags and ActivityInfo.FLAG_NO_HISTORY)
         assertEquals(android.R.style.Theme_Translucent_NoTitleBar, a.theme)

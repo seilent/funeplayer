@@ -51,7 +51,7 @@ class CoverManifestTest {
         val a = pm.getActivityInfo(ComponentName(ctx, CoverActivity::class.java), 0)
         val main = pm.getActivityInfo(ComponentName(ctx, MainActivity::class.java), 0)
         assertFalse(a.exported)
-        assertEquals("net.seilent.funeplayer.cover", a.taskAffinity)
+        assertEquals(ctx.packageName + ".cover", a.taskAffinity)
         assertEquals(ActivityInfo.LAUNCH_SINGLE_TASK, a.launchMode)
         assertEquals(CONFIG_CHANGES, main.configChanges)
         assertEquals(main.configChanges, a.configChanges)
