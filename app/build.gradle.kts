@@ -106,6 +106,7 @@ dependencies {
     implementation(project(":engine"))
     implementation(project(":client"))
     implementation(project(":netease"))
+    implementation(project(":youtube"))
     implementation(libs.androidx.profileinstaller)
     baselineProfile(project(":baselineprofile"))
     implementation(platform(libs.compose.bom))
@@ -156,7 +157,7 @@ val checkNoScrape = tasks.register("checkNoScrape")
 
 val artifactType = Attribute.of("artifactType", String::class.java)
 
-val scrapers = mapOf(":netease" to "netease")
+val scrapers = mapOf(":netease" to "netease", ":youtube" to "youtube")
 
 listOf("Release", "Benchmark", "Flip").forEach { type ->
     val conf = "${flavor}${type}RuntimeClasspath"
