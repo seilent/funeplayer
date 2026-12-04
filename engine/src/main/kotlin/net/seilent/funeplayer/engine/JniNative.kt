@@ -39,7 +39,7 @@ internal fun rootAdd(tree: SafTree, uri: String): ByteArray = JniCodec.encode {
     }
 }
 
-class JniNative(context: Context, leaseMs: Long) : Native, OutputFacts {
+class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, OutputFacts {
     private val cut = ThreadLocal<CancellationSignal?>()
     private val handle: Long
     private val dac: UsbDac
@@ -58,10 +58,10 @@ class JniNative(context: Context, leaseMs: Long) : Native, OutputFacts {
         val dir = File(context.filesDir, CORE)
         val tree = SafTree(context, context.filesDir)
         val audio = context.getSystemService(AudioManager::class.java)
-        perfect = BitPerfect(AndroidMixers(audio), context.resources.getBoolean(R.bool.bit_perfect_offered)) { Log.i(LOG, it) }
-        dac = UsbDac(AndroidUsbPort(context), AndroidWake(context)) { Log.i(LOG, it) }
+        perfect = BitPerfect(AndroidMixers(audio), gates.bitPerfect) { Log.i(LOG, it) }
+        dac = UsbDac(AndroidUsbPort(context), AndroidWake(context), gates.usbDirect) { Log.i(LOG, it) }
         dac.start()
-        handle = JniCore.open(dir.path, context.cacheDir.path, TREE, leaseMs, Host(tree, perfect, dac, cut) { id, w, h, c -> onFetched(id, w, h, c) })
+        handle = JniCore.open(dir.path, context.cacheDir.path, TREE, leaseMs, Host(tree, perfect, dac, cut) { id, w, h, c -> onFetched(id, w, h, c) }, gates.mask())
         check(handle != 0L) { "native core did not start" }
         dac.onAttached = {
             JniCore.usbAttached(handle)
@@ -114,6 +114,8 @@ class JniNative(context: Context, leaseMs: Long) : Native, OutputFacts {
         JniCore.releaseDac(handle, RELEASE_WAIT_MS)
         dac.stop()
     }
+
+    fun pushOffers(mask: Int): Boolean = JniCore.offers(handle, mask, OFFERS_WAIT_MS)
 
     fun plays(log: Long, after: Long): Plays = JniCodec.playsOf(JniCore.plays(handle, log, after))
 
@@ -287,7 +289,7 @@ class JniNative(context: Context, leaseMs: Long) : Native, OutputFacts {
 
         override fun usbLeaked(name: String) = dac.leaked(name)
 
-        override fun usbReattach() = dac.reattach()
+        override fun usbReattach(): String = dac.reattach()
 
         private fun docs(l: SafList): ByteArray = JniCodec.encode {
             int(l.err.ordinal)
@@ -311,6 +313,7 @@ class JniNative(context: Context, leaseMs: Long) : Native, OutputFacts {
         private const val LOG = "fp-player"
         private const val WAKE = "fp-wake"
         private const val RELEASE_WAIT_MS = 2_500L
+        private const val OFFERS_WAIT_MS = 2_500L
     }
 }
 
@@ -357,12 +360,12 @@ interface JniHost {
 
     fun usbLeaked(name: String)
 
-    fun usbReattach()
+    fun usbReattach(): String
 }
 
 object JniCore {
     @JvmStatic
-    external fun open(files: String, cache: String, tree: String, leaseMs: Long, host: JniHost): Long
+    external fun open(files: String, cache: String, tree: String, leaseMs: Long, host: JniHost, offers: Int): Long
 
     @JvmStatic
     external fun take(handle: Long): ByteArray?
@@ -399,6 +402,9 @@ object JniCore {
 
     @JvmStatic
     external fun releaseDac(handle: Long, waitMs: Long): Boolean
+
+    @JvmStatic
+    external fun offers(handle: Long, offers: Int, waitMs: Long): Boolean
 
     @JvmStatic
     external fun ejected(handle: Long, roots: IntArray)

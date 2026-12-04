@@ -106,6 +106,8 @@ class FeaturesTest {
 
     private var second: SecondLyrics? = null
 
+    private var offered = OfferSet(true, true, true)
+
     @Volatile
     private var onSeen: (NativeEvent) -> Unit = {}
 
@@ -128,6 +130,7 @@ class FeaturesTest {
             inner, ::read, { storeFails?.let { throw it }; Scrobbles(prefs, dir, http, PAIR, "1", dirSync = {}) }, { Scrobbles.stored(prefs, PAIR) },
             { t, text -> stored[t] = text; true }, { t -> deleted += t; stored.remove(t); true }, { false }, {}, { chain(it) }, breakers,
             scrobbles, lyrics, { clock }, { WALL_MS }, log = { lines += it }, facts = facts, choice = choice, second = second,
+            offered = offered,
         )
     }
 
@@ -646,6 +649,29 @@ class FeaturesTest {
         assertEquals(NativeEvent.Change(Item.OutputsState(Outputs(listOf(Output.System), null, true, false, null, false))), seen.last())
         inner.emit(NativeEvent.Change(Item.DacState(false, null)))
         assertEquals(NativeEvent.Change(Item.OutputsState(Outputs(listOf(Output.System)))), seen.last())
+    }
+
+    @Test
+    fun usbDirectNotOfferedDropsUsbAndItsAskAndAnOffersChangePushesThem() {
+        facts.view = UsbView(true, "Desk DAC", false)
+        facts.perfect = true
+        offered = OfferSet(true, false, true)
+        features
+        inner.emit(NativeEvent.Change(Item.DacState(true, false)))
+        val noUsb = Item.OutputsState(Outputs(listOf(Output.System, Output.BitPerfect), null, true, false, null, false))
+        assertEquals("usb direct not offered lists no usb and no ask", noUsb, seen.filterIsInstance<NativeEvent.Change>().last().item)
+        features.post(4, Call.Update(SOUND.copy(output = Output.Usb)))
+        assertEquals(NativeEvent.Done(4, Reply.Failed(Fault.Argument, "output not offered")), seen.last())
+        assertTrue(inner.posted.isEmpty())
+        features.offersChanged(OfferSet(true, true, true))
+        val all = listOf(Output.System, Output.BitPerfect, Output.Usb)
+        assertEquals(
+            "an offer turned on pushes usb and its ask",
+            NativeEvent.Change(Item.OutputsState(Outputs(all, "Desk DAC", true, true, UsbDac.NO_PERMISSION, false))),
+            seen.last(),
+        )
+        features.offersChanged(OfferSet(true, false, true))
+        assertEquals(NativeEvent.Change(noUsb), seen.last())
     }
 
     @Test

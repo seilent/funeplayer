@@ -28,12 +28,17 @@ interface Mixers {
     fun clear(device: Int)
 }
 
-class BitPerfect(private val mixers: Mixers, private val shown: Boolean, private val log: (String) -> Unit) {
+class BitPerfect(private val mixers: Mixers, private val allowed: () -> Boolean, private val log: (String) -> Unit) {
     private data class Held(val device: Int, val mixer: Mixer)
 
     private var held: Held? = null
 
     fun request(rate: Int, bits: Int, channels: Int): RouteAnswer? {
+        if (!allowed()) {
+            log("bit perfect: not offered")
+            release()
+            return RouteAnswer.MIXER
+        }
         if (!mixers.available) {
             log("bit perfect: no mixer preference below api 34")
             return null
@@ -84,7 +89,7 @@ class BitPerfect(private val mixers: Mixers, private val shown: Boolean, private
     }
 
     fun offered(): Boolean {
-        if (!shown || !mixers.available) return false
+        if (!allowed() || !mixers.available) return false
         val usb = usb() ?: return false
         return mixers.supported(usb.id).any { it.behavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
     }

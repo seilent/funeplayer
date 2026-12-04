@@ -53,6 +53,7 @@ class Features(
     private val photos: Photos? = null,
     private val choice: SourceChoice? = null,
     private val second: SecondLyrics? = null,
+    offered: OfferSet = OfferSet(true, true, true),
 ) : Native {
     private val lock = Any()
     private val updates = ConcurrentHashMap.newKeySet<Long>()
@@ -74,6 +75,9 @@ class Features(
 
     @Volatile
     private var generation = inner.items().filterIsInstance<Item.Generation>().firstOrNull()?.value ?: 0L
+
+    @Volatile
+    private var offered = offered
 
     private var looked = look()
 
@@ -150,6 +154,11 @@ class Features(
         }
     }
 
+    fun offersChanged(s: OfferSet) {
+        offered = s
+        usbChanged()
+    }
+
     private class Looked(val usb: UsbView, val bitPerfect: Boolean)
 
     private fun look() = Looked(facts.usb(), facts.bitPerfect())
@@ -180,10 +189,10 @@ class Features(
     }
 
     private fun outputsOf(d: Item.DacState): Outputs {
-        val usb = looked.usb
-        val offered = listOf(Output.System) + listOfNotNull(Output.BitPerfect.takeIf { looked.bitPerfect }, Output.Usb.takeIf { usb.attached })
+        val usb = if (offered.usb) looked.usb else UsbView()
+        val outs = listOf(Output.System) + listOfNotNull(Output.BitPerfect.takeIf { looked.bitPerfect }, Output.Usb.takeIf { usb.attached })
         val asks = usb.attached && !usb.permission
-        return Outputs(offered, usb.dac, d.held, asks, if (asks) UsbDac.NO_PERMISSION else d.why, d.dop)
+        return Outputs(outs, usb.dac, d.held, asks, if (asks) UsbDac.NO_PERMISSION else d.why, d.dop)
     }
 
     override fun duck(on: Boolean) = inner.duck(on)

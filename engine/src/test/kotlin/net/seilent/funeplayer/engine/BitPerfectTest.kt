@@ -52,7 +52,7 @@ class BitPerfectTest {
 
     private fun mixed(encoding: Int) = Mixer(AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT, encoding, RATE, AudioFormat.CHANNEL_OUT_STEREO, 2)
 
-    private fun bitPerfect(m: Mixers, shown: Boolean = true) = BitPerfect(m, shown) {}
+    private fun bitPerfect(m: Mixers, allowed: () -> Boolean = { true }) = BitPerfect(m, allowed) {}
 
     @Test
     fun eachDepthTakesTheNarrowestBitPerfectEntryThatHoldsIt() {
@@ -169,9 +169,27 @@ class BitPerfectTest {
         assertFalse(bitPerfect(m).offered())
         m.entries[USB] = listOf(mixed(AudioFormat.ENCODING_PCM_16BIT), perfect(AudioFormat.ENCODING_PCM_32BIT))
         assertTrue(bitPerfect(m).offered())
-        assertFalse(bitPerfect(m, shown = false).offered())
+        assertFalse(bitPerfect(m) { false }.offered())
         m.routes.clear()
         assertFalse(bitPerfect(m).offered())
+    }
+
+    @Test
+    fun anOfferTurnedOffAnswersTheMixerReleasesOursAndHidesTheMode() {
+        val m = FakeMixers()
+        m.entries[USB] = listOf(perfect(AudioFormat.ENCODING_PCM_16BIT))
+        var on = true
+        val b = bitPerfect(m) { on }
+        assertEquals(RouteEnc.I16, b.request(RATE, 16, 2)?.enc)
+        assertEquals(1, m.sets())
+        assertTrue(b.offered())
+        on = false
+        assertEquals("not offered answers the mixer", RouteAnswer.MIXER, b.request(RATE, 16, 2))
+        assertEquals(listOf("clear $USB"), m.clears())
+        assertFalse("offered() false after the turn", b.offered())
+        on = true
+        assertEquals(RouteEnc.I16, b.request(RATE, 16, 2)?.enc)
+        assertEquals(2, m.sets())
     }
 
     private companion object {

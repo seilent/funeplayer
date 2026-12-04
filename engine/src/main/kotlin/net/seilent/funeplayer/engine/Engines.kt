@@ -46,12 +46,17 @@ object Engines {
     @Volatile
     var extensions: (((String) -> Unit) -> List<ArtExtension>)? = null
 
+    @Volatile
+    var offers: Offers = Offers.All
+
+    private val seam = OfferSeam { offers }
+
     private val built = Built<FuneEngine> { m, e -> Log.w(TAG, m, e) }
 
     fun of(context: Context): FuneEngine {
         engine?.let { return it }
         var made = false
-        val e = synchronized(this) { engine ?: build(context.applicationContext).also { engine = it; made = true } }
+        val e = seam.build { engine ?: build(context.applicationContext).also { engine = it; made = true } }
         if (made) built.set(e)
         return e
     }
@@ -60,20 +65,23 @@ object Engines {
 
     fun current(): FuneEngine? = built.get()
 
+    fun offersChanged() = seam.changed()
+
     private fun build(context: Context): FuneEngine {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val clock = { SystemClock.elapsedRealtimeNanos() }
         val boot = BootId.read(File(BootId.PATH)) { Log.i(TAG, it) }
         val starts = Starts(context.filesDir, { Log.w(TAG, it) })
         val start = starts.next()
-        val opened = Natives.of(context, scope, clock, LEASE_MS)
+        val gates = seam.open(context.resources.getBoolean(R.bool.bit_perfect_offered)) { Log.i(TAG, it) }
+        val opened = Natives.of(context, scope, clock, LEASE_MS, gates)
         starts.opened()
-        val native = if (opened is JniNative) features(context, opened) else opened
+        val native = if (opened is JniNative) features(context, opened, gates) else opened
         val sleep = SyncedFile(context.filesDir, SLEEP)
         return FuneEngine(native, scope, clock, thread("fp-cmd"), thread("fp-pub"), LEASE_MS, start.id, boot, sleep, log = { Log.i(TAG, it) })
     }
 
-    private fun features(context: Context, jni: JniNative): Features {
+    private fun features(context: Context, jni: JniNative, gates: OfferGates): Features {
         val http = UrlHttp()
         val version by lazy { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0" }
         val log: (String) -> Unit = { Log.i(TAG, it) }
@@ -115,7 +123,7 @@ object Engines {
             { PlayerLyrics.ask(it, sources(), { q -> lrclib.get(q) }, netease?.let { n -> { q: Lrclib.Query -> n.get(q, files) } }, breakers::open, breakers::result, log) },
             breakers,
             stopping("fp-scrobble"), lyricsExec, { SystemClock.uptimeMillis() }, { System.currentTimeMillis() }, log, jni,
-            { photoPrefs.getBoolean(ARTIST_PHOTO, true) }, { photoPrefs.edit().putBoolean(ARTIST_PHOTO, it).apply() }, photos, choice, netease,
+            { photoPrefs.getBoolean(ARTIST_PHOTO, true) }, { photoPrefs.edit().putBoolean(ARTIST_PHOTO, it).apply() }, photos, choice, netease, gates.now,
         )
         jni.onUsb = f::usbChanged
         jni.onFetched = photos::render
@@ -135,6 +143,7 @@ object Engines {
                 unmetered.set(false)
             }
         })
+        seam.bind(jni::pushOffers, f::offersChanged)
         return f
     }
 

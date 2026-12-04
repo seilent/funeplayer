@@ -59,7 +59,7 @@ class DacAnswer(
     val ifaces: IntArray = IntArray(0),
 )
 
-class UsbDac(private val port: UsbPort, private val power: Wake, private val log: (String) -> Unit = {}) {
+class UsbDac(private val port: UsbPort, private val power: Wake, private val offered: () -> Boolean = { true }, private val log: (String) -> Unit = {}) {
     private val lock = Any()
     private val attached = ArrayList<UsbDev>()
     private val wakeLock = Any()
@@ -111,6 +111,10 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val log
     }
 
     fun probe(): DacAnswer {
+        if (!offered()) {
+            log("usb probe refused, $NOT_OFFERED")
+            return DacAnswer(NOT_OFFERED)
+        }
         val dev = newest() ?: return DacAnswer(NO_DAC)
         if (!port.hasPermission(dev.name)) return DacAnswer(NO_PERMISSION, dev.name)
         val c = port.open(dev.name) ?: return DacAnswer(NO_DAC, dev.name)
@@ -123,6 +127,10 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val log
     }
 
     fun hold(refused: List<String> = emptyList()): DacAnswer {
+        if (!offered()) {
+            log("usb hold refused, $NOT_OFFERED")
+            return DacAnswer(NOT_OFFERED)
+        }
         val dev = newest() ?: return DacAnswer(NO_DAC)
         if (dev.name in refused || held.containsKey(dev.name)) return DacAnswer(DAC_ERROR, dev.name)
         if (!port.hasPermission(dev.name)) return DacAnswer(NO_PERMISSION, dev.name)
@@ -190,8 +198,9 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val log
         UsbClaim.on = live()
     }
 
-    fun reattach() {
+    fun reattach(): String {
         val devs = synchronized(lock) { attached.toList() }
+        var back = ""
         for (dev in devs) {
             if (!port.hasPermission(dev.name)) continue
             val ac = dev.ifaces.firstOrNull { it.cls == UsbConstants.USB_CLASS_AUDIO && it.subclass == SUBCLASS_CONTROL } ?: continue
@@ -199,9 +208,11 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val log
             if (c.claim(ac.number, false)) {
                 c.release(ac.number)
                 log("usb ${dev.name} had no driver, handed back")
+                if (back.isEmpty()) back = dev.name
             }
             c.close()
         }
+        return back
     }
 
     fun session(playing: Boolean, usb: Boolean) {
@@ -235,6 +246,7 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val log
         const val NO_DAC = "no dac"
         const val NO_PERMISSION = "no permission"
         const val DAC_ERROR = "dac error"
+        const val NOT_OFFERED = "usb direct not offered"
         const val WAKE_MS = 600_000L
         const val REFRESH_MS = 60_000L
         private const val SUBCLASS_CONTROL = 1

@@ -74,9 +74,9 @@ class UsbDacTest {
     )
     private val keyboard = UsbDev("/dev/bus/usb/001/003", 1, 2, "Keys", listOf(UsbIf(0, 3, 1, false)))
 
-    private fun dac(port: FakePort = FakePort(), wake: FakeWake = FakeWake()): Triple<UsbDac, FakePort, FakeWake> {
+    private fun dac(port: FakePort = FakePort(), wake: FakeWake = FakeWake(), offered: () -> Boolean = { true }): Triple<UsbDac, FakePort, FakeWake> {
         UsbClaim.on = false
-        return Triple(UsbDac(port, wake), port, wake)
+        return Triple(UsbDac(port, wake, offered), port, wake)
     }
 
     @Test
@@ -112,6 +112,32 @@ class UsbDacTest {
         assertEquals("S1", a.serial)
         assertArrayEquals(byteArrayOf(18, 1), a.desc)
         assertEquals(listOf("open ${capture.name}", "close ${capture.name}"), port.calls)
+    }
+
+    @Test
+    fun aProbeAndAHoldNotOfferedOpenNothingAndAnswerUsbDirectNotOffered() {
+        var on = true
+        val (d, port, wake) = dac(offered = { on })
+        port.granted += capture.name
+        d.attach(capture)
+        assertEquals("", d.probe().why)
+        port.calls.clear()
+        on = false
+        assertEquals("a probe not offered answers its word", UsbDac.NOT_OFFERED, d.probe().why)
+        assertEquals("a hold not offered answers its word", UsbDac.NOT_OFFERED, d.hold().why)
+        assertEquals("nothing opened while not offered", emptyList<String>(), port.calls)
+        assertFalse(UsbClaim.on)
+        assertFalse(wake.held)
+        on = true
+        assertEquals("", d.hold().why)
+        assertEquals(listOf("open ${capture.name}", "claim 0 force", "claim 1 force", "claim 2 force", "claim 3 force"), port.calls)
+        assertTrue(UsbClaim.on)
+    }
+
+    @Test
+    fun theNotOfferedWordIsTheCoresWord() {
+        val word = Regex("kNotOffered\\[\\] = \"([^\"]*)\"").find(File(DAC_HEADER).readText())?.groupValues?.get(1)
+        assertEquals(word, UsbDac.NOT_OFFERED)
     }
 
     @Test
@@ -201,6 +227,17 @@ class UsbDacTest {
     }
 
     @Test
+    fun aReattachAnswersTheDacItHandedBack() {
+        val (d, port, _) = dac()
+        port.granted += capture.name
+        port.list += capture
+        d.start()
+        assertEquals(capture.name, d.reattach())
+        port.refuse += 0
+        assertEquals("", d.reattach())
+    }
+
+    @Test
     fun theWakeLockFollowsUsbPlayAndTheHeldDac() {
         val (d, port, wake) = dac()
         port.granted += capture.name
@@ -253,5 +290,6 @@ class UsbDacTest {
         const val AUDIO = 1
         const val DAC_IDLE_MS = 60_000L
         const val SERVICE = "src/main/kotlin/net/seilent/funeplayer/engine/PlaybackService.kt"
+        const val DAC_HEADER = "android/usb/usb_dac.h"
     }
 }

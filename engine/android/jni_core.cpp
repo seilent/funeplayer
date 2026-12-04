@@ -149,7 +149,8 @@ public:
                   get(usb_probe_, "usbProbe", "()[B") && get(usb_hold_, "usbHold", "([Ljava/lang/String;)[B") &&
                   get(usb_release_, "usbRelease", "(Ljava/lang/String;)I") &&
                   get(usb_closed_, "usbClosed", "(Ljava/lang/String;)V") &&
-                  get(usb_leaked_, "usbLeaked", "(Ljava/lang/String;)V") && get(usb_reattach_, "usbReattach", "()V");
+                  get(usb_leaked_, "usbLeaked", "(Ljava/lang/String;)V") &&
+                  get(usb_reattach_, "usbReattach", "()Ljava/lang/String;");
         env->DeleteLocalRef(c);
         return ok;
     }
@@ -477,13 +478,17 @@ public:
         return cleared(env) ? -1 : out;
     }
 
-    void usb_reattach()
+    std::string usb_reattach()
     {
         JNIEnv* env = enter();
         if (!env)
-            return;
-        env->CallVoidMethod(host_, usb_reattach_);
-        cleared(env);
+            return {};
+        auto s = static_cast<jstring>(env->CallObjectMethod(host_, usb_reattach_));
+        if (cleared(env) || !s)
+            return {};
+        std::string out = text_in(env, s);
+        env->DeleteLocalRef(s);
+        return out;
     }
 
 private:
@@ -648,11 +653,7 @@ public:
     int32_t release(const std::string& name) override { return up_.usb_name(false, name); }
     void closed(const std::string& name) override { up_.usb_name(true, name); }
     void leaked(const std::string& name) override { up_.usb_leaked(name); }
-    std::string reattach() override
-    {
-        up_.usb_reattach();
-        return {};
-    }
+    std::string reattach() override { return up_.usb_reattach(); }
 
 private:
     Upcalls& up_;
@@ -704,7 +705,8 @@ void fail(JNIEnv* env, const char* why)
         env->ThrowNew(c, why);
 }
 
-jlong core_open(JNIEnv* env, jclass, jstring files, jstring cache, jstring tree, jlong lease_ms, jobject host)
+jlong core_open(JNIEnv* env, jclass, jstring files, jstring cache, jstring tree, jlong lease_ms, jobject host,
+                jint offers)
 {
     JavaVM* vm = nullptr;
     if (env->GetJavaVM(&vm) != JNI_OK)
@@ -745,6 +747,7 @@ jlong core_open(JNIEnv* env, jclass, jstring files, jstring cache, jstring tree,
     c.remover = &b->fs;
     c.roots = &b->roots;
     c.lease_ms = lease_ms;
+    c.offers = uint8_t(offers);
     c.stream = []() { return fp::make_aaudio_stream(); };
     c.clock = boot_ns;
     c.host = b;
@@ -919,6 +922,12 @@ jboolean core_release_dac(JNIEnv*, jclass, jlong handle, jlong wait_ms)
     return bound(handle)->core->release_dac(wait_ms) ? JNI_TRUE : JNI_FALSE;
 }
 
+jboolean core_offers(JNIEnv*, jclass, jlong handle, jint offers, jlong wait_ms)
+{
+    bound(handle)->core->offers(uint8_t(offers));
+    return bound(handle)->core->offers_taken(wait_ms) ? JNI_TRUE : JNI_FALSE;
+}
+
 std::vector<uint32_t> root_ids(JNIEnv* env, jintArray roots)
 {
     std::vector<uint32_t> out;
@@ -944,7 +953,7 @@ void core_mounted(JNIEnv* env, jclass, jlong handle, jintArray roots)
 }
 
 const JNINativeMethod kMethods[] = {
-    {"open", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLnet/seilent/funeplayer/engine/JniHost;)J",
+    {"open", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLnet/seilent/funeplayer/engine/JniHost;I)J",
      reinterpret_cast<void*>(core_open)},
     {"take", "(J)[B", reinterpret_cast<void*>(core_take)},
     {"post", "(JJ[B)V", reinterpret_cast<void*>(core_post)},
@@ -958,6 +967,7 @@ const JNINativeMethod kMethods[] = {
     {"usbGone", "(JLjava/lang/String;)V", reinterpret_cast<void*>(core_usb_gone)},
     {"usbAttached", "(J)V", reinterpret_cast<void*>(core_usb_attached)},
     {"releaseDac", "(JJ)Z", reinterpret_cast<void*>(core_release_dac)},
+    {"offers", "(JIJ)Z", reinterpret_cast<void*>(core_offers)},
     {"ejected", "(J[I)V", reinterpret_cast<void*>(core_ejected)},
     {"mounted", "(J[I)V", reinterpret_cast<void*>(core_mounted)},
     {"plays", "(JJJ)[B", reinterpret_cast<void*>(core_plays)},
