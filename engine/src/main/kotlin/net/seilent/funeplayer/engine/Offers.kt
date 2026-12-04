@@ -1,6 +1,7 @@
 package net.seilent.funeplayer.engine
 
 import net.seilent.funekit.api.engine.Output
+import net.seilent.funekit.artist.Http
 
 interface Offers {
     fun bitPerfect(): Boolean
@@ -27,7 +28,7 @@ interface Offers {
 
 data class OfferSet(val bitPerfect: Boolean, val usb: Boolean, val fetch: Boolean)
 
-class OfferGates(private val flag: Boolean, private val log: (String) -> Unit, first: Offers) {
+class OfferGates(private val flag: Boolean, http: Http, private val log: (String) -> Unit, first: Offers) {
     @Volatile
     var now: OfferSet = read(first)
         private set
@@ -35,6 +36,8 @@ class OfferGates(private val flag: Boolean, private val log: (String) -> Unit, f
     val bitPerfect: () -> Boolean = { now.bitPerfect }
     val usbDirect: () -> Boolean = { now.usb }
     val fetching: () -> Boolean = { now.fetch }
+    val fetch: Http = OfferedHttp(http, fetching, log)
+    val plain: Http = http
 
     private var pushed = mask()
     private var core: ((Int) -> Boolean)? = null

@@ -69,6 +69,7 @@ class Photos(
     private val pickin: File = File(files, Wire.PICKIN),
     private val browses: ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, BROWSE_THREAD).apply { isDaemon = true } },
     private val extensions: List<ArtExtension> = emptyList(),
+    private val fetching: () -> Boolean = { true },
 ) {
     data class Want(val name: String, val mbid: String?)
 
@@ -640,6 +641,10 @@ class Photos(
     private fun start(list: List<Want>) {
         running?.http?.cancel()
         running = null
+        if (!fetching()) {
+            log("photo fetch not offered")
+            return
+        }
         if (!online()) {
             log("photo fetch offline")
             return

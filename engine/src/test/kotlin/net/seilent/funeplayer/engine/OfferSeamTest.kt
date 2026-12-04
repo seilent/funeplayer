@@ -1,5 +1,7 @@
 package net.seilent.funeplayer.engine
 
+import net.seilent.funekit.artist.Http
+import net.seilent.funekit.artist.Response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,7 +26,7 @@ class OfferSeamTest {
         val seam = OfferSeam { host }
         seam.changed()
         host.usbOn = false
-        val g = seam.build { seam.open(true) {} }
+        val g = seam.build { seam.open(true, HTTP) {} }
         assertEquals(3, g.mask())
     }
 
@@ -37,7 +39,7 @@ class OfferSeamTest {
         val go = CountDownLatch(1)
         val builder = Thread {
             seam.build {
-                seam.open(true) {}
+                seam.open(true, HTTP) {}
                 inside.countDown()
                 go.await(WAIT_S, TimeUnit.SECONDS)
                 seam.bind({ masks += it; true }, {})
@@ -63,7 +65,7 @@ class OfferSeamTest {
         val entered = CountDownLatch(1)
         val go = CountDownLatch(1)
         seam.build {
-            seam.open(true) {}
+            seam.open(true, HTTP) {}
             seam.bind({ m ->
                 calls += "in $m"
                 if (m == 3) {
@@ -94,7 +96,7 @@ class OfferSeamTest {
         val seam = OfferSeam { host }
         val masks = mutableListOf<Int>()
         seam.build {
-            seam.open(true) {}
+            seam.open(true, HTTP) {}
             host.usbOn = false
             seam.bind({ masks += it; true }, {})
         }
@@ -108,7 +110,7 @@ class OfferSeamTest {
         val masks = mutableListOf<Int>()
         val sets = mutableListOf<OfferSet>()
         seam.build {
-            val g = seam.open(true) {}
+            val g = seam.open(true, HTTP) {}
             host.usbOn = false
             seam.changed()
             assertFalse(g.usbDirect())
@@ -120,5 +122,6 @@ class OfferSeamTest {
 
     private companion object {
         const val WAIT_S = 5L
+        val HTTP = Http { _, _ -> Response(200, ByteArray(0)) }
     }
 }

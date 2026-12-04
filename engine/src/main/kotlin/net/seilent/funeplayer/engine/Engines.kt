@@ -73,7 +73,7 @@ object Engines {
         val boot = BootId.read(File(BootId.PATH)) { Log.i(TAG, it) }
         val starts = Starts(context.filesDir, { Log.w(TAG, it) })
         val start = starts.next()
-        val gates = seam.open(context.resources.getBoolean(R.bool.bit_perfect_offered)) { Log.i(TAG, it) }
+        val gates = seam.open(context.resources.getBoolean(R.bool.bit_perfect_offered), UrlHttp()) { Log.i(TAG, it) }
         val opened = Natives.of(context, scope, clock, LEASE_MS, gates)
         starts.opened()
         val native = if (opened is JniNative) features(context, opened, gates) else opened
@@ -82,7 +82,7 @@ object Engines {
     }
 
     private fun features(context: Context, jni: JniNative, gates: OfferGates): Features {
-        val http = UrlHttp()
+        val http = gates.fetch
         val version by lazy { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0" }
         val log: (String) -> Unit = { Log.i(TAG, it) }
         val prefs by lazy { context.getSharedPreferences(LYRICS, Context.MODE_PRIVATE) }
@@ -105,7 +105,7 @@ object Engines {
             lyricsExec.execute { if (netease.sweep()) prefs.edit().putInt(NEMIX, netease.version).apply() }
         }
         val scrobbles = {
-            Scrobbles(scrobblePrefs, File(context.filesDir, "scrobble"), http, pair, version, log = log)
+            Scrobbles(scrobblePrefs, File(context.filesDir, "scrobble"), gates.plain, pair, version, log = log)
         }
         val net = context.getSystemService(ConnectivityManager::class.java)
         val up = AtomicBoolean(net.activeNetwork != null)
@@ -114,7 +114,7 @@ object Engines {
             http, BitmapCodec(log), context.filesDir, { PlayerHost.agent(version) }, photoPrefs, Clock.SYSTEM, System::currentTimeMillis,
             up::get, unmetered::get, stopping("fp-photo"), stopping("fp-artblock"), { photoPrefs.getString(PHONE_TARGET, null) },
             { photoPrefs.edit().putString(PHONE_TARGET, it).apply() }, log, pickin = File(context.cacheDir, Wire.PICKIN),
-            extensions = extensions?.invoke(log).orEmpty(),
+            extensions = extensions?.invoke(log).orEmpty(), fetching = gates.fetching,
         )
         val breakers = LyricBreakers()
         val f = Features(

@@ -113,7 +113,7 @@ class Features(
         }
         onScrobbles(::drain)
         onLyrics {
-            lyrics.setFetch(fetchAtStart())
+            lyrics.setFetch(fetchAtStart() && offered.fetch)
             tick()
         }
     }
@@ -155,8 +155,17 @@ class Features(
     }
 
     fun offersChanged(s: OfferSet) {
+        val was = offered
         offered = s
         usbChanged()
+        if (s.fetch == was.fetch) return
+        onLyrics { lyrics.setFetch(fetchAtStart() && s.fetch) }
+        if (s.fetch) {
+            photos?.retry()
+            photoChanged()
+        } else {
+            photos?.stop()
+        }
     }
 
     private class Looked(val usb: UsbView, val bitPerfect: Boolean)
@@ -317,13 +326,17 @@ class Features(
     }
 
     private fun offer(id: Long, c: Call.ArtOffer) {
+        if (c.file == null && !offered.fetch) {
+            synchronized(lock) { sink(NativeEvent.Done(id, Reply.Failed(Fault.Refused, FETCH_NOT_OFFERED))) }
+            return
+        }
         val p = photos
         if (p == null || !p.act { if (!p.offer(c) { r -> synchronized(lock) { sink(NativeEvent.Done(id, r)) } }) refuse(id) }) refuse(id)
     }
 
     private fun artCall(p: Photos, c: Call): Reply {
         val r = when (c) {
-            is Call.ArtBrowse -> return Reply.Id(p.browse(c.name, c.mbid, c.px, c.query))
+            is Call.ArtBrowse -> return if (offered.fetch) Reply.Id(p.browse(c.name, c.mbid, c.px, c.query)) else Reply.Failed(Fault.Refused, FETCH_NOT_OFFERED)
             is Call.ArtStop -> {
                 p.cancel(c.id)
                 return Reply.Done
@@ -441,7 +454,7 @@ class Features(
 
     private fun fetch(on: Boolean): Reply {
         keepFetch(on)
-        lyrics.setFetch(on)
+        lyrics.setFetch(on && offered.fetch)
         return Reply.Done
     }
 
@@ -612,6 +625,7 @@ class Features(
         const val CARD_TIER = 2
         const val CARD_HEX = 3
         const val AHEAD = 5
+        const val FETCH_NOT_OFFERED = "fetch not offered"
         const val NO_SOURCES = "no second source"
     }
 }

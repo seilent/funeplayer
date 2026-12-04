@@ -7,6 +7,7 @@ import net.seilent.funekit.api.ArtRef
 import net.seilent.funekit.api.PlayerState
 import net.seilent.funekit.api.ScrobbleView
 import net.seilent.funekit.artist.ArtCache
+import net.seilent.funekit.artist.ArtPicks
 import net.seilent.funekit.artist.AwtCodec
 import net.seilent.funekit.artist.Backdrop
 import net.seilent.funekit.artist.Codec
@@ -24,10 +25,12 @@ import net.seilent.funekit.artist.VirtualClock
 import net.seilent.funekit.artist.Wikimedia
 import net.seilent.funeplayer.wire.Answer
 import net.seilent.funeplayer.wire.Call
+import net.seilent.funeplayer.wire.Fault
 import net.seilent.funeplayer.wire.Item
 import net.seilent.funeplayer.wire.PhotoRef
 import net.seilent.funeplayer.wire.Query
 import net.seilent.funeplayer.wire.Reply
+import net.seilent.funeplayer.wire.Wire
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -40,6 +43,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -70,10 +74,15 @@ class PhotoFetchTest {
     @Volatile
     private var net = true
 
+    @Volatile
+    private var fetchOn = true
+
+    private val files by lazy { tmp.newFolder("files") }
+
     private val photos by lazy {
         Photos(
-            http, codec, tmp.newFolder("files"), { TEST_AGENT }, prefs, clock, { clock.now() }, { net }, { true }, pool, pool, { kept },
-            { targets += it }, { lines += it },
+            http, codec, files, { TEST_AGENT }, prefs, clock, { clock.now() }, { net }, { true }, pool, pool, { kept },
+            { targets += it }, { lines += it }, browses = pool, fetching = { fetchOn },
         )
     }
 
@@ -87,7 +96,12 @@ class PhotoFetchTest {
     private fun features(): Features = Features(
         inner, { _, _ -> Plays(0, false, emptyList()) }, { throw IOException("no scrobbles") }, { ScrobbleView() }, { _, _ -> true },
         { false }, { false }, {}, { PlayerLyrics.Found.Miss }, LyricBreakers(), stopped(), stopped(), { 0L }, { 0L }, log = { lines += it }, photos = photos,
+        offered = OfferSet(true, true, fetchOn),
     ).also { it.listen { e -> seen += e } }
+
+    private fun reply(id: Long): Reply = seen.filterIsInstance<NativeEvent.Done>().last { it.id == id }.reply
+
+    private fun photoRevision(): Long = seen.mapNotNull { (it as? NativeEvent.Change)?.item as? Item.PhotoState }.lastOrNull()?.revision ?: -1
 
     private fun ask(f: Features): PhotoRef? = (f.query(1, Query.Photo(7)) as Answer.Photo).ref
 
@@ -223,6 +237,76 @@ class PhotoFetchTest {
     }
 
     @Test
+    fun withFetchNotOfferedNoRunStartsAndTheOfferTurnedOnThenOffStartsAndStopsIt() {
+        fetchOn = false
+        val f = features()
+        put("Mira Lune", Images.jpeg(Images.photo(40, 60), 90), 5)
+        assertNull(f.photo(1, CARD, 0, 720, 1280, null))
+        inner.artists = named("Mira Lune")
+        assertNotNull(ask(f))
+        photos.onUnmetered()
+        inner.artists = named("Nora Quill")
+        assertNull(ask(f))
+        f.online()
+        drained()
+        assertEquals("no request while fetch is not offered", emptyList<String>(), http.calls.toList())
+        assertTrue(fetchLines().contains("photo fetch not offered"))
+        val held = http.hold(QUILL_SEARCH)
+        val rev = photoRevision()
+        fetchOn = true
+        f.offersChanged(OfferSet(true, true, true))
+        assertTrue("the offer turned on asks the photo refs again", photoRevision() > rev)
+        clock.awaitIdle()
+        assertTrue("the offer turned on runs the asked list", http.calls.contains(QUILL_SEARCH))
+        fetchOn = false
+        f.offersChanged(OfferSet(true, true, false))
+        held.release()
+        drained()
+        assertTrue("the offer turned off cancels the run", lines.contains("photo fetch cancelled"))
+        assertEquals(1, runs("Nora Quill"))
+    }
+
+    @Test
+    fun withFetchNotOfferedSourceListsLinksAndTilesAreRefusedAndAGalleryOfferIsNot() {
+        fetchOn = false
+        val f = features()
+        val refused = Reply.Failed(Fault.Refused, "fetch not offered")
+        f.post(3, Call.ArtBrowse("Nora Quill", null, 53, ""))
+        f.post(4, Call.ArtOffer(0, -1, null, "https://musicbrainz.org/artist/$QUILL", "Nora Quill"))
+        f.post(5, Call.ArtOffer(1, 0, null, null, "Nora Quill"))
+        drained()
+        assertEquals("a source list is refused", refused, reply(3))
+        assertEquals("a link is refused", refused, reply(4))
+        assertEquals("a tile is refused", refused, reply(5))
+        assertTrue(http.calls.isEmpty())
+        val file = File(File(files, Wire.PICKIN).apply { mkdirs() }, "1.jpg").apply { writeBytes(Images.jpeg(Images.photo(600, 800), 90)) }
+        f.post(6, Call.ArtOffer(0, -1, file.name, null, "A"))
+        drained()
+        assertEquals("a gallery offer passes", 1, (reply(6) as Reply.Offers).offers.size)
+    }
+
+    @Test
+    fun withFetchNotOfferedACardPhotoAndAKeptPhotoStillShow() {
+        fetchOn = false
+        val f = features()
+        val src = Images.jpeg(Images.photo(40, 60), 90)
+        put("A", src, 5)
+        inner.artists = PhotoArtists(listOf(PhotoArtist("A", "", 1, null, ""), PhotoArtist("B", "", 2, card(), "")), emptyList())
+        val crc = ArtCache.sha256(src).take(8).toLong(16)
+        assertEquals("a kept photo shows", PhotoRef("fetch name:a 5", crc, "A", "commons", "Jane Doe", PAGE), ask(f))
+        inner.artists = PhotoArtists(listOf(PhotoArtist("A", "", 1, card(), ""), PhotoArtist("B", "", 2, card(), "")), emptyList())
+        assertEquals("a card photo shows", CARD, ask(f)?.id)
+        val (k, k2) = ArtPicks.keys("G", null, true)
+        val pick = ArtPicks.Pick(k, k2, "G", ArtPicks.IMAGE, Sources.GALLERY, "", "gallery:s", "s", null, null, 6)
+        photos.art.picks.add(pick)
+        photos.art.store(pick, Images.jpeg(Images.photo(400, 600), 90))
+        inner.artists = named("G")
+        assertTrue("a gallery pick shows", ask(f)?.picked == true)
+        drained()
+        assertTrue(http.calls.isEmpty())
+    }
+
+    @Test
     fun aDifferentListCancelsTheHeldRunAndRunsAfterIt() {
         val f = features()
         val held = http.hold(UTADA_SEARCH)
@@ -351,6 +435,8 @@ class PhotoFetchTest {
         const val PAGE = "https://commons.wikimedia.org/wiki/File:A.jpg"
         const val UTADA = "b539e453-c4fe-47e3-8a07-8517eac74429"
         const val UTADA_SEARCH = "https://musicbrainz.org/ws/2/artist/?query=Utada%20Hikaru&fmt=json&limit=10"
+        const val QUILL = "00000000-0000-4000-8000-00000000a001"
+        const val QUILL_SEARCH = "https://musicbrainz.org/ws/2/artist/?query=Nora%20Quill&fmt=json&limit=10"
         const val ADO_SEARCH = "https://musicbrainz.org/ws/2/artist/?query=Ado&fmt=json&limit=10"
         const val RADIOHEAD_SEARCH = "https://musicbrainz.org/ws/2/artist/?query=Radiohead&fmt=json&limit=10"
     }

@@ -1,7 +1,10 @@
 package net.seilent.funeplayer.engine
 
+import net.seilent.funekit.artist.Http
+import net.seilent.funekit.artist.Response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,11 +12,11 @@ class OfferGatesTest {
     @Test
     fun theMaskAndTheGatesReadOneSnapshotWithTheBuildFlag() {
         val host = FakeOffers(usbDirect = false)
-        val on = OfferGates(true, {}, host)
+        val on = OfferGates(true, HTTP, {}, host)
         assertEquals(3, on.mask())
         assertTrue(on.bitPerfect())
         assertFalse(on.usbDirect())
-        val off = OfferGates(false, {}, host)
+        val off = OfferGates(false, HTTP, {}, host)
         assertEquals(1, off.mask())
         assertFalse(off.bitPerfect())
         host.usbOn = true
@@ -26,7 +29,7 @@ class OfferGatesTest {
     fun aRemovalPushesTheCoreThenClosesAndAnAdditionOpensThenPushes() {
         val host = FakeOffers()
         val lines = mutableListOf<String>()
-        val g = OfferGates(true, { lines += it }, host)
+        val g = OfferGates(true, HTTP, { lines += it }, host)
         val cores = mutableListOf<String>()
         val sets = mutableListOf<String>()
         var takes = true
@@ -68,5 +71,24 @@ class OfferGatesTest {
         g.change(host)
         assertEquals(listOf("offers: the core did not take 3"), lines)
         assertFalse(g.usbDirect())
+    }
+
+    @Test
+    fun withFetchOffTheFetchHttpRefusesAndThePlainOnePasses() {
+        val calls = mutableListOf<String>()
+        val inner = Http { url, _ ->
+            calls += url
+            Response(200, ByteArray(0))
+        }
+        val g = OfferGates(true, inner, {}, FakeOffers(fetch = false))
+        assertEquals(200, g.plain.get(URL, emptyMap()).code)
+        assertThrows(FetchRefused::class.java) { g.fetch.get(URL, emptyMap()) }
+        assertEquals(listOf(URL), calls)
+        assertFalse(g.fetching())
+    }
+
+    private companion object {
+        const val URL = "https://musicbrainz.org/ws/2/artist?query=x"
+        val HTTP = Http { _, _ -> Response(200, ByteArray(0)) }
     }
 }

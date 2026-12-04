@@ -41,6 +41,7 @@ import net.seilent.funeplayer.wire.ReplyP
 import net.seilent.funeplayer.wire.StateP
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -109,6 +110,9 @@ class FeaturesTest {
     private var offered = OfferSet(true, true, true)
 
     @Volatile
+    private var fetchPref = false
+
+    @Volatile
     private var onSeen: (NativeEvent) -> Unit = {}
 
     private val features by lazy {
@@ -128,7 +132,7 @@ class FeaturesTest {
         val dir = tmp.newFolder("scrobble")
         return Features(
             inner, ::read, { storeFails?.let { throw it }; Scrobbles(prefs, dir, http, PAIR, "1", dirSync = {}) }, { Scrobbles.stored(prefs, PAIR) },
-            { t, text -> stored[t] = text; true }, { t -> deleted += t; stored.remove(t); true }, { false }, {}, { chain(it) }, breakers,
+            { t, text -> stored[t] = text; true }, { t -> deleted += t; stored.remove(t); true }, { fetchPref }, { fetchPref = it }, { chain(it) }, breakers,
             scrobbles, lyrics, { clock }, { WALL_MS }, log = { lines += it }, facts = facts, choice = choice, second = second,
             offered = offered,
         )
@@ -347,6 +351,49 @@ class FeaturesTest {
         val tracks = asked.map { it.track }
         assertEquals("the next five are asked", listOf(TRACK, TRACK + 1, TRACK + 3, TRACK + 4, TRACK + 5), tracks.filter { it != TRACK + 2 })
         assertTrue("an ahead track with synced local lyrics is not asked", TRACK + 2 !in tracks)
+    }
+
+    @Test
+    fun withFetchNotOfferedTheSettleAndItsNextFiveAskNothing() {
+        fetchPref = true
+        offered = OfferSet(true, true, false)
+        inner.ahead = (1..6).map { Row(TRACK + it, Kind.Song, "Song $it", "Aster", null, durationMs = 200_000, album = "Amber Field") }
+        val playing = PlayerState(queueSize = 7, index = 0, track = TRACK, playing = true)
+        features
+        idle()
+        inner.emit(NativeEvent.State(playing))
+        idle()
+        clock = PlayerLyrics.SETTLE_MS
+        inner.emit(NativeEvent.State(playing))
+        idle()
+        assertEquals("the settle asks nothing while fetch is not offered", emptyList<Long>(), asked.map { it.track })
+        assertFalse(features.lyrics.fetch)
+        fetchPref = false
+        features.post(8, Call.LyricsFetch(true))
+        idle()
+        inner.emit(NativeEvent.State(playing))
+        idle()
+        assertTrue("the switch keeps its pref", fetchPref)
+        assertEquals("the switch turned on asks nothing while fetch is not offered", emptyList<Long>(), asked.map { it.track })
+        features.online()
+        idle()
+        assertTrue(asked.isEmpty())
+        features.offersChanged(OfferSet(true, true, true))
+        idle()
+        inner.emit(NativeEvent.State(playing))
+        idle()
+        assertEquals("an offer turned on asks the track and its next five", (0L..5L).map { TRACK + it }, asked.map { it.track })
+        features.offersChanged(OfferSet(true, true, false))
+        idle()
+        assertFalse(features.lyrics.fetch)
+        asked.clear()
+        val next = PlayerState(queueSize = 7, index = 1, track = TRACK + 1, playing = true)
+        inner.emit(NativeEvent.State(next))
+        idle()
+        clock += PlayerLyrics.SETTLE_MS
+        inner.emit(NativeEvent.State(next))
+        idle()
+        assertTrue("a settle after the offer turned off asks nothing", asked.isEmpty())
     }
 
     @Test

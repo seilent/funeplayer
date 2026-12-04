@@ -203,6 +203,16 @@ class PlayerLyricsTest {
     }
 
     @Test
+    fun aRefusedFetchCountsNoSourceFailure() {
+        val refused = { _: Lrclib.Query -> throw FetchRefused("lrclib.net") }
+        repeat(LyricBreakers.TRIP) { assertEquals(PlayerLyrics.Found.Unavailable, chained(213_000, lrclib = refused)) }
+        assertFalse("a refused fetch pauses no source", breakers.open(LyricSources.LRCLIB))
+        val down = { _: Lrclib.Query -> throw IOException("down") }
+        repeat(LyricBreakers.TRIP) { chained(213_000, lrclib = down) }
+        assertTrue("premise: three plain failures pause the source", breakers.open(LyricSources.LRCLIB))
+    }
+
+    @Test
     fun durationZeroSkipsNeteaseLeavesItsBreakerCountAndAsksLrclibWithNoDuration() {
         val down = { _: Lrclib.Query -> throw IOException("down") }
         repeat(2) { chained(213_000, netease = down) }

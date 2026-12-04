@@ -233,7 +233,7 @@ class PlayerLyrics(
                     LyricChain.Outcome.Answered -> result(id, false)
                     is LyricChain.Outcome.Failed -> {
                         log("lyrics $id ${a.track}: ${o.e}")
-                        result(id, true)
+                        if (o.e !is FetchRefused) result(id, true)
                     }
                     else -> {}
                 }
