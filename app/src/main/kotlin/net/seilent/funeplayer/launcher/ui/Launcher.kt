@@ -835,7 +835,7 @@ internal fun LauncherPages(
         override fun cancel(top: Screen?) {
             when (top) {
                 null -> homeState.cancel()
-                Screen.Drawer -> drawerNow?.touch?.cancel()
+                Screen.Drawer -> drawerNow?.touch?.endDrag()
                 is Screen.Settings, is Screen.Music, is Screen.Eq, is Screen.Rescan, is Screen.ArtBrowse, is Screen.ArtPick -> Unit
             }
         }
