@@ -1126,7 +1126,7 @@ internal fun LauncherPages(
     }
     val edges = page.edgeBack && look.gestures
     WarmHome(homes, stack, musicHost.homeKind, musicHost::leaveEntry) {
-        musicHost.warm()
+        musicHost.home()
         fromItem = false
         if (stack.top == null) homeState.leave() else homeState.cut()
     }
