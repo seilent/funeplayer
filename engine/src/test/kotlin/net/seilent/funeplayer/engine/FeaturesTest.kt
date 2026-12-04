@@ -102,11 +102,6 @@ class FeaturesTest {
     @Volatile
     private var chain: (PlayerLyrics.Ask) -> PlayerLyrics.Found = { asked += it; PlayerLyrics.Found.Miss }
 
-    @Volatile
-    private var phoneAnswer: PlayerLyrics.Found = PlayerLyrics.Found.Miss
-
-    private val phoneAsked = CopyOnWriteArrayList<PlayerLyrics.Ask>()
-
     private var choice: SourceChoice? = null
 
     private var second: SecondLyrics? = null
@@ -132,7 +127,7 @@ class FeaturesTest {
         return Features(
             inner, ::read, { storeFails?.let { throw it }; Scrobbles(prefs, dir, http, PAIR, "1", dirSync = {}) }, { Scrobbles.stored(prefs, PAIR) },
             { t, text -> stored[t] = text; true }, { t -> deleted += t; stored.remove(t); true }, { false }, {}, { chain(it) }, breakers,
-            { phoneAsked += it; phoneAnswer }, scrobbles, lyrics, { clock }, { WALL_MS }, log = { lines += it }, facts = facts, choice = choice, second = second,
+            scrobbles, lyrics, { clock }, { WALL_MS }, log = { lines += it }, facts = facts, choice = choice, second = second,
         )
     }
 
@@ -497,33 +492,6 @@ class FeaturesTest {
         idle()
         assertEquals("plain words\n", stored[TRACK])
         assertEquals(listOf(key), unmarked.toList())
-    }
-
-    @Test
-    fun aPhoneLyricsCallAnswersCopyMissOrRefusedWithTheFetchOff() {
-        features.post(8, Call.LyricsFetch(true))
-        idle()
-        phoneAnswer = PlayerLyrics.Found.Copy("[00:01.00]idol line", LyricSources.LRCLIB)
-        features.post(9, Call.PhoneLyrics("Idol", "YOASOBI", 213_000))
-        idle()
-        assertEquals(PlayerLyrics.Ask(0, 213_000, "Idol", "YOASOBI", null), phoneAsked.single())
-        assertEquals(NativeEvent.Done(9, Reply.Lyric("[00:01.00]idol line", LyricSources.LRCLIB)), seen.last())
-        phoneAnswer = PlayerLyrics.Found.Miss
-        features.post(10, Call.PhoneLyrics("Idol", "YOASOBI", 213_000))
-        idle()
-        assertEquals("a miss answers no text", NativeEvent.Done(10, Reply.Lyric(null, null)), seen.last())
-        phoneAnswer = PlayerLyrics.Found.Unavailable
-        features.post(11, Call.PhoneLyrics("Idol", "YOASOBI", 213_000))
-        idle()
-        assertEquals(NativeEvent.Done(11, Reply.Failed(Fault.Busy, "lyrics unavailable")), seen.last())
-        features.post(12, Call.LyricsFetch(false))
-        idle()
-        phoneAsked.clear()
-        features.post(13, Call.PhoneLyrics("Idol", "YOASOBI", 213_000))
-        idle()
-        assertEquals("the fetch off refuses the call", NativeEvent.Done(13, Reply.Failed(Fault.Refused, "online lyrics off")), seen.last())
-        assertTrue(phoneAsked.isEmpty())
-        assertTrue(inner.posted.isEmpty())
     }
 
     @Test

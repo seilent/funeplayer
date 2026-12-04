@@ -60,7 +60,7 @@ class PhotoCreditsTest {
 
     private fun features(): Features = Features(
         Stub(), { _, _ -> Plays(0, false, emptyList()) }, { throw IOException("no scrobbles") }, { ScrobbleView() }, { _, _ -> true },
-        { false }, { false }, {}, { PlayerLyrics.Found.Miss }, LyricBreakers(), { PlayerLyrics.Found.Miss }, stopped(), stopped(), { 0L }, { 0L }, log = { lines += it }, photos = photos,
+        { false }, { false }, {}, { PlayerLyrics.Found.Miss }, LyricBreakers(), stopped(), stopped(), { 0L }, { 0L }, log = { lines += it }, photos = photos,
     )
 
     private fun credits(f: Features, offset: Int, count: Int) = f.query(1, Query.Credits(offset, count)) as Answer.Credits

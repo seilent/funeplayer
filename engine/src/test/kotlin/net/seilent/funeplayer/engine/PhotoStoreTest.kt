@@ -106,7 +106,7 @@ class PhotoStoreTest {
 
     private fun features(p: Photos = photos): Features = Features(
         inner, { _, _ -> Plays(0, false, emptyList()) }, { throw IOException("no scrobbles") }, { ScrobbleView() }, { _, _ -> true },
-        { false }, { false }, {}, { PlayerLyrics.Found.Miss }, LyricBreakers(), { PlayerLyrics.Found.Miss }, stopped(), stopped(), { 0L }, { 0L }, log = { lines += it }, photos = p,
+        { false }, { false }, {}, { PlayerLyrics.Found.Miss }, LyricBreakers(), stopped(), stopped(), { 0L }, { 0L }, log = { lines += it }, photos = p,
     ).also { it.listen { e -> seen += e } }
 
     private fun ask(f: Features): PhotoRef? = (f.query(1, Query.Photo(7)) as Answer.Photo).ref

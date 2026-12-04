@@ -164,7 +164,6 @@ class FuneClient(
     private val _scrobble = MutableStateFlow(ScrobbleView())
     private val _fetch = MutableStateFlow(false)
     private val _lyrics = MutableStateFlow(0L)
-    private val _online = MutableStateFlow(0L)
     private val _sources = MutableStateFlow(emptyList<Pair<String, Boolean>>())
     private val _photoOn = MutableStateFlow(false)
     private val _photoRev = MutableStateFlow(0L)
@@ -729,15 +728,7 @@ class FuneClient(
     }
 
     private inner class ClientFetch : LyricFetch {
-        override val online: StateFlow<Long> = _online.asStateFlow()
-
         override val sources: StateFlow<List<Pair<String, Boolean>>> = _sources.asStateFlow()
-
-        override suspend fun phoneLyrics(title: String, artist: String, durationMs: Long): Pair<String, String>? {
-            val r = call(Call.PhoneLyrics(title, artist, durationMs)) as Reply.Lyric
-            val text = r.text ?: return null
-            return text to checkNotNull(r.source)
-        }
 
         override suspend fun setSource(id: String, on: Boolean) = done(Call.LyricSource(id, on))
 
@@ -929,7 +920,6 @@ class FuneClient(
                     is Item.LyricsState -> {
                         _fetch.value = i.fetch
                         _lyrics.value = i.revision
-                        _online.value = i.online
                         _sources.value = i.sources
                     }
                     is Item.OutputsState -> _outputs.value = i.outputs

@@ -77,7 +77,6 @@ sealed interface Call {
     data class EqExport(val key: String) : Call
     data class EqRename(val key: String, val name: String) : Call
     data class PlaylistRename(val id: Long, val name: String) : Call
-    data class PhoneLyrics(val title: String, val artist: String, val durationMs: Long) : Call
     data class LyricSource(val id: String, val on: Boolean) : Call
     data class LyricMove(val id: String, val by: Int) : Call
     data class ArtBlock(val id: String, val crc: Long, val wrong: Boolean) : Call
@@ -108,7 +107,6 @@ sealed interface Reply {
     data class Text(val value: String?) : Reply
     data class Deleted(val answer: DelAnswer, val kept: Int) : Reply
     data class Renamed(val answer: net.seilent.funekit.api.Renamed) : Reply
-    data class Lyric(val text: String?, val source: String?) : Reply
     data class Number(val value: Int) : Reply
     data class Offers(val id: Long, val offers: List<PickOffer>, val refused: String? = null) : Reply
 }

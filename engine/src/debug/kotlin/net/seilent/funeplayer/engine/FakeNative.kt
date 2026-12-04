@@ -272,7 +272,6 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
             is Call.EqExport -> eq(fake.eq.export(c.key))
             is Call.EqRename -> eq(fake.eq.rename(c.key, c.name))
             is Call.PlaylistRename -> Reply.Renamed(fake.playlists.rename(c.id, c.name))
-            is Call.PhoneLyrics -> Reply.Lyric(null, null)
             is Call.LyricSource, is Call.LyricMove -> Reply.Failed(Fault.Refused, NO_SOURCES)
             is Call.ArtistPhoto -> done { photoState.value = Item.PhotoState(c.on, photoState.value.revision + 1) }
             is Call.Sleep -> Reply.Failed(Fault.Argument, CALL_BYTES)

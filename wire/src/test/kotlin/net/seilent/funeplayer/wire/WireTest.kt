@@ -210,19 +210,6 @@ class WireTest {
     }
 
     @Test
-    fun aPhoneLyricsCallCrossesWithItsKeyAndDuration() {
-        val c = Call.PhoneLyrics("夜に駆ける", "YOASOBI", 0)
-        assertEquals(c, trip<Call>(c, { writeCall(it) }, { readCall() }))
-    }
-
-    @Test
-    fun aLyricReplyCrossesWithItsTextAndSourceOrNone() {
-        for (r in listOf(Reply.Lyric("[00:01.00]夜\n", "lrclib"), Reply.Lyric("plain words", "netease"), Reply.Lyric(null, null))) {
-            assertEquals(r, trip<Reply>(r, { writeReply(it) }, { readReply() }))
-        }
-    }
-
-    @Test
     fun theLyricsItemCarriesItsOnlineCountAndSources() {
         for (i in listOf(Item.LyricsState(true, 4, 1L shl 33), Item.LyricsState(false, 9, 2, listOf("netease" to true, "lrclib" to false)))) {
             assertEquals(i, trip<Item>(i, { writeItem(it) }, { readItem() }))
@@ -488,7 +475,7 @@ class WireTest {
             Call.ListenBrainzToken("token"), Call.SignOut(ScrobbleService.LastFm), Call.LyricsFetch(true), Call.SetDop(true),
             Call.PlayAt(3, 7), Call.PlayNextAt(5, 9), Call.FavoritesAdd(TRACKS[0]), Call.FavoritesRemove(1, 13), Call.FavoritesMove(0, 2, 14),
             Call.ArtistPhoto(false), Call.Sleep(45), Call.Sleep(0), Call.Delete(Kind.Album, 6, 1L shl 32 or 2, 3), Call.Delete(Kind.Song, 7, 4, 1),
-            Call.PlaylistRename(9, "Road Mix"), Call.PlaylistRename(-2, "夜"), Call.PhoneLyrics("Idol", "YOASOBI", 213_000),
+            Call.PlaylistRename(9, "Road Mix"), Call.PlaylistRename(-2, "夜"),
             Call.LyricSource("netease", false), Call.LyricMove("lrclib", 1),
             Call.ArtBlock("fetch name:a 5", 9, false), Call.ArtUnblock("name:a", 5, true), Call.ArtSources(listOf("deezer"), listOf("deezer")),
             Call.ArtKey("k"), Call.ArtClear(null), Call.ArtClear("commons"), Call.ArtBrowse("A", null, 65, "A"), Call.ArtStop(4),
@@ -500,7 +487,7 @@ class WireTest {
             Reply.Failed(Fault.NoCard, "card not available"), Reply.Failed(Fault.NoSpace, "no space"),
             Reply.Text("https://www.last.fm/api/auth/"), Reply.Text(null),
             Reply.Deleted(DelAnswer.Done, 0), Reply.Deleted(DelAnswer.Partly, 2), Reply.Deleted(DelAnswer.NoWrite, 1), Reply.Deleted(DelAnswer.Running, 1),
-            Reply.Lyric("[00:01.00]one", "lrclib"), Reply.Lyric(null, null), Reply.Number(3),
+            Reply.Number(3),
         ) + Renamed.entries.map { Reply.Renamed(it) } + EQ_REPLIES + OFFERS
         val ART_SOURCES = listOf(ArtSource("deezer", "deezer", true), ArtSource("fanarttv", "fanart.tv", true, false), ArtSource("commons", "commons", false, true))
         val ITEMS = listOf(

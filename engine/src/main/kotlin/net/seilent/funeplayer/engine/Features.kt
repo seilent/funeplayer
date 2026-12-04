@@ -42,7 +42,6 @@ class Features(
     private val keepFetch: (Boolean) -> Unit,
     chain: (PlayerLyrics.Ask) -> PlayerLyrics.Found,
     private val breakers: LyricBreakers,
-    private val phoneChain: (PlayerLyrics.Ask) -> PlayerLyrics.Found,
     private val scrobbleExec: ScheduledExecutorService,
     private val lyricsExec: ScheduledExecutorService,
     private val now: () -> Long,
@@ -120,7 +119,6 @@ class Features(
             is Call.ScrobbleOn, Call.LastFmStart, Call.LastFmFinish, is Call.ListenBrainzToken, is Call.SignOut ->
                 if (!onScrobbles { answer(id, { scrobble(call) }) { scrobbleItem() } }) refuse(id)
             is Call.LyricsFetch -> if (!onLyrics { answer(id, { fetch(call.on) }) { lyricsItem() } }) refuse(id)
-            is Call.PhoneLyrics -> if (!onLyrics { phone(id, call) }) refuse(id)
             is Call.LyricSource, is Call.LyricMove -> if (!onLyrics { answer(id, { source(call) }) { lyricsItem() } }) refuse(id)
             is Call.ArtistPhoto -> answer(id, { photoSwitch(call.on) }) { photoItem() }
             is Call.ArtBlock, is Call.ArtUnblock, is Call.ArtSources, is Call.ArtKey, is Call.ArtClear, is Call.ArtBrowse, is Call.ArtStop, is Call.ArtPick,
@@ -414,19 +412,6 @@ class Features(
         }
     }
 
-    private fun phone(id: Long, c: Call.PhoneLyrics) {
-        val r = if (!lyrics.fetch) {
-            Reply.Failed(Fault.Refused, FETCH_OFF)
-        } else {
-            when (val f = phoneChain(PlayerLyrics.Ask(0, c.durationMs, c.title, c.artist, null))) {
-                is PlayerLyrics.Found.Copy -> Reply.Lyric(f.text, f.source)
-                PlayerLyrics.Found.Miss -> Reply.Lyric(null, null)
-                PlayerLyrics.Found.Unavailable -> Reply.Failed(Fault.Busy, UNAVAILABLE)
-            }
-        }
-        synchronized(lock) { sink(NativeEvent.Done(id, r)) }
-    }
-
     private fun source(c: Call): Reply {
         val s = choice ?: return Reply.Failed(Fault.Refused, NO_SOURCES)
         when (c) {
@@ -618,8 +603,6 @@ class Features(
         const val CARD_TIER = 2
         const val CARD_HEX = 3
         const val AHEAD = 5
-        const val FETCH_OFF = "online lyrics off"
-        const val UNAVAILABLE = "lyrics unavailable"
         const val NO_SOURCES = "no second source"
     }
 }

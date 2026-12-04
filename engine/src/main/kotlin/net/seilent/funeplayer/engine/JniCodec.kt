@@ -681,12 +681,6 @@ object JniCodec {
                 long(c.id)
                 text(c.name)
             }
-            is Call.PhoneLyrics -> {
-                int(66)
-                text(c.title)
-                text(c.artist)
-                long(c.durationMs)
-            }
             is Call.LyricSource -> {
                 int(67)
                 text(c.id)
@@ -891,7 +885,6 @@ object JniCodec {
         63 -> Call.EqExport(text())
         64 -> Call.EqRename(text(), text())
         65 -> Call.PlaylistRename(long(), text())
-        66 -> Call.PhoneLyrics(text(), text(), long())
         67 -> Call.LyricSource(text(), flag())
         68 -> Call.LyricMove(text(), int())
         69 -> Call.ArtBlock(text(), long(), flag())
@@ -944,11 +937,6 @@ object JniCodec {
                 int(9)
                 int(r.answer.ordinal)
             }
-            is Reply.Lyric -> {
-                int(10)
-                nullableText(r.text)
-                nullableText(r.source)
-            }
             is Reply.Number -> {
                 int(11)
                 int(r.value)
@@ -982,7 +970,6 @@ object JniCodec {
         7 -> Reply.Text(nullableText())
         8 -> Reply.Deleted(DelAnswer.entries[int()], int())
         9 -> Reply.Renamed(Renamed.entries[int()])
-        10 -> Reply.Lyric(nullableText(), nullableText())
         11 -> Reply.Number(int())
         12 -> Reply.Offers(long(), List(int()) { PickOffer(text(), text(), text(), int(), int(), nullable { window() }, nullable { int() }) }, nullableText())
         else -> throw IllegalArgumentException("reply $tag")

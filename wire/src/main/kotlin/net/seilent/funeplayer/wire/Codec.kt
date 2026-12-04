@@ -696,12 +696,6 @@ fun Parcel.writeCall(c: Call) {
             writeLong(c.id)
             writeString(c.name)
         }
-        is Call.PhoneLyrics -> {
-            writeInt(66)
-            writeString(c.title)
-            writeString(c.artist)
-            writeLong(c.durationMs)
-        }
         is Call.LyricSource -> {
             writeInt(67)
             writeString(c.id)
@@ -883,7 +877,6 @@ fun Parcel.readCall(): Call = when (val tag = readInt()) {
     63 -> Call.EqExport(text())
     64 -> Call.EqRename(text(), text())
     65 -> Call.PlaylistRename(readLong(), text())
-    66 -> Call.PhoneLyrics(text(), text(), readLong())
     67 -> Call.LyricSource(text(), readFlag())
     68 -> Call.LyricMove(text(), readInt())
     69 -> Call.ArtBlock(text(), readLong(), readFlag())
@@ -945,11 +938,6 @@ fun Parcel.writeReply(r: Reply) {
             writeInt(9)
             writeInt(r.answer.ordinal)
         }
-        is Reply.Lyric -> {
-            writeInt(10)
-            writeString(r.text)
-            writeString(r.source)
-        }
         is Reply.Number -> {
             writeInt(11)
             writeInt(r.value)
@@ -975,7 +963,6 @@ fun Parcel.readReply(): Reply = when (val tag = readInt()) {
     7 -> Reply.Text(readString())
     8 -> Reply.Deleted(DelAnswer.entries[readInt()], readInt())
     9 -> Reply.Renamed(Renamed.entries[readInt()])
-    10 -> Reply.Lyric(readString(), readString())
     11 -> Reply.Number(readInt())
     12 -> Reply.Offers(readLong(), List(readInt()) { readPickOffer() }, readString())
     else -> throw IllegalArgumentException("reply $tag")

@@ -17,7 +17,6 @@ import net.seilent.funekit.artist.FileStore
 import net.seilent.funekit.artist.Http
 import net.seilent.funekit.artist.Lrclib
 import net.seilent.funekit.artist.LyricSources
-import net.seilent.funekit.artist.MemoryStore
 import net.seilent.funekit.artist.UrlHttp
 import net.seilent.funeplayer.artist.PlayerHost
 import net.seilent.funeplayer.wire.Wire
@@ -115,11 +114,6 @@ object Engines {
             { prefs.edit().putBoolean(FETCH, it).commit() },
             { PlayerLyrics.ask(it, sources(), { q -> lrclib.get(q) }, netease?.let { n -> { q: Lrclib.Query -> n.get(q, files) } }, breakers::open, breakers::result, log) },
             breakers,
-            { a ->
-                MemoryStore().let { s ->
-                    PlayerLyrics.ask(a, sources(), { q -> lrclib.get(q, s) }, netease?.let { n -> { q: Lrclib.Query -> n.get(q, s) } }, breakers::open, breakers::result, log)
-                }
-            },
             stopping("fp-scrobble"), lyricsExec, { SystemClock.uptimeMillis() }, { System.currentTimeMillis() }, log, jni,
             { photoPrefs.getBoolean(ARTIST_PHOTO, true) }, { photoPrefs.edit().putBoolean(ARTIST_PHOTO, it).apply() }, photos, choice, netease,
         )

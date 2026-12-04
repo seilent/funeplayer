@@ -430,7 +430,7 @@ class JniCodecTest {
             Call.EqFilterSet(0, EqPart.Type, 3), Call.EqAdd(EqFilter(EqFilterType.HighShelf, 8_000_000, -15, 70), true), Call.EqRemove(), Call.EqSave(true),
             Call.EqReset(), Call.EqDelete("夜"), Call.EqImport("Room One GraphicEQ.txt", "GraphicEQ: 20 0; 1000 -3", true),
             Call.EqUpdate("夜", true), Call.EqUpdate("Room One"), Call.EqExport("夜"), Call.EqRename("夜", "Room One"),
-            Call.PlaylistRename(9, "夜"), Call.PhoneLyrics("Idol", "YOASOBI", 213_000),
+            Call.PlaylistRename(9, "夜"),
             Call.LyricSource("netease", false), Call.LyricMove("lrclib", 1),
             Call.ArtistPhoto(true),
             Call.Sleep(45),
@@ -453,7 +453,7 @@ class JniCodecTest {
             Reply.Eq(EqAnswer.Done, "夜 ParametricEQ.txt", emptyList(), "Preamp: 0.0 dB\nFilter 1: OFF\n"),
             Reply.Text("https://www.last.fm/api/auth/"), Reply.Text(null),
             Reply.Deleted(DelAnswer.Done, 0), Reply.Deleted(DelAnswer.Partly, 2), Reply.Deleted(DelAnswer.NoWrite, 1), Reply.Deleted(DelAnswer.Running, 1),
-            Reply.Lyric("[00:01.00]夜", "lrclib"), Reply.Lyric(null, null), Reply.Number(4),
+            Reply.Number(4),
             Reply.Offers(6, listOf(PickOffer("full", "deezer", "宇多田", 1000, 1000, PickWindow(0, 0, 1000, 1000), 410), PickOffer("artist", "artist photo", "A", 360, 640, null, null))),
             Reply.Offers(7, emptyList(), "too small"),
         ) + Renamed.entries.map { Reply.Renamed(it) }

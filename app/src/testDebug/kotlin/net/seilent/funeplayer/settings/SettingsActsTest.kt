@@ -426,11 +426,7 @@ class SettingsActsTest {
     fun aSourceRowMovesAndSwitchesByWord() {
         val asked = mutableListOf<String>()
         val fetch = object : LyricFetch {
-            override val online: StateFlow<Long> = MutableStateFlow(0L)
-
             override val sources: StateFlow<List<Pair<String, Boolean>>> = MutableStateFlow(emptyList())
-
-            override suspend fun phoneLyrics(title: String, artist: String, durationMs: Long): Pair<String, String>? = null
 
             override suspend fun setSource(id: String, on: Boolean) {
                 asked += "$id $on"
