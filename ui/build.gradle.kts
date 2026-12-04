@@ -44,6 +44,8 @@ funekitSyntax {
     optional.set(listOf("app/src/main/kotlin/net/seilent/funeplayer/SaverDream.kt"))
     literals.set(layout.projectDirectory.file("literals.txt"))
     fallbacks.set(layout.projectDirectory.file("fallbacks.txt"))
+    cites.set(layout.projectDirectory.file("CITES"))
+    source.set(repoDir.dir("kit/tokens/funeos"))
 }
 
 dependencies {
