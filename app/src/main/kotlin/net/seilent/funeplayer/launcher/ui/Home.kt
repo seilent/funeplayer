@@ -54,10 +54,10 @@ private fun asciiLower(n: String): String = buildString { for (c in n) append(if
 
 fun appsSubMax64(s: Scale): Int = pen64(Tok.canvasW, s.stdPpu) - pen64(Tok.homeTextX + Tok.homeSubtitleX, s.stdPpu)
 
-fun homeSub(apps: String, lists: Int = 0): (HomeEntry) -> String = {
+fun homeSub(apps: String, lists: Int? = 0): (HomeEntry) -> String = {
     when (it) {
         HomeKey.Apps -> apps
-        HomeKey.Playlists -> playlistsSub(lists, HomeKey.Playlists)
+        HomeKey.Playlists -> lists?.let { n -> playlistsSub(n, HomeKey.Playlists) } ?: ""
         else -> it.sub
     }
 }

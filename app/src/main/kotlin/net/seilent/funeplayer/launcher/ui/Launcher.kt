@@ -690,7 +690,7 @@ internal fun LauncherPages(
     val sub = remember(appRows, home, density, fonts) {
         appRows?.let { appsSub(appsNames(it, context.packageName), appsSubMax64(home), subWidth64(m, fonts, home, density)) } ?: ""
     }
-    val listsN by produceState(0, musicSource) {
+    val listsN by produceState<Int?>(null, musicSource) {
         val src = musicSource ?: return@produceState
         combine(src.playlists.revision, src.library.generation) { r, g -> r to g }.collectLatest {
             try {
