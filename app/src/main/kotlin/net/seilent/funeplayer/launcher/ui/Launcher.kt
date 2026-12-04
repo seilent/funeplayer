@@ -360,7 +360,7 @@ fun clockText(ms: Long, clock: Clock): String {
 internal fun plugged(i: Intent?): Int = i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
 
 internal fun saverGate(look: Look, plugged: Int, offAfterMs: Long): SaverGate =
-    SaverGate(look.saver, plugged, offAfterMs, KeepOn(look.keepCharge, look.keepPlaying), look.saverBlur)
+    SaverGate(look.saver, plugged, offAfterMs, KeepOn(look.keepCharge, look.keepPlaying), look.saverBlur, look.saverLyrics)
 
 internal fun offAfter(c: Context): Long {
     val v = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 0)
