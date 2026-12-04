@@ -31,10 +31,17 @@ private data class Want(val photos: Photos, val ask: Photos.Ask, val w: Int, val
 
 private class Drawn(val ref: PhotoRef, val w: Int, val h: Int, val picture: NpPicture)
 
-class ArtistPhoto(val picture: StateFlow<NpPicture?>, private val shown: () -> PhotoRef?, private val asked: () -> Photos.Ask? = { null }) {
+class ArtistPhoto(
+    val picture: StateFlow<NpPicture?>,
+    private val shown: () -> PhotoRef?,
+    private val asked: () -> Photos.Ask? = { null },
+    private val drawn: (NpPicture) -> Boolean = { true },
+) {
     fun ref(): PhotoRef? = shown()
 
     fun ask(): Photos.Ask? = asked()
+
+    fun current(p: NpPicture): Boolean = drawn(p)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,6 +54,8 @@ fun artistBackdrop(
 ): ArtistPhoto {
     var last: Want? = null
     var shown: Drawn? = null
+    var read: PhotoRef? = null
+    var prev: Drawn? = null
 
     fun want(i: BackdropInputs, photos: Photos, s: PlayerState, on: Boolean, revision: Long): Want? {
         if (!on) {
@@ -61,10 +70,12 @@ fun artistBackdrop(
     suspend fun picture(w: Want?): NpPicture? {
         if (w == null) {
             shown = null
+            read = null
             return null
         }
         try {
             val ref = w.photos.ref(w.ask)
+            read = ref
             if (ref == null) {
                 shown = null
                 return null
@@ -82,7 +93,10 @@ fun artistBackdrop(
                 shown = null
                 return null
             }
-            return NpPicture(bmp.asImageBitmap()).also { shown = Drawn(ref, w.w, w.h, it) }
+            return NpPicture(bmp.asImageBitmap()).also {
+                prev = shown?.takeIf { d -> d.ref.id == ref.id && d.ref.crc == ref.crc }
+                shown = Drawn(ref, w.w, w.h, it)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -102,5 +116,10 @@ fun artistBackdrop(
         }
     }.flowWithLifecycle(lifecycle, Lifecycle.State.STARTED).distinctUntilChanged().mapLatest { picture(it) }
         .stateIn(scope, SharingStarted.Eagerly, null)
-    return ArtistPhoto(shownPicture, { shown?.ref }) { last?.ask }
+    fun drawnAs(d: Drawn?, p: NpPicture, r: PhotoRef): Boolean = d != null && d.picture === p && d.ref.id == r.id && d.ref.crc == r.crc
+
+    return ArtistPhoto(shownPicture, { shown?.ref }, { last?.ask }) { p ->
+        val r = read
+        r != null && (drawnAs(shown, p, r) || drawnAs(prev, p, r))
+    }
 }

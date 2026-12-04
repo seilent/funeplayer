@@ -205,7 +205,7 @@ class SaverDream : DreamService() {
             return
         }
         FuneTheme(s) {
-            SaverScreen(feeds, Accent.color(look.accentHue, look.accentOff), look.accentOff, look.saverBlur, look.saverLyrics, { null }, window, now, ::dreamLog)
+            SaverScreen(feeds, Accent.color(look.accentHue, look.accentOff), look.accentOff, look.saverBlur, look.saverLyrics, { null }, window, now, ::dreamLog) { _, p -> artist.current(p) }
         }
     }
 }
