@@ -118,11 +118,18 @@ class MainActivity : ComponentActivity() {
     private fun watchScreen() {
         val r = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_DREAMING_STARTED) {
+                    land()
+                    return
+                }
                 idle.screen(intent.action == Intent.ACTION_SCREEN_ON, SystemClock.uptimeMillis())
                 if (intent.action == Intent.ACTION_SCREEN_OFF) land()
             }
         }
-        val f = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+        val f = IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_DREAMING_STARTED)
+        }
         ContextCompat.registerReceiver(this, r, f, ContextCompat.RECEIVER_NOT_EXPORTED)
         screens = r
         idle.screen(getSystemService(PowerManager::class.java).isInteractive, SystemClock.uptimeMillis())
