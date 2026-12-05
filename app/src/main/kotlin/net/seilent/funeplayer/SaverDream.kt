@@ -1,6 +1,7 @@
 package net.seilent.funeplayer
 
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.service.dreams.DreamService
 import android.util.Log
@@ -99,9 +100,14 @@ class SaverDream : DreamService() {
     private var since = 0L
     private var linked = false
     private var shown by mutableStateOf(false)
+    private var dreaming = false
+    private var done = false
+    @Suppress("DEPRECATION")
+    private val lock by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "funeplayer:dream").apply { setReferenceCounted(false) } }
 
     override fun onCreate() {
         super.onCreate()
+        isScreenBright = false
         life.created()
     }
 
@@ -110,7 +116,6 @@ class SaverDream : DreamService() {
         isInteractive = false
         Platform.edgeToEdge(window)
         isFullscreen = true
-        isScreenBright = true
         Platform.systemBars(window, false)
         life.attached(window.decorView)
         since = now()
@@ -132,39 +137,57 @@ class SaverDream : DreamService() {
     override fun onDreamingStarted() {
         super.onDreamingStarted()
         life.dreaming()
+        dreaming = true
+        bright()
     }
 
     override fun onDreamingStopped() {
         dreamLog(if (linked) "dream: stopped" else "dream: stopped, no link after ${now() - since} ms")
+        dreaming = false
+        lock.release()
         life.stopped()
         super.onDreamingStopped()
     }
 
     override fun onDetachedFromWindow() {
+        lock.release()
         life.ended()
         super.onDetachedFromWindow()
     }
 
     override fun onDestroy() {
+        lock.release()
         life.ended()
         super.onDestroy()
     }
 
     private fun answered(play: Play) {
+        if (done) return
         val first = !linked
         linked = true
         when {
             play == Play.Playing && !shown -> {
                 shown = true
                 dreamLog("dream: shown ${now() - since} ms")
+                bright()
             }
             play == Play.Playing -> Unit
             first -> {
                 dreamLog("dream: nothing playing")
-                finish()
+                end()
             }
-            else -> finish()
+            else -> end()
         }
+    }
+
+    private fun bright() {
+        if (shown && dreaming && !done) lock.acquire()
+    }
+
+    private fun end() {
+        done = true
+        lock.release()
+        finish()
     }
 
     @Composable
