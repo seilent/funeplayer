@@ -219,6 +219,32 @@ const char* resume_word(w::ResumeMode m)
     return "position";
 }
 
+const char* output_word(w::Output o)
+{
+    switch (o) {
+    case w::Output::System:
+        return "android";
+    case w::Output::BitPerfect:
+        return "bit perfect";
+    case w::Output::Usb:
+        return "usb direct";
+    }
+    return "android";
+}
+
+void log_output(w::Output from, w::Output to, const char* cause)
+{
+    fd::log_info("funeplayer: output %s to %s, %s\n", output_word(from), output_word(to), cause);
+}
+
+std::string addr_tail(const std::string& a)
+{
+    size_t last = a.rfind(':');
+    size_t cut = last == std::string::npos || last == 0 ? std::string::npos : a.rfind(':', last - 1);
+    std::string tail = cut == std::string::npos ? std::string() : a.substr(cut + 1);
+    return tail.size() == 5 && tail[2] == ':' ? tail : std::string("none");
+}
+
 bool pass_event(const w::Out& m)
 {
     return m.tag == w::Out::Evented && (m.event.tag == w::Event::Started || m.event.tag == w::Event::Ended ||
@@ -1381,8 +1407,10 @@ void Core::on_fact(const Fact& f)
         outs_ = f.outs;
         if (!facts_) {
             facts_ = true;
-            if (sound_.output == w::Output::Usb && dacs_.empty())
+            if (sound_.output == w::Output::Usb && dacs_.empty()) {
+                log_output(sound_.output, w::Output::System, "start");
                 flip(w::Output::System, false);
+            }
             if (back_)
                 arm_back();
             prioritize("", false);
@@ -1472,6 +1500,7 @@ void Core::prioritize(const std::string& take, bool outputs)
     bool bt = bt_wins() && (bt_out_ >= 0 || !dacs_.empty());
     bool moved = aim_stream(bt ? outs_.bt_id : -1);
     if (outputs && !usb && sound_.output == w::Output::Usb && !granted_.empty()) {
+        log_output(sound_.output, w::Output::System, "rule");
         flip(w::Output::System, false);
         return;
     }
@@ -1504,6 +1533,7 @@ void Core::enter_usb(const std::string& name, bool plug)
         session_.pause();
         refeed_ = true;
     }
+    log_output(sound_.output, w::Output::Usb, plug ? "take" : "rule");
     flip(w::Output::Usb, false);
     if (playing)
         resume();
@@ -1526,10 +1556,14 @@ bool Core::aim_stream(int32_t id)
 {
     if (id == bt_out_)
         return false;
+    std::string was = bt_out_addr_;
     bt_out_ = id;
     bt_out_addr_ = id >= 0 ? outs_.bt_addr : std::string();
     if (id < 0) {
         volume_.end_stream();
+        auto kept = bt_levels_.find(was);
+        fd::log_info("funeplayer: bt stream -1 addr %s level %d\n", addr_tail(was).c_str(),
+                     kept != bt_levels_.end() ? kept->second : kUnityIndex);
     } else {
         auto it = bt_levels_.find(bt_out_addr_);
         int level = it != bt_levels_.end() ? it->second : kUnityIndex;
@@ -1540,6 +1574,7 @@ bool Core::aim_stream(int32_t id)
         bt_levels_[bt_out_addr_] = level;
         gate_.end_check();
         check_name_.clear();
+        fd::log_info("funeplayer: bt stream %d addr %s level %d\n", int(id), addr_tail(bt_out_addr_).c_str(), level);
     }
     place();
     return true;
@@ -1587,6 +1622,7 @@ void Core::unplugged(const Dac& d, int level)
     no_output_ = false;
     if (level >= 0)
         gate_.cap_next(volume_percent(level));
+    log_output(sound_.output, w::Output::System, "unplug");
     flip(w::Output::System, false);
 }
 
