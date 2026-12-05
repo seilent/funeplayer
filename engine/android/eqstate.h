@@ -68,6 +68,10 @@ struct EqSlot {
     std::string key = kEqOff;
     EqCurve custom;
     std::string origin;
+    bool operator==(const EqSlot& o) const
+    {
+        return on == o.on && key == o.key && custom == o.custom && origin == o.origin;
+    }
 };
 
 struct EqReply {
@@ -114,6 +118,8 @@ public:
     EqResult delete_preset(const std::string& key, int64_t now);
     EqResult update_preset(int s, const std::string& name, int64_t now);
     EqResult rename_preset(const std::string& key, const std::string& name, int64_t now);
+    void mark(int s, int64_t id);
+    EqResult restore(int s, int64_t id, int64_t now);
     EqResult export_text(const std::string& key) const;
     bool import(int64_t id, int s, const std::string& name, const std::string& text, int64_t now, EqResult& r);
     bool set_output(uint32_t cap, bool dop_now, int dsd, int trim);
@@ -133,6 +139,11 @@ private:
     struct Undo {
         std::array<EqSlot, kEqStages> slots;
         std::vector<Preset> presets;
+    };
+
+    struct Mark {
+        int64_t id = 0;
+        EqSlot slot;
     };
 
     struct Want {
@@ -183,6 +194,7 @@ private:
 
     EqStoreConfig c_;
     std::array<EqSlot, kEqStages> slots_;
+    std::array<Mark, kEqStages> marks_;
     std::vector<Preset> presets_;
     EqLevels levels_;
     bool wanted_on_[kEqStages] = {false, false};

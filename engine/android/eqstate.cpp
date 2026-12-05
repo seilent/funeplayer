@@ -644,6 +644,21 @@ EqResult EqStore::rename_preset(const std::string& key, const std::string& name,
     return r;
 }
 
+void EqStore::mark(int s, int64_t id) { marks_[size_t(s)] = {id, slots_[size_t(s)]}; }
+
+EqResult EqStore::restore(int s, int64_t id, int64_t now)
+{
+    const Mark& m = marks_[size_t(s)];
+    if (id == 0 || id != m.id)
+        return answer(EqAnswer::Refused);
+    EqSlot& t = slots_[size_t(s)];
+    if (t == m.slot)
+        return {};
+    t = m.slot;
+    changed(now);
+    return {};
+}
+
 EqResult EqStore::export_text(const std::string& key) const
 {
     const Preset* p = find(key);

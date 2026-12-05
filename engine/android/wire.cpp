@@ -670,7 +670,7 @@ bool get(Reader& in, Call& c)
                  (t >= int32_t(Call::SetOffset) && t <= int32_t(Call::StepVolume)) ||
                  (t >= int32_t(Call::SetDop) && t <= int32_t(Call::EqImport)) || t == int32_t(Call::SetPlay) ||
                  (t >= int32_t(Call::Delete) && t <= int32_t(Call::PlaylistRename)) ||
-                 (t >= int32_t(Call::Request) && t <= int32_t(Call::Veto));
+                 (t >= int32_t(Call::Request) && t <= int32_t(Call::EqRestore));
     if (!known)
         in.fail();
     c.tag = in.ok() ? Call::Tag(t) : Call::Toggle;
@@ -819,6 +819,11 @@ bool get(Reader& in, Call& c)
     case Call::Commit:
     case Call::Veto:
         c.id = in.i64();
+        break;
+    case Call::EqMark:
+    case Call::EqRestore:
+        c.id = in.i64();
+        c.correction = in.flag();
         break;
     case Call::EqRemove:
     case Call::EqSave:

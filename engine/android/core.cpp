@@ -187,6 +187,8 @@ bool resolves_library(w::Call::Tag t)
     case w::Call::PlaylistRename:
     case w::Call::Commit:
     case w::Call::Veto:
+    case w::Call::EqMark:
+    case w::Call::EqRestore:
         return false;
     }
     return false;
@@ -3377,6 +3379,11 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         return eq_reply(eq_.export_text(c.key));
     case w::Call::EqRename:
         return eq_reply(eq_.rename_preset(c.key, c.name, now_ms()));
+    case w::Call::EqMark:
+        eq_.mark(stage_of(c), c.id);
+        return w::Reply::done();
+    case w::Call::EqRestore:
+        return eq_reply(eq_.restore(stage_of(c), c.id, now_ms()));
     case w::Call::PlaylistRename:
         return shelf_.rename_list(c.id, c.name);
     case w::Call::SetOffset:

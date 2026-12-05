@@ -276,7 +276,8 @@ struct Call {
         ToggleFavorite, CreatePlaylist, PlaylistAdd, PlaylistRemove, PlaylistMove, DeletePlaylist, Update, SetVolume,
         SetOffset = 32, SetVolumePercent, StepVolume, SetDop = 41, PlayAt, PlayNextAt, FavoritesAdd, FavoritesRemove,
         FavoritesMove, EqOn, EqPick, EqPreamp, EqFilterSet, EqAdd, EqRemove, EqSave, EqReset, EqDelete, EqImport,
-        SetPlay = 59, Delete, Rebuild, EqUpdate, EqExport, EqRename, PlaylistRename, Request = 80, Commit, Veto
+        SetPlay = 59, Delete, Rebuild, EqUpdate, EqExport, EqRename, PlaylistRename, Request = 80, Commit, Veto, EqMark,
+        EqRestore
     } tag = Toggle;
     std::vector<int64_t> ids;
     bool listed = false;
