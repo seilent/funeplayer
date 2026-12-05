@@ -10,13 +10,18 @@ import net.seilent.funekit.kit.Ink
 import net.seilent.funekit.kit.home.HomeEntry
 import net.seilent.funekit.kit.pen64
 import net.seilent.funekit.kit.roleStyle
+import net.seilent.funekit.kit.cased
 import net.seilent.funekit.kit.textWidth
+import net.seilent.funekit.screens.music.overlay.NAME_NOT_ALLOWED
+import net.seilent.funekit.screens.music.overlay.NAME_TAKEN
+import net.seilent.funeplayer.launcher.AppHome
 import net.seilent.funeplayer.launcher.AppRow
 import net.seilent.funekit.screens.host.playlistsSub
 
 private const val NEWEST = 3
 
 const val NO_APPS = "no apps"
+const val NAME_TOO_LONG = "name too long"
 
 enum class HomeKey(override val word: String, override val sub: String) : HomeEntry {
     Music("music", "albums artists playlists songs genres"),
@@ -35,6 +40,32 @@ fun homeKeys(safe: Boolean, cover: Boolean = false): List<HomeKey> = when {
     else -> listOf(HomeKey.Music, HomeKey.Playlists, HomeKey.History, HomeKey.Apps, HomeKey.Settings) + if (safe) listOf(HomeKey.Retry) else emptyList()
 }
 
+fun homeList(keys: List<HomeKey>, apps: List<AppHome>, log: (String) -> Unit): List<HomeEntry> {
+    val seen = keys.map { cased(it.word, Roles.homeItem) }.toMutableSet()
+    val out = ArrayList<HomeEntry>(keys.filter { it != HomeKey.Retry })
+    for (a in apps) if (seen.add(cased(a.word, Roles.homeItem))) out += a else log("home entry: ${a.app.key} word taken")
+    if (HomeKey.Retry in keys) out += HomeKey.Retry
+    return out
+}
+
+fun homeRefusal(text: String, others: List<String>, fits: (String) -> Boolean): String? {
+    val form = cased(text, Roles.homeItem)
+    val taken = HomeKey.entries.any { cased(it.word, Roles.homeItem) == form } || others.any { cased(it, Roles.homeItem) == form }
+    return when {
+        text.isEmpty() -> NAME_NOT_ALLOWED
+        taken -> NAME_TAKEN
+        !fits(text) -> NAME_TOO_LONG
+        else -> null
+    }
+}
+
+fun homeItemMax64(s: Scale): Int = pen64(Tok.canvasW, s.stdPpu) - pen64(Tok.homeTextX, s.stdPpu)
+
+fun itemWidth64(fonts: FontFamily.Resolver, s: Scale, density: Density): (String) -> Int {
+    val w = textWidth(Roles.homeItem, roleStyle(Roles.homeItem, s, density, Ink.white, ppu = s.stdPpu), fonts, density, null, s.board.fontHanMinPx)
+    return { pen64(w(it)) }
+}
+
 fun appsSub(names: List<String>, max64: Int, width64: (String) -> Int): String {
     var out = ""
     for (n in names.take(NEWEST)) {
@@ -46,6 +77,16 @@ fun appsSub(names: List<String>, max64: Int, width64: (String) -> Int): String {
     return out.ifEmpty { NO_APPS }
 }
 
+fun subWords(name: String, max64: Int, width64: (String) -> Int): String {
+    var out = ""
+    for (w in name.split(' ').filter { it.isNotEmpty() }) {
+        val more = if (out.isEmpty()) w else "$out $w"
+        if (width64(more) > max64) break
+        out = more
+    }
+    return out
+}
+
 fun appsNames(rows: List<AppRow>, self: String): List<String> =
     rows.filter { it.app.pkg != self }.distinctBy { it.app.user to it.app.pkg }.sortedByDescending { it.app.installed }
         .map { it.app.name }.distinctBy { asciiLower(it) }
@@ -54,10 +95,11 @@ private fun asciiLower(n: String): String = buildString { for (c in n) append(if
 
 fun appsSubMax64(s: Scale): Int = pen64(Tok.canvasW, s.stdPpu) - pen64(Tok.homeTextX + Tok.homeSubtitleX, s.stdPpu)
 
-fun homeSub(apps: String, lists: Int? = 0): (HomeEntry) -> String = {
+fun homeSub(apps: String, lists: Int? = 0, fit: (String) -> String = { it }): (HomeEntry) -> String = {
     when (it) {
         HomeKey.Apps -> apps
         HomeKey.Playlists -> lists?.let { n -> playlistsSub(n, HomeKey.Playlists) } ?: ""
+        is AppHome -> fit(it.sub)
         else -> it.sub
     }
 }

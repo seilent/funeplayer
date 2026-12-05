@@ -4,15 +4,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import net.seilent.funekit.core.Section
+import net.seilent.funekit.kit.home.HomeEntry
 
 const val APP_NAME = "appName."
 const val APP_ICON = "appIcon."
 const val APP_HIDDEN = "appHidden."
 const val APP_ON = "on"
 const val PIN_TOP = "pinTop"
+const val HOME_TEXT = "homeText."
+const val HOME_ENTRIES = "homeEntries"
 
-val APP_KEYED = listOf(APP_NAME, APP_ICON, APP_HIDDEN)
-val APP_LISTS = listOf(PIN_TOP)
+val APP_KEYED = listOf(APP_NAME, APP_ICON, APP_HIDDEN, HOME_TEXT)
+val APP_LISTS = listOf(PIN_TOP, HOME_ENTRIES)
 
 fun appKey(user: Long, pkg: String, cls: String): String = "$user.$pkg/$cls"
 
@@ -22,17 +25,23 @@ fun appList(value: String?): List<String> = value?.split(' ')?.filter { it.isNot
 
 fun appText(l: List<String>): String? = l.joinToString(" ").ifEmpty { null }
 
+fun appHomes(values: Map<String, String>): List<Pair<String, String>> = appList(values[HOME_ENTRIES]).mapNotNull { k -> values[HOME_TEXT + k]?.let { k to it } }
+
 data class AppEntry(val pkg: String, val cls: String, val user: Long, val label: String, val version: Long, val updated: Long, val installed: Long = 0, val name: String = label, val icon: Long = 0) {
     val key: String get() = appKey(user, pkg, cls)
 }
 
 data class AppRow(val app: AppEntry, val letter: Int)
 
-data class AppList(val rows: List<AppRow>, val top: List<AppRow>, val hidden: List<AppEntry>)
+data class AppHome(val app: AppEntry, override val word: String) : HomeEntry {
+    override val sub: String get() = app.name
+}
+
+data class AppList(val rows: List<AppRow>, val top: List<AppRow>, val hidden: List<AppEntry>, val home: List<AppHome>)
 
 class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, private var marks: Map<String, String> = emptyMap()) {
     private var apps: List<AppEntry> = emptyList()
-    private val state = MutableStateFlow(AppList(emptyList(), emptyList(), emptyList()))
+    private val state = MutableStateFlow(AppList(emptyList(), emptyList(), emptyList(), emptyList()))
     val list: StateFlow<AppList> = state.asStateFlow()
 
     fun shown(m: Map<String, String> = marks): List<AppEntry> = apps.map { shown(it, m) }
@@ -70,7 +79,8 @@ class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, 
         val (hidden, listed) = shown().partition { marks[APP_HIDDEN + it.key] == APP_ON }
         val rows = sorted(listed)
         val by = rows.associateBy { it.app.key }
-        state.value = AppList(rows, appList(marks[PIN_TOP]).mapNotNull { by[it] }, sorted(hidden).map { it.app })
+        val home = appHomes(marks).mapNotNull { (k, t) -> by[k]?.let { AppHome(it.app, t) } }
+        state.value = AppList(rows, appList(marks[PIN_TOP]).mapNotNull { by[it] }, sorted(hidden).map { it.app }, home)
     }
 
     companion object {

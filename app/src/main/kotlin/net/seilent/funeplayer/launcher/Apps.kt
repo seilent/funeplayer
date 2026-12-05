@@ -157,6 +157,36 @@ class Apps internal constructor(private val context: Context, private val handle
         prefs.write(mapOf(APP_HIDDEN + key to null))
     }
 
+    fun homes(): List<Pair<String, String>> = appHomes(prefs.values.value)
+
+    fun hasHome(app: AppEntry): Boolean = app.key in appList(prefs.values.value[HOME_ENTRIES])
+
+    fun addHome(app: AppEntry, text: String) {
+        prefs.update { v ->
+            val l = appList(v[HOME_ENTRIES])
+            mapOf(HOME_TEXT + app.key to text, HOME_ENTRIES to appText(if (app.key in l) l else l + app.key))
+        }
+    }
+
+    fun homeText(key: String, text: String) {
+        prefs.write(mapOf(HOME_TEXT + key to text))
+    }
+
+    fun moveHome(key: String, by: Int) {
+        prefs.update(HOME_ENTRIES) { v ->
+            val l = appList(v).toMutableList()
+            val i = l.indexOf(key)
+            val j = i + by
+            if (i < 0 || j !in l.indices) return@update v
+            l[i] = l[j].also { l[j] = l[i] }
+            appText(l)
+        }
+    }
+
+    fun removeHome(key: String) {
+        prefs.update { v -> mapOf(HOME_TEXT + key to null, HOME_ENTRIES to appText(appList(v[HOME_ENTRIES]) - key)) }
+    }
+
     fun rename(app: AppEntry, name: String) {
         prefs.write(mapOf(APP_NAME + app.key to name.takeIf { it != app.label }))
     }

@@ -87,6 +87,7 @@ import net.seilent.funeplayer.ui.settings.Look
 import net.seilent.funeplayer.ui.settings.SettingKey
 import net.seilent.funeplayer.ui.settings.SettingsAct
 import net.seilent.funeplayer.ui.settings.SettingsApp
+import net.seilent.funeplayer.ui.settings.SettingsHome
 import net.seilent.funeplayer.ui.settings.SettingsBlock
 import net.seilent.funeplayer.ui.settings.SettingsCredit
 import net.seilent.funeplayer.ui.settings.SettingsFolder
@@ -127,6 +128,9 @@ import net.seilent.funeplayer.ui.settings.removeFoldersSheet
 import net.seilent.funeplayer.ui.settings.removeSheet
 import net.seilent.funeplayer.ui.settings.scrobbleSheet
 import net.seilent.funeplayer.ui.settings.showAppSheet
+import net.seilent.funeplayer.ui.settings.entrySheet
+import net.seilent.funeplayer.ui.settings.homeEntriesSheet
+import net.seilent.funeplayer.ui.settings.removeEntrySheet
 import net.seilent.funeplayer.ui.settings.sleepLeftMinutes
 import net.seilent.funeplayer.ui.settings.sleepLeftMs
 import net.seilent.funeplayer.ui.settings.sleepSheet
@@ -215,6 +219,7 @@ fun rememberSettingsInfo(
     fetch: LyricFetch? = null,
     gestureRow: Boolean = false,
     hidden: List<SettingsApp> = emptyList(),
+    homeEntries: List<SettingsHome> = emptyList(),
 ): SettingsInfo {
     val context = LocalContext.current
     val facts = rememberSettingsFacts()
@@ -304,6 +309,7 @@ fun rememberSettingsInfo(
         noOutput = noOutput,
         dreamRow = facts.dream,
         hidden = hidden,
+        homeEntries = homeEntries,
     )
 }
 
@@ -360,6 +366,9 @@ class SettingsActs(
     private val offered: suspend (Overlay, ArtTarget, Reply.Offers?, Boolean) -> Unit = { _, _, _, _ -> },
     private val typed: (TypedAsk) -> Boolean = { false },
     private val showApp: (String) -> Unit = {},
+    private val editEntry: (String) -> Boolean = { false },
+    private val moveEntry: (String, Int) -> Unit = { _, _ -> },
+    private val removeEntry: (String) -> Unit = {},
 ) {
     private enum class Live { Sleep, Lists, About }
 
@@ -595,6 +604,15 @@ class SettingsActs(
             SettingsAct.HiddenApps -> info().hidden.takeIf { it.isNotEmpty() }?.let { show(hiddenAppsSheet(it)) }
             is SettingsAct.AskShow -> show(showAppSheet(a.app))
             is SettingsAct.ShowApp -> showApp(a.key)
+            SettingsAct.HomeEntries -> info().homeEntries.takeIf { it.isNotEmpty() }?.let { show(homeEntriesSheet(it)) }
+            is SettingsAct.EntrySheet -> info().homeEntries.let { all ->
+                val at = all.indexOfFirst { it.key == a.entry.key }
+                if (at >= 0) show(entrySheet(all[at], at, all.size))
+            }
+            is SettingsAct.EditEntry -> if (editEntry(a.key)) shown++
+            is SettingsAct.MoveEntry -> moveEntry(a.key, a.by)
+            is SettingsAct.AskRemoveEntry -> show(removeEntrySheet(a.entry))
+            is SettingsAct.RemoveEntry -> removeEntry(a.key)
         }
     }
 
@@ -934,6 +952,9 @@ fun rememberSettingsActs(
     offered: suspend (Overlay, ArtTarget, Reply.Offers?, Boolean) -> Unit = { _, _, _, _ -> },
     typed: (TypedAsk) -> Boolean = { false },
     onShowApp: (String) -> Unit = {},
+    onEditEntry: (String) -> Boolean = { false },
+    onMoveEntry: (String, Int) -> Unit = { _, _ -> },
+    onRemoveEntry: (String) -> Unit = {},
 ): SettingsActs {
     val context = LocalContext.current
     val src by rememberUpdatedState(source)
@@ -957,6 +978,9 @@ fun rememberSettingsActs(
     val offeredNow by rememberUpdatedState(offered)
     val typedNow by rememberUpdatedState(typed)
     val showNow by rememberUpdatedState(onShowApp)
+    val editNow by rememberUpdatedState(onEditEntry)
+    val moveNow by rememberUpdatedState(onMoveEntry)
+    val removeNow by rememberUpdatedState(onRemoveEntry)
     val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { HomeRole.result(context, it.resultCode) }
     val acts = remember { arrayOfNulls<SettingsActs>(1) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { acts[0]?.added(it) }
@@ -1014,6 +1038,9 @@ fun rememberSettingsActs(
             offered = { o, t, r, b -> offeredNow(o, t, r, b) },
             typed = { typedNow(it) },
             showApp = { showNow(it) },
+            editEntry = { editNow(it) },
+            moveEntry = { k, by -> moveNow(k, by) },
+            removeEntry = { removeNow(it) },
         ).also { acts[0] = it }
     }
     LaunchedEffect(built, info.sleepLeft) { built.sleepChanged() }

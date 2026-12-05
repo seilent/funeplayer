@@ -162,6 +162,8 @@ import net.seilent.funeplayer.client.Photos
 import net.seilent.funeplayer.client.Scans
 import net.seilent.funeplayer.launcher.AppActs
 import net.seilent.funeplayer.launcher.AppEntry
+import net.seilent.funeplayer.launcher.AppHome
+import net.seilent.funeplayer.launcher.appHomes
 import net.seilent.funeplayer.launcher.AppRow
 import net.seilent.funeplayer.launcher.Apps
 import net.seilent.funeplayer.launcher.AudioVolume
@@ -241,6 +243,7 @@ import net.seilent.funeplayer.ui.settings.Clock
 import net.seilent.funeplayer.ui.settings.Look
 import net.seilent.funeplayer.ui.settings.SettingsAct
 import net.seilent.funeplayer.ui.settings.SettingsApp
+import net.seilent.funeplayer.ui.settings.SettingsHome
 import net.seilent.funeplayer.ui.settings.settingRows
 import net.seilent.funeplayer.useMadeUp
 import net.seilent.funeplayer.windowCarry
@@ -538,6 +541,11 @@ internal fun Launcher(
     val page = remember(key) { scale(w, nav, Surface.Page) }
     val npScale = remember(key) { scale(w, nav, Surface.NowPlaying) }
     val npSplit = rememberNpSplit(activity, w, nav, npScale, page.left)
+    val homeScales = remember(key) {
+        listOf(dpi.logicalW to dpi.logicalH, dpi.logicalH to dpi.logicalW).map { (x, y) ->
+            scale(Window(x, y, w.sdk, w.statusBars, w.navigationBars, w.systemGestures, w.cutout, w.ime, w.dpi), nav, Surface.Home)
+        }
+    }
     SideEffect { seam.built(LaidScales(home, page, npScale, raw, nav)) }
     FuneTheme(page) {
         Box(Modifier.fillMaxSize().hostGround()) {
@@ -547,7 +555,7 @@ internal fun Launcher(
                     lyricFetch = lyricFetch, npScale = npScale,
                     npSplit = npSplit, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, started = started, gate = gate, volumeKeys = volumeKeys,
                     idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = raw, rowLaid = row, onLaid = { rowLaid = it }, onBars = onBars,
-                    bottomBar = w.navigationBars.bottom > 0, onMenu = seam.menu, onStack = seam.stack,
+                    bottomBar = w.navigationBars.bottom > 0, onMenu = seam.menu, onStack = seam.stack, homeScales = homeScales,
                 )
             }
         }
@@ -605,6 +613,7 @@ internal class DrawerSet(
     val rows: List<DrawerRow>,
     val touch: ListTouch,
     val hidden: List<AppEntry>,
+    val home: List<AppHome>,
 )
 
 @Composable
@@ -617,6 +626,7 @@ private fun rememberDrawer(apps: Apps, page: Scale): DrawerSet {
     val drawer = remember(page, chrome) { Drawer(page, chrome, state) }
     val rows = remember(all) { drawerRows(appRows, all.top.filter { it.app.pkg != context.packageName }) }
     val hidden = remember(all) { all.hidden.filter { it.pkg != context.packageName } }
+    val home = remember(all) { all.home.filter { it.app.pkg != context.packageName } }
     val touch = rememberListTouch(Kind.List, page, rows = drawer.geo.spec, fling = rememberPlatformFling())
     val counted = remember { arrayOfNulls<List<DrawerRow>>(1) }
     SideEffect {
@@ -633,7 +643,7 @@ private fun rememberDrawer(apps: Apps, page: Scale): DrawerSet {
             }
         }
     }
-    return remember(apps, appRows, drawer, rows, touch, hidden) { DrawerSet(apps, appRows, state, drawer, rows, touch, hidden) }
+    return remember(apps, appRows, drawer, rows, touch, hidden, home) { DrawerSet(apps, appRows, state, drawer, rows, touch, hidden, home) }
 }
 
 @Composable
@@ -681,6 +691,7 @@ internal fun LauncherPages(
     bottomBar: Boolean = false,
     onStatus: (StatusState) -> Unit = {},
     onStack: (PageStack<Screen>) -> Unit = {},
+    homeScales: List<Scale> = listOf(home),
 ) {
     val context = LocalContext.current
     val owner = LocalActivity.current as ComponentActivity
@@ -710,6 +721,12 @@ internal fun LauncherPages(
     SideEffect { backdropIn.value = BackdropInputs(photoSource, musicSource?.player?.state, npScale.widthPx, npScale.heightPx, safe) }
 
     val keys = remember(safe, cover) { homeKeys(safe, cover) }
+    val items = remember(keys, ds?.home, cover) { if (cover) keys else homeList(keys, ds?.home.orEmpty(), ::launcherLog) }
+    val homeFits = remember(homeScales, density, fonts) {
+        val checks = homeScales.map { itemWidth64(fonts, it, density) to homeItemMax64(it) }
+        val f: (String) -> Boolean = { t -> checks.all { (width, room) -> width(t) <= room } }
+        f
+    }
     val appRows = ds?.appRows
     val sub = remember(appRows, home, density, fonts) {
         appRows?.let { appsSub(appsNames(it, context.packageName), appsSubMax64(home), subWidth64(m, fonts, home, density)) } ?: ""
@@ -738,7 +755,8 @@ internal fun LauncherPages(
     var made by remember { mutableStateOf(madeUp(context)) }
     var noBrowser by remember { mutableStateOf(false) }
     val hiddenApps = remember(ds?.hidden) { ds?.hidden?.map { SettingsApp(it.key, it.name) }.orEmpty() }
-    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps)
+    val homeEntries = remember(stored) { appHomes(stored).map { SettingsHome(it.first, it.second) } }
+    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps, homeEntries)
     val settingsPivots = rememberUpdatedState(remember(settingsInfo) { settingRows(settingsInfo) })
     val sheetActs = remember { arrayOfNulls<SettingsActs>(1) }
     val actSheet = remember { arrayOfNulls<Overlay>(1) }
@@ -798,6 +816,7 @@ internal fun LauncherPages(
                 a,
                 { sh, pick -> hosts[0]?.openSheet(sh, pick) },
                 { hosts[0]?.typed(it) != null },
+                { t, own -> homeRefusal(t, appHomes(prefs.values.value).filter { it.first != own }.map { it.second }, homeFits) },
                 { app ->
                     iconFor = app.key
                     try {
@@ -832,7 +851,13 @@ internal fun LauncherPages(
         EqPage(EqId(CORRECTION_HEADER), EqRowsPane(CORRECTION_HEADER, rows))
     }
     val homeState = rememberHomeState(
-        keys, remember(sub, listsN) { homeSub(sub, listsN) }, home, source, look.quickplay, now, poke, toast, covers, m, fonts, density, ::launcherLog,
+        items,
+        remember(sub, listsN, home, density, fonts) {
+            val width = subWidth64(m, fonts, home, density)
+            val room = appsSubMax64(home)
+            homeSub(sub, listsN) { subWords(it, room, width) }
+        },
+        home, source, look.quickplay, now, poke, toast, covers, m, fonts, density, ::launcherLog,
     )
     LaunchedEffect(homeState, ds) {
         val d = ds
@@ -1115,6 +1140,9 @@ internal fun LauncherPages(
         },
         typed = { hosts[0]?.typed(it) != null },
         onShowApp = { apps?.show(it) },
+        onEditEntry = { appActs?.editEntry(it) == true },
+        onMoveEntry = { k, by -> appActs?.moveEntry(k, by) },
+        onRemoveEntry = { appActs?.removeEntry(it) },
     )
     SideEffect {
         pickArt[0] = { p, n, w ->
@@ -1359,6 +1387,10 @@ internal fun LauncherPages(
                     HomeKey.History -> musicHost.openPage(MusicPage.History)
                     HomeKey.Settings -> openSettings()
                     HomeKey.Retry -> onRetry()
+                    is AppHome -> {
+                        val hook = launch
+                        if (hook != null) hook(k.app, null) else apps?.launch(k.app, null, null)
+                    }
                     else -> Unit
                 }
             },

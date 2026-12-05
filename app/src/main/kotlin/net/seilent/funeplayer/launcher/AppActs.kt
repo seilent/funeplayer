@@ -4,7 +4,9 @@ import android.graphics.Rect
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.seilent.funekit.Roles
 import net.seilent.funekit.artist.PickLink
+import net.seilent.funekit.kit.cased
 import net.seilent.funekit.kit.MenuForm
 import net.seilent.funekit.kit.motion.Overlay
 import net.seilent.funekit.screens.host.NAME_MAX
@@ -15,6 +17,9 @@ import net.seilent.funekit.screens.music.overlay.MOVE_UP
 import net.seilent.funekit.screens.music.overlay.NAME_NOT_ALLOWED
 import net.seilent.funekit.screens.settings.SettingSheet
 import net.seilent.funeplayer.settings.GalleryRead
+import net.seilent.funeplayer.ui.settings.SettingsAct
+import net.seilent.funeplayer.ui.settings.SettingsHome
+import net.seilent.funeplayer.ui.settings.removeEntrySheet
 import java.util.concurrent.CompletableFuture
 
 private const val PIN_TOP_WORD = "pin to top"
@@ -24,13 +29,19 @@ private const val UNDO_RENAME = "undo rename"
 private const val PICK_ICON = "pick icon"
 private const val UNDO_ICON = "undo icon"
 private const val HIDE = "hide app"
+private const val ADD_HOME = "add to home"
+private const val REMOVE_HOME = "remove from home"
+private const val EDIT_TEXT = "edit text"
 
 private fun typedName(t: String): String = t.lines().joinToString(" ").trim()
+
+private fun spaced(t: String): String = t.replace('\t', ' ').lines().joinToString(" ").trim()
 
 class AppActs(
     private val apps: Apps,
     private val open: (SettingSheet, (Int) -> Boolean) -> Overlay?,
     private val typed: (TypedAsk) -> Boolean,
+    private val homeRefusal: (String, String?) -> String?,
     private val pickIcon: (AppEntry) -> Boolean,
     private val readIcon: suspend (Uri) -> GalleryRead.Icon?,
     private val toast: (String, String) -> Unit,
@@ -41,6 +52,10 @@ class AppActs(
         data class PinTop(val on: Boolean) : Act
 
         data class MoveTop(val by: Int) : Act
+
+        data object AddHome : Act
+
+        data object RemoveHome : Act
 
         data object Rename : Act
 
@@ -70,6 +85,7 @@ class AppActs(
             if (at < 0) PIN_TOP_WORD to Act.PinTop(true) else UNPIN_TOP to Act.PinTop(false),
             (MOVE_UP to Act.MoveTop(-1)).takeIf { fromTop && at > 0 },
             (MOVE_DOWN to Act.MoveTop(1)).takeIf { fromTop && at >= 0 && at < top.size - 1 },
+            if (apps.hasHome(app)) REMOVE_HOME to Act.RemoveHome else ADD_HOME to Act.AddHome,
             RENAME to Act.Rename,
             (UNDO_RENAME to Act.UndoRename).takeIf { app.name != app.label },
             PICK_ICON to Act.PickIcon,
@@ -128,6 +144,8 @@ class AppActs(
             run { withContext(Dispatchers.IO) { apps.clearIcon(app) } }
             true
         }
+        Act.AddHome -> !typed(TypedAsk(ADD_HOME, cased(app.name, Roles.homeItem), true, "", "", 0, 1, NAME_MAX, { t -> homeRefusal(spaced(t), null) }, { t -> apps.addHome(app, spaced(t)) }))
+        Act.RemoveHome -> !askRemove(app.key)
         Act.Hide -> {
             apps.hide(app)
             true
@@ -140,6 +158,24 @@ class AppActs(
             if (!apps.startShortcut(app, a.id, bounds)) log("app shortcut: ${app.pkg} not opened")
             true
         }
+    }
+
+    fun editEntry(key: String): Boolean {
+        val text = apps.homes().firstOrNull { it.first == key }?.second ?: return false
+        return typed(TypedAsk(EDIT_TEXT, text, true, "", "", 0, 1, NAME_MAX, { t -> homeRefusal(spaced(t), key) }, { t -> apps.homeText(key, spaced(t)) }))
+    }
+
+    fun moveEntry(key: String, by: Int) = apps.moveHome(key, by)
+
+    fun removeEntry(key: String) = apps.removeHome(key)
+
+    private fun askRemove(key: String): Boolean {
+        val e = apps.homes().firstOrNull { it.first == key } ?: return false
+        val sh = removeEntrySheet(SettingsHome(e.first, e.second))
+        return open(sh) { i ->
+            if (sh.acts.getOrNull(i) is SettingsAct.RemoveEntry) apps.removeHome(key)
+            true
+        } != null
     }
 
     private fun rename(app: AppEntry, name: String, renamed: (String) -> Unit) {

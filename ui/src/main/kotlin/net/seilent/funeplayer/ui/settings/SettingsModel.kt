@@ -89,6 +89,9 @@ private const val HIDDEN_APPS = "hidden apps"
 private const val SHOW_ASK = "show app?"
 private const val SHOW = "show"
 private const val KEEP_HIDDEN = "keep hidden"
+private const val HOME_ENTRIES = "home entries"
+private const val EDIT_TEXT = "edit text"
+private const val REMOVE_ENTRY_ASK = "remove entry?"
 private const val HTTPS = "https://"
 private const val MIN = "min"
 private const val SLEEP = "sleep timer"
@@ -169,6 +172,8 @@ data class ArtTarget(val name: String, val mbid: String?, val library: Boolean)
 
 data class SettingsApp(val key: String, val name: String)
 
+data class SettingsHome(val key: String, val text: String)
+
 data class SettingsInfo(
     val folders: List<SettingsFolder> = emptyList(),
     val scanning: Boolean = false,
@@ -205,6 +210,7 @@ data class SettingsInfo(
     val noOutput: Boolean = false,
     val dreamRow: Boolean = false,
     val hidden: List<SettingsApp> = emptyList(),
+    val homeEntries: List<SettingsHome> = emptyList(),
 )
 
 enum class SettingKey {
@@ -259,6 +265,7 @@ enum class SettingKey {
     LyricsStyle,
     NoSynced,
     HiddenApps,
+    HomeEntries,
 }
 
 val SOURCE_KEYS = listOf(SettingKey.LyricsSource1, SettingKey.LyricsSource2)
@@ -363,6 +370,18 @@ sealed interface SettingsAct {
     data class AskShow(val app: SettingsApp) : SettingsAct
 
     data class ShowApp(val key: String) : SettingsAct
+
+    data object HomeEntries : SettingsAct
+
+    data class EntrySheet(val entry: SettingsHome) : SettingsAct
+
+    data class EditEntry(val key: String) : SettingsAct
+
+    data class MoveEntry(val key: String, val by: Int) : SettingsAct
+
+    data class AskRemoveEntry(val entry: SettingsHome) : SettingsAct
+
+    data class RemoveEntry(val key: String) : SettingsAct
 }
 
 private val PHOTO_KEYS = mapOf(
@@ -516,6 +535,7 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
         choice(SettingKey.Gestures, "gestures", FETCH_WORDS, if (look.gestures) 1 else 0).takeIf { info.gestureRow },
         choice(SettingKey.LyricsStyle, "lyrics style", STYLES, look.lyricsStyle, sub = "the look of lyrics mode"),
         choice(SettingKey.NoSynced, "no synced lyrics", NO_SYNCED, look.noSynced, sub = "lyrics mode with no synced lyrics").takeIf { look.lyricsStyle == LyricsStyle.Mv },
+        SettingRow(SettingKey.HomeEntries.name, HOME_ENTRIES, "${info.homeEntries.size}", SettingKind.Action).takeIf { info.homeEntries.isNotEmpty() },
         SettingRow(SettingKey.HiddenApps.name, HIDDEN_APPS, "${info.hidden.size}", SettingKind.Action).takeIf { info.hidden.isNotEmpty() },
     )
     val charging = chargeWords(info.dock)
@@ -552,6 +572,7 @@ fun actOf(row: SettingRow): SettingsAct? = when (val key = SettingKey.valueOf(ro
     SettingKey.ArtPicked -> SettingsAct.Picked
     SettingKey.ClearCache -> SettingsAct.ClearAsk(null)
     SettingKey.HiddenApps -> SettingsAct.HiddenApps
+    SettingKey.HomeEntries -> SettingsAct.HomeEntries
     in PHOTO_KEYS.values -> SettingsAct.Source(PHOTO_KEYS.entries.first { it.value == key }.key)
     SettingKey.LastFm, SettingKey.ListenBrainz, SettingKey.Sleep -> SettingsAct.Value(key)
     else -> null
@@ -846,6 +867,22 @@ fun hiddenAppsSheet(apps: List<SettingsApp>): ActSheet =
 
 fun showAppSheet(a: SettingsApp): ActSheet =
     ActSheet(MenuForm.Dlg, SHOW_ASK, listOf(a.name, SHOW, KEEP_HIDDEN), listOf(null, SettingsAct.ShowApp(a.key), null), lead = 1, mixedRow = 0, confirm = true)
+
+fun homeEntriesSheet(entries: List<SettingsHome>): ActSheet =
+    ActSheet(MenuForm.Sheet, HOME_ENTRIES, entries.map { it.text }, entries.map { SettingsAct.EntrySheet(it) }, mixed = entries.map { true })
+
+fun entrySheet(e: SettingsHome, at: Int, size: Int): ActSheet {
+    val rows = listOfNotNull<Pair<String, SettingsAct>>(
+        EDIT_TEXT to SettingsAct.EditEntry(e.key),
+        (MOVE_UP to SettingsAct.MoveEntry(e.key, -1)).takeIf { at > 0 },
+        (MOVE_DOWN to SettingsAct.MoveEntry(e.key, 1)).takeIf { at < size - 1 },
+        "remove" to SettingsAct.AskRemoveEntry(e),
+    )
+    return ActSheet(MenuForm.Sheet, e.text, rows.map { it.first }, rows.map { it.second }, mixedTitle = true)
+}
+
+fun removeEntrySheet(e: SettingsHome): ActSheet =
+    ActSheet(MenuForm.Dlg, REMOVE_ENTRY_ASK, listOf(e.text, "remove", "keep"), listOf(null, SettingsAct.RemoveEntry(e.key), null), lead = 1, mixedRow = 0, confirm = true)
 
 fun removeSheet(f: SettingsFolder): ActSheet =
     ActSheet(MenuForm.Dlg, "remove folder?", listOf(f.name, "remove", "keep"), listOf(null, SettingsAct.RemoveFolder(f.uri), null), lead = 1, mixedRow = 0, confirm = true)
