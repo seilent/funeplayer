@@ -832,6 +832,8 @@ internal fun LauncherPages(
                 { uri -> withContext(Dispatchers.IO) { GalleryRead.icon(context, uri, ICON_PX, ::launcherLog) } },
                 { t, n -> toast.show(now(), t, n) },
                 { b -> scope.launch(FailFast) { b() } },
+                { Look.of(prefs.values.value).quickplay },
+                { toast.show(now(), it, "", typed = true) },
                 ::launcherLog,
             )
         }.also { iconActs[0] = it }

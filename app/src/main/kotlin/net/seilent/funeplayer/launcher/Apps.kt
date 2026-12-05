@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import net.seilent.funekit.kit.art.Art
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -127,8 +128,14 @@ class Apps internal constructor(private val context: Context, private val handle
 
     fun top(): List<String> = list.value.top.map { it.app.key }
 
-    fun pinTop(app: AppEntry, on: Boolean) {
-        prefs.update(PIN_TOP) { v ->
+    fun pinTop(app: AppEntry, on: Boolean) = pin(PIN_TOP, app, on)
+
+    fun quickplayed(app: AppEntry): Boolean = app.key in appList(prefs.values.value[PIN_QUICKPLAY])
+
+    fun pinQuickplay(app: AppEntry, on: Boolean) = pin(PIN_QUICKPLAY, app, on)
+
+    private fun pin(list: String, app: AppEntry, on: Boolean) {
+        prefs.update(list) { v ->
             val l = appList(v)
             appText(if (!on) l - app.key else if (app.key in l) l else l + app.key)
         }
@@ -150,7 +157,7 @@ class Apps internal constructor(private val context: Context, private val handle
     }
 
     fun hide(app: AppEntry) {
-        prefs.update { v -> mapOf(APP_HIDDEN + app.key to APP_ON, PIN_TOP to appText(appList(v[PIN_TOP]) - app.key)) }
+        prefs.update { v -> mapOf(APP_HIDDEN + app.key to APP_ON, PIN_TOP to appText(appList(v[PIN_TOP]) - app.key), PIN_QUICKPLAY to appText(appList(v[PIN_QUICKPLAY]) - app.key)) }
     }
 
     fun show(key: String) {
@@ -312,6 +319,14 @@ class Apps internal constructor(private val context: Context, private val handle
         Triple(code, p.lastUpdateTime, p.firstInstallTime)
     } catch (e: PackageManager.NameNotFoundException) {
         Triple(0L, info.firstInstallTime, info.firstInstallTime)
+    }
+
+    fun tileIcon(app: AppEntry, px: Int): ByteArray? {
+        val b = render(app, px) ?: return null
+        return ByteArrayOutputStream().use { out ->
+            b.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
     }
 
     private fun render(app: AppEntry, size: Int): Bitmap? {

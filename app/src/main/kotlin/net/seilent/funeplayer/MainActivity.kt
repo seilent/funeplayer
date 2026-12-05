@@ -32,6 +32,7 @@ import net.seilent.funeplayer.client.Deletes
 import net.seilent.funeplayer.client.LyricFetch
 import net.seilent.funeplayer.client.Photos
 import net.seilent.funeplayer.client.Scans
+import net.seilent.funeplayer.launcher.AppQuickplay
 import net.seilent.funeplayer.launcher.Apps
 import net.seilent.funeplayer.launcher.ui.Launcher
 import net.seilent.funeplayer.launcher.ui.LauncherModels
@@ -103,7 +104,7 @@ class MainActivity : ComponentActivity() {
         rootState()
         if (start.settings) HomeRole.settings(this)
         setContent {
-            val quickplay = remember { { _: CoroutineScope -> PlayerLink.quickplay(this) } }
+            val quickplay = remember { { scope: CoroutineScope -> AppQuickplay(PlayerLink.quickplay(this), Apps.get(this), scope) } }
             val music: suspend () -> MusicSource = remember { { PlayerLink.music(this) } }
             val photos: suspend () -> Photos = remember { { PlayerLink.of(this).photos } }
             val deletes: suspend () -> Deletes = remember { { PlayerLink.of(this).deletes } }

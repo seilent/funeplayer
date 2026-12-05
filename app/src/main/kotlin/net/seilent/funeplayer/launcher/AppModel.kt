@@ -11,11 +11,12 @@ const val APP_ICON = "appIcon."
 const val APP_HIDDEN = "appHidden."
 const val APP_ON = "on"
 const val PIN_TOP = "pinTop"
+const val PIN_QUICKPLAY = "pinQuickplay"
 const val HOME_TEXT = "homeText."
 const val HOME_ENTRIES = "homeEntries"
 
 val APP_KEYED = listOf(APP_NAME, APP_ICON, APP_HIDDEN, HOME_TEXT)
-val APP_LISTS = listOf(PIN_TOP, HOME_ENTRIES)
+val APP_LISTS = listOf(PIN_TOP, HOME_ENTRIES, PIN_QUICKPLAY)
 
 fun appKey(user: Long, pkg: String, cls: String): String = "$user.$pkg/$cls"
 
@@ -37,11 +38,11 @@ data class AppHome(val app: AppEntry, override val word: String) : HomeEntry {
     override val sub: String get() = app.name
 }
 
-data class AppList(val rows: List<AppRow>, val top: List<AppRow>, val hidden: List<AppEntry>, val home: List<AppHome>)
+data class AppList(val rows: List<AppRow>, val top: List<AppRow>, val hidden: List<AppEntry>, val home: List<AppHome>, val quickplay: List<AppEntry>)
 
 class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, private var marks: Map<String, String> = emptyMap()) {
     private var apps: List<AppEntry> = emptyList()
-    private val state = MutableStateFlow(AppList(emptyList(), emptyList(), emptyList(), emptyList()))
+    private val state = MutableStateFlow(AppList(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()))
     val list: StateFlow<AppList> = state.asStateFlow()
 
     fun shown(m: Map<String, String> = marks): List<AppEntry> = apps.map { shown(it, m) }
@@ -80,7 +81,7 @@ class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, 
         val rows = sorted(listed)
         val by = rows.associateBy { it.app.key }
         val home = appHomes(marks).mapNotNull { (k, t) -> by[k]?.let { AppHome(it.app, t) } }
-        state.value = AppList(rows, appList(marks[PIN_TOP]).mapNotNull { by[it] }, sorted(hidden).map { it.app }, home)
+        state.value = AppList(rows, appList(marks[PIN_TOP]).mapNotNull { by[it] }, sorted(hidden).map { it.app }, home, appList(marks[PIN_QUICKPLAY]).mapNotNull { by[it]?.app })
     }
 
     companion object {

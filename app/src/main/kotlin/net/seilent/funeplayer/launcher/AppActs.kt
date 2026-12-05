@@ -15,6 +15,10 @@ import net.seilent.funekit.screens.music.overlay.INFO
 import net.seilent.funekit.screens.music.overlay.MOVE_DOWN
 import net.seilent.funekit.screens.music.overlay.MOVE_UP
 import net.seilent.funekit.screens.music.overlay.NAME_NOT_ALLOWED
+import net.seilent.funekit.screens.music.overlay.PIN
+import net.seilent.funekit.screens.music.overlay.PIN_TOAST
+import net.seilent.funekit.screens.music.overlay.UNPIN_QP
+import net.seilent.funekit.screens.music.overlay.UNPIN_TOAST
 import net.seilent.funekit.screens.settings.SettingSheet
 import net.seilent.funeplayer.settings.GalleryRead
 import net.seilent.funeplayer.ui.settings.SettingsAct
@@ -46,12 +50,16 @@ class AppActs(
     private val readIcon: suspend (Uri) -> GalleryRead.Icon?,
     private val toast: (String, String) -> Unit,
     private val run: (suspend () -> Unit) -> Unit,
+    private val quickplay: () -> Boolean,
+    private val line: (String) -> Unit,
     private val log: (String) -> Unit = {},
 ) {
     private sealed interface Act {
         data class PinTop(val on: Boolean) : Act
 
         data class MoveTop(val by: Int) : Act
+
+        data class PinQuickplay(val on: Boolean) : Act
 
         data object AddHome : Act
 
@@ -85,6 +93,7 @@ class AppActs(
             if (at < 0) PIN_TOP_WORD to Act.PinTop(true) else UNPIN_TOP to Act.PinTop(false),
             (MOVE_UP to Act.MoveTop(-1)).takeIf { fromTop && at > 0 },
             (MOVE_DOWN to Act.MoveTop(1)).takeIf { fromTop && at >= 0 && at < top.size - 1 },
+            (if (apps.quickplayed(app)) UNPIN_QP to Act.PinQuickplay(false) else PIN to Act.PinQuickplay(true)).takeIf { quickplay() },
             if (apps.hasHome(app)) REMOVE_HOME to Act.RemoveHome else ADD_HOME to Act.AddHome,
             RENAME to Act.Rename,
             (UNDO_RENAME to Act.UndoRename).takeIf { app.name != app.label },
@@ -125,6 +134,11 @@ class AppActs(
         }
         is Act.MoveTop -> {
             apps.moveTop(app, a.by)
+            true
+        }
+        is Act.PinQuickplay -> {
+            apps.pinQuickplay(app, a.on)
+            line(if (a.on) PIN_TOAST else UNPIN_TOAST)
             true
         }
         Act.Rename -> {
