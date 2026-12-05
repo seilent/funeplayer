@@ -1,12 +1,17 @@
 package net.seilent.funeplayer
 
+import android.app.admin.DevicePolicyManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.service.dreams.DreamService
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -42,6 +47,7 @@ import net.seilent.funekit.FuneTheme
 import net.seilent.funekit.Platform
 import net.seilent.funekit.Surface
 import net.seilent.funekit.kit.Accent
+import net.seilent.funekit.kit.Ink
 import net.seilent.funekit.kit.Play
 import net.seilent.funekit.kit.hostGround
 import net.seilent.funekit.navMode
@@ -57,11 +63,17 @@ import net.seilent.funeplayer.launcher.ui.barsSeen
 import net.seilent.funeplayer.launcher.ui.laidNav
 import net.seilent.funeplayer.launcher.ui.navHidden
 import net.seilent.funeplayer.launcher.ui.noPhone
+import net.seilent.funeplayer.launcher.ui.offAfter
 import net.seilent.funeplayer.launcher.ui.pageScaleKey
 import net.seilent.funeplayer.launcher.ui.rowOn
 import net.seilent.funeplayer.ui.settings.Look
 
 private const val TAG = "fp-dream"
+private const val POLL_MS = 1000L
+private const val FINISH_MS = 500L
+private const val LATE_MS = 1000L
+private const val LOCK_AFTER_MS = 5000
+private const val OFF_MS = 30000
 
 private fun dreamLog(line: String) {
     Log.w(TAG, line)
@@ -103,8 +115,17 @@ class SaverDream : DreamService() {
     private var since = 0L
     private var linked = false
     private var shown by mutableStateOf(false)
+    private var blank by mutableStateOf(false)
     private var dreaming = false
     private var done = false
+    private var watched = false
+    private var known = false
+    private var seen = 0L
+    private var from = "start"
+    private var lockAt: Long? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val token = Any()
+    private val keyguard by lazy { Keyguard.of(this) }
     @Suppress("DEPRECATION")
     private val lock by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "funeplayer:dream").apply { setReferenceCounted(false) } }
 
@@ -141,6 +162,7 @@ class SaverDream : DreamService() {
         super.onDreamingStarted()
         life.dreaming()
         dreaming = true
+        if (!watched) watch()
         bright()
     }
 
@@ -148,18 +170,21 @@ class SaverDream : DreamService() {
         dreamLog(if (linked) "dream: stopped" else "dream: stopped, no link after ${now() - since} ms")
         dreaming = false
         lock.release()
+        handler.removeCallbacksAndMessages(token)
         life.stopped()
         super.onDreamingStopped()
     }
 
     override fun onDetachedFromWindow() {
         lock.release()
+        handler.removeCallbacksAndMessages(token)
         life.ended()
         super.onDetachedFromWindow()
     }
 
     override fun onDestroy() {
         lock.release()
+        handler.removeCallbacksAndMessages(token)
         life.ended()
         super.onDestroy()
     }
@@ -169,22 +194,82 @@ class SaverDream : DreamService() {
         val first = !linked
         linked = true
         when {
+            play == Play.Playing && blank -> {
+                handler.removeCallbacksAndMessages(token)
+                blank = false
+                dreamLog(if (shown) "dream: playing again" else "dream: shown ${now() - since} ms")
+                shown = true
+                bright()
+            }
             play == Play.Playing && !shown -> {
                 shown = true
                 dreamLog("dream: shown ${now() - since} ms")
                 bright()
             }
-            play == Play.Playing -> Unit
+            play == Play.Playing || blank -> Unit
             first -> {
                 dreamLog("dream: nothing playing")
-                end()
+                black()
             }
-            else -> end()
+            else -> black()
         }
     }
 
     private fun bright() {
-        if (shown && dreaming && !done) lock.acquire()
+        if (shown && dreaming && !done && !blank) lock.acquire()
+    }
+
+    private fun watch() {
+        watched = true
+        val t = now()
+        if (keyguard.locked) {
+            known = true
+            seen = t
+            return
+        }
+        seen = t - offAfter(this)
+        lockAt = t + lockDelay()
+        handler.postAtTime({ poll() }, token, t + POLL_MS)
+    }
+
+    private fun poll() {
+        if (!keyguard.locked) {
+            handler.postAtTime({ poll() }, token, now() + POLL_MS)
+            return
+        }
+        known = true
+        seen = now()
+        from = "poll"
+    }
+
+    private fun lockDelay(): Long {
+        val after = Settings.Secure.getInt(contentResolver, "lock_screen_lock_after_timeout", LOCK_AFTER_MS).toLong()
+        val cap = getSystemService(DevicePolicyManager::class.java).getMaximumTimeToLock(null)
+        if (cap <= 0) return after
+        val off = Settings.System.getInt(contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, OFF_MS).coerceAtLeast(0)
+        return minOf(cap - off, after).coerceAtLeast(0)
+    }
+
+    private fun black() {
+        if (!watched) watch()
+        handler.removeCallbacksAndMessages(token)
+        val t = now()
+        val due = lockAt
+        if (!known && keyguard.locked) {
+            known = true
+            seen = t
+            from = "stop"
+        } else if (!known && due != null && t >= due - FINISH_MS && t < due + LATE_MS) {
+            known = true
+            seen = maxOf(t, due)
+            from = "lock"
+        }
+        val off = offAfter(this)
+        val at = if (off == 0L) t else maxOf(t, seen + off)
+        blank = true
+        lock.release()
+        dreamLog("dream: black, ends in ${at - t} ms, seen $from")
+        if (at > t) handler.postAtTime({ end() }, token, at) else end()
     }
 
     private fun end() {
@@ -226,6 +311,10 @@ class SaverDream : DreamService() {
         val play = playOf(feed)
         LaunchedEffect(ready, play) {
             if (ready) answered(play)
+        }
+        if (blank) {
+            Box(Modifier.fillMaxSize().background(Ink.black))
+            return
         }
         if (!shown) {
             Box(Modifier.fillMaxSize().hostGround())

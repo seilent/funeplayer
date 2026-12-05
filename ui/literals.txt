@@ -16,6 +16,11 @@ app/src/main/kotlin/net/seilent/funeplayer/widget/CoverWidget.kt PAUSE_CODE 127 
 app/src/main/kotlin/net/seilent/funeplayer/widget/CoverSize.kt TRUSTED 128 platform Display.FLAG_TRUSTED the hidden Display.FLAG_TRUSTED (android-all 35)
 app/src/main/kotlin/net/seilent/funeplayer/widget/CoverSize.kt DECORATIONS 64 platform Display.FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS the hidden Display.FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS (android-all 35)
 app/src/main/kotlin/net/seilent/funeplayer/widget/CoverLaunch.kt ASK_MS 60000L FB FB-cover-ask a cover now playing ask older than 60 s is dropped at the next start or resume, so a cancelled unlock seen much later opens nothing (funeplayer's own value)
+app/src/main/kotlin/net/seilent/funeplayer/SaverDream.kt POLL_MS 1000L FB FB-dream-poll while the saver shows it reads the keyguard once a second until the lock lands (funeplayer's own value)
+app/src/main/kotlin/net/seilent/funeplayer/SaverDream.kt FINISH_MS 500L FB FB-dream-due a stop from 500 ms before the lock is due counts as a stop at the lock (funeplayer's own value)
+app/src/main/kotlin/net/seilent/funeplayer/SaverDream.kt LATE_MS 1000L FB FB-dream-due a stop up to 1000 ms after the lock was due counts as a stop at the lock (funeplayer's own value)
+app/src/main/kotlin/net/seilent/funeplayer/SaverDream.kt LOCK_AFTER_MS 5000 platform KeyguardViewMediator.KEYGUARD_LOCK_AFTER_DELAY_DEFAULT the keyguard locks 5000 ms into the dream while lock_screen_lock_after_timeout is unset (KeyguardViewMediator.java:283 at android-14.0.0_r1)
+app/src/main/kotlin/net/seilent/funeplayer/SaverDream.kt OFF_MS 30000 platform KeyguardViewMediator.KEYGUARD_DISPLAY_TIMEOUT_DELAY_DEFAULT the screen timeout reads 30000 ms while screen_off_timeout is unset, as the keyguard reads it (KeyguardViewMediator.java:224 at android-14.0.0_r1)
 ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt BITS16 16 fos player/ui/app.cpp:14234 the about sheet's output line names a 16 bit output S16_LE (funeOS pcm_format)
 ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt BITS24 24 fos player/ui/app.cpp:14234 the about sheet's output line names a 24 bit output S24_LE and a wider one S32_LE (funeOS pcm_format)
 ui/src/main/kotlin/net/seilent/funeplayer/ui/settings/SettingsModel.kt WIDTH_OFF 100 fos player/ui/prefs.h:42 stereo width off (unity), funeOS kWidths
