@@ -262,6 +262,7 @@ fun DrawerLayer(
     onLaunch: (AppEntry, Rect?) -> Unit,
     frozen: Boolean = !visible,
     leavesLit: () -> Boolean = { false },
+    onHold: (DrawerRow, Rect?) -> Boolean = { _, _ -> false },
 ) {
     val s = d.s
     val g = d.geo
@@ -284,6 +285,17 @@ fun DrawerLayer(
                     poke()
                     val app = r.app
                     if (app == null) onJump(r.letter) else onLaunch(app, slotBounds(d, r, i, touch))
+                },
+                onLong = r.app?.let {
+                    {
+                        val held = onHold(r, slotBounds(d, r, i, touch))
+                        if (held) {
+                            d.press.reset()
+                            d.glow.off()
+                            poke()
+                        }
+                        held
+                    }
                 },
                 onCut = {
                     d.cut()

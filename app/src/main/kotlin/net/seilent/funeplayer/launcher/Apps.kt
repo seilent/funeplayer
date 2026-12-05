@@ -85,6 +85,18 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
         }
     }
 
+    fun info(app: AppEntry, bounds: Rect?): Boolean {
+        val user = users.getUserForSerialNumber(app.user) ?: return false
+        return try {
+            launcher.startAppDetailsActivity(ComponentName(app.pkg, app.cls), user, bounds, null)
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        } catch (e: SecurityException) {
+            false
+        }
+    }
+
     private fun reload() {
         val serials = users.userProfiles.map { users.getSerialNumberForUser(it) }.distinct()
         model.load(serials)

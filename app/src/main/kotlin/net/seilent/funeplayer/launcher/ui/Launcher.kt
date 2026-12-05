@@ -160,6 +160,7 @@ import net.seilent.funeplayer.client.Deletes
 import net.seilent.funeplayer.client.LyricFetch
 import net.seilent.funeplayer.client.Photos
 import net.seilent.funeplayer.client.Scans
+import net.seilent.funeplayer.launcher.AppActs
 import net.seilent.funeplayer.launcher.AppEntry
 import net.seilent.funeplayer.launcher.AppRow
 import net.seilent.funeplayer.launcher.Apps
@@ -771,6 +772,7 @@ internal fun LauncherPages(
         eqSave.launch(name)
     }
     val hosts = remember { arrayOfNulls<MusicHost<Screen>>(1) }
+    val appActs = remember(apps) { apps?.let { AppActs(it, { sh, pick -> hosts[0]?.openSheet(sh, pick) }, ::launcherLog) } }
     val eqPage = remember {
         val rows = EngineEq(false, { musicSource?.eq }, eqView, eqRun, {
             eqAsker = false
@@ -1339,6 +1341,7 @@ internal fun LauncherPages(
                     },
                     frozen = d.frozen,
                     leavesLit = { stack.moving },
+                    onHold = { r, b -> r.app?.let { appActs?.held(it, b) } == true },
                 )
             }
         }
