@@ -201,6 +201,8 @@ import net.seilent.funeplayer.ui.eq.CORRECTION_HEADER
 import net.seilent.funeplayer.ui.eq.EQ_HEADER
 import net.seilent.funeplayer.ui.eq.EngineEq
 import net.seilent.funeplayer.ui.music.VolumeSource
+import net.seilent.funekit.screens.music.nowplaying.LyricsStyle
+import net.seilent.funekit.screens.music.nowplaying.NoSynced
 import net.seilent.funekit.screens.music.nowplaying.NpPicture
 import net.seilent.funekit.screens.music.nowplaying.NpSplit
 import net.seilent.funekit.screens.music.nowplaying.OffsetEdit
@@ -831,6 +833,10 @@ internal fun LauncherPages(
         override fun homeFront(): Boolean = homeState.front
 
         override val bottomBand: Boolean get() = (armBand && bottomBar) || look.gestures
+
+        override val lyricsStyle: LyricsStyle get() = look.lyricsStyle
+
+        override val noSynced: NoSynced get() = look.noSynced
 
         override fun cancel(top: Screen?) {
             when (top) {

@@ -749,6 +749,7 @@ class SettingsActs(
             SettingKey.MadeUp -> pickedMadeUp(i)?.takeIf { it != info().madeUp }?.let(madeUp)
             SettingKey.Accent, SettingKey.Clock, SettingKey.BatteryPercent, SettingKey.StatusVolume, SettingKey.Quickplay, SettingKey.ScreenLock, SettingKey.Saver, SettingKey.SaverLyricsScene, SettingKey.SaverBlur,
             SettingKey.OnWhileCharging, SettingKey.OnWhilePlaying, SettingKey.NavBar, SettingKey.Gestures, SettingKey.Background,
+            SettingKey.LyricsStyle, SettingKey.NoSynced,
             -> lookPick(key, i)?.let(look)
             SettingKey.PlayThrough -> {
                 val t = pickedThrough(i) ?: return

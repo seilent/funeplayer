@@ -1,6 +1,8 @@
 package net.seilent.funeplayer.ui.settings
 
 import net.seilent.funekit.kit.Accent
+import net.seilent.funekit.screens.music.nowplaying.LyricsStyle
+import net.seilent.funekit.screens.music.nowplaying.NoSynced
 import net.seilent.funekit.screens.saver.KeepCharge
 import net.seilent.funekit.screens.saver.SaverMode
 
@@ -31,6 +33,8 @@ data class Look(
     val navBar: Boolean = true,
     val gestures: Boolean = false,
     val black: Boolean = true,
+    val lyricsStyle: LyricsStyle = LyricsStyle.Text,
+    val noSynced: NoSynced = NoSynced.Saver,
 ) {
     companion object {
         const val ACCENT_OFF = "accentOff"
@@ -48,11 +52,17 @@ data class Look(
         const val NAV_BAR = "navBar"
         const val GESTURES = "gestures"
         const val BACKGROUND = "background"
+        const val LYRICS_STYLE = "lyricsStyle"
+        const val NO_SYNCED = "noSyncedLyrics"
         val BACKGROUNDS = listOf(GRAY, BLACK)
 
         fun word(m: SaverMode): String = m.name.lowercase()
 
         fun word(c: KeepCharge): String = c.name.lowercase()
+
+        fun word(s: LyricsStyle): String = s.name.lowercase()
+
+        fun word(n: NoSynced): String = n.name.lowercase()
 
         fun of(values: Map<String, String>, saver: SaverMode = SaverMode.On): Look {
             val d = Look()
@@ -76,6 +86,8 @@ data class Look(
                     GRAY -> false
                     else -> d.black
                 },
+                lyricsStyle = LyricsStyle.entries.firstOrNull { word(it) == values[LYRICS_STYLE] } ?: d.lyricsStyle,
+                noSynced = NoSynced.entries.firstOrNull { word(it) == values[NO_SYNCED] } ?: d.noSynced,
             )
         }
 

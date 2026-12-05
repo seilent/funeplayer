@@ -23,6 +23,8 @@ import net.seilent.funekit.api.engine.Sound
 import net.seilent.funekit.api.engine.Tube
 import net.seilent.funekit.screens.music.hub.FAVORITES
 import net.seilent.funekit.screens.music.hub.songsLabel
+import net.seilent.funekit.screens.music.nowplaying.LyricsStyle
+import net.seilent.funekit.screens.music.nowplaying.NoSynced
 import net.seilent.funekit.screens.saver.KeepCharge
 import net.seilent.funekit.screens.saver.SaverMode
 import net.seilent.funekit.screens.settings.SettingKind
@@ -118,6 +120,8 @@ private val SAVER_WORDS = SaverMode.entries.map { Look.word(it) }
 
 private fun chargeWords(dock: Boolean): List<String> = KeepCharge.entries.filter { dock || it != KeepCharge.Dock }.map { Look.word(it) }
 private val CLOCK_WORDS = Clock.entries.map { it.word }
+private val STYLES = listOf(LyricsStyle.Text to "text", LyricsStyle.Mv to "static mv")
+private val NO_SYNCED = listOf(NoSynced.Saver to "saver", NoSynced.Text to "text")
 
 val accentHues: List<Int> = (0 until Tok.accent_hueCount.toInt()).map { it * Tok.accent_hueStep.toInt() }
 private val ACCENT_WORDS = listOf(OFF) + accentHues.map { it.toString() }
@@ -245,6 +249,8 @@ enum class SettingKey {
     SaverBlur,
     SaverLyricsScene,
     ScreenSaver,
+    LyricsStyle,
+    NoSynced,
 }
 
 val SOURCE_KEYS = listOf(SettingKey.LyricsSource1, SettingKey.LyricsSource2)
@@ -494,6 +500,8 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
         SettingRow(SettingKey.ClearCache.name, CLEAR_CACHE, info.cache?.let { sizeText(it.bytes) }.orEmpty(), SettingKind.Action).takeIf { info.photo },
         choice(SettingKey.NavBar, "nav bar", FETCH_WORDS, if (look.navBar) 1 else 0).takeIf { info.navRow },
         choice(SettingKey.Gestures, "gestures", FETCH_WORDS, if (look.gestures) 1 else 0).takeIf { info.gestureRow },
+        choice(SettingKey.LyricsStyle, "lyrics style", STYLES, look.lyricsStyle, sub = "the look of lyrics mode"),
+        choice(SettingKey.NoSynced, "no synced lyrics", NO_SYNCED, look.noSynced, sub = "lyrics mode with no synced lyrics").takeIf { look.lyricsStyle == LyricsStyle.Mv },
     )
     val charging = chargeWords(info.dock)
     val power = listOfNotNull(
@@ -564,6 +572,8 @@ fun pickOf(key: SettingKey, word: String): Int? = when (key) {
     SettingKey.Background -> Look.BACKGROUNDS.indexOf(word)
     SettingKey.PlayThrough -> THROUGH_WORDS.indexOf(word)
     SettingKey.Resume -> RESUME_WORDS.indexOf(word)
+    SettingKey.LyricsStyle -> STYLES.indexOfFirst { it.second == word }
+    SettingKey.NoSynced -> NO_SYNCED.indexOfFirst { it.second == word }
     else -> -1
 }.takeIf { it >= 0 }
 
@@ -582,6 +592,8 @@ fun lookPick(key: SettingKey, i: Int): Map<String, String>? = when (key) {
     SettingKey.NavBar -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.NAV_BAR to it) }
     SettingKey.Gestures -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.GESTURES to it) }
     SettingKey.Background -> Look.BACKGROUNDS.getOrNull(i)?.let { mapOf(Look.BACKGROUND to it) }
+    SettingKey.LyricsStyle -> STYLES.getOrNull(i)?.let { mapOf(Look.LYRICS_STYLE to Look.word(it.first)) }
+    SettingKey.NoSynced -> NO_SYNCED.getOrNull(i)?.let { mapOf(Look.NO_SYNCED to Look.word(it.first)) }
     else -> null
 }
 
