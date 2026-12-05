@@ -1577,7 +1577,7 @@ int64_t Core::due(int64_t now) const
         soon(last_save_ + kSaveEveryMs);
         soon(now + kPollMs);
     }
-    if (shelf_.scanning() || shelf_.scan_unpolled() || shelf_.holding() || !shelf_.ready())
+    if (shelf_.scanning() || shelf_.scan_unpolled() || shelf_.holding() || !shelf_.ready() || shelf_.list_waiting())
         soon(now + kPollMs);
     soon(tracker_.due(now));
     int64_t landed = slot_.landed_ms();
@@ -1637,6 +1637,7 @@ void Core::tick(int64_t now)
     }
     track_play(now);
     shelf_.log_tick(now);
+    shelf_.list_tick();
     int64_t through_at = now_ms();
     size_t added = play_through();
     save_queue();

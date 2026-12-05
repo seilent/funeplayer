@@ -285,6 +285,8 @@ public:
     void set_queue(QueueRows q);
     void log_append(fd::PlayEntry e);
     void log_tick(int64_t now_ms);
+    void list_tick();
+    bool list_waiting() const { return !list_waits_.empty() || !list_failed_.empty(); }
     void plays(int64_t log, int64_t after, w::Plays& out) const;
 
     bool listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32_t>& out, std::shared_ptr<const View>& at);
@@ -299,6 +301,11 @@ public:
 private:
     struct ListName {
         std::string source, name;
+    };
+
+    struct ListWait {
+        std::string key;
+        uint64_t seq;
     };
 
     struct Live {
@@ -349,6 +356,7 @@ private:
     void tree_edited(TreeEdit& e, const View& v);
     void merge_trees(const View& v);
     void load_edits();
+    bool read_edit(const std::string& path, TreeEdit& e) const;
     void save_edit(const TreeEdit& e);
     void drop_edits(const std::string& prefix);
     std::string edit_path(const std::string& source) const;
@@ -413,6 +421,8 @@ private:
     std::vector<w::Root> shown_roots_;
     std::shared_ptr<const fd::PlaylistSet> lists_;
     std::map<std::string, TreeEdit> edits_;
+    std::vector<ListWait> list_waits_;
+    std::set<std::string> list_failed_;
     std::shared_ptr<const fd::Snapshot> edit_snap_;
     std::vector<std::string> not_read_;
 };
@@ -420,6 +430,6 @@ private:
 int section_first(const std::vector<uint8_t>& sections, int letter);
 bool read_store(const std::string& path, std::vector<uint8_t>& body);
 std::vector<uint8_t> seal_store(w::Writer& o);
-void write_store(fd::Persist* persist, const std::string& path, std::vector<uint8_t> b);
+uint64_t write_store(fd::Persist* persist, const std::string& path, std::vector<uint8_t> b);
 
 }
