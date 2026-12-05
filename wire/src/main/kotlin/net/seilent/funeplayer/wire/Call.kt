@@ -94,6 +94,9 @@ sealed interface Call {
     data class ArtPick(val offer: Long, val n: Int, val window: PickWindow?, val name: String, val mbid: String?, val library: Boolean) : Call
     data class ArtUndoPick(val key: String, val at: Long) : Call
     data class ArtTryAgain(val key: String, val at: Long) : Call
+    data class Request(val tracks: TrackSet, val index: Int, val shuffle: Boolean) : Call
+    data class Commit(val id: Long) : Call
+    data class Veto(val id: Long) : Call
 }
 
 sealed interface Reply {
@@ -109,6 +112,7 @@ sealed interface Reply {
     data class Renamed(val answer: net.seilent.funekit.api.Renamed) : Reply
     data class Number(val value: Int) : Reply
     data class Offers(val id: Long, val offers: List<PickOffer>, val refused: String? = null) : Reply
+    data class Requested(val id: Long, val track: Long) : Reply
 }
 
 enum class Fault { Argument, State, Busy, Refused, NoCard, NoSpace, Internal }

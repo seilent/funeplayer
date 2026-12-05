@@ -788,6 +788,20 @@ fun Parcel.writeCall(c: Call) {
             writeString(c.key)
             writeLong(c.at)
         }
+        is Call.Request -> {
+            writeInt(80)
+            writeTracks(c.tracks)
+            writeInt(c.index)
+            writeFlag(c.shuffle)
+        }
+        is Call.Commit -> {
+            writeInt(81)
+            writeLong(c.id)
+        }
+        is Call.Veto -> {
+            writeInt(82)
+            writeLong(c.id)
+        }
     }
 }
 
@@ -890,6 +904,9 @@ fun Parcel.readCall(): Call = when (val tag = readInt()) {
     77 -> Call.ArtPick(readLong(), readInt(), readNullable { readWindow() }, text(), readString(), readFlag())
     78 -> Call.ArtUndoPick(text(), readLong())
     79 -> Call.ArtTryAgain(text(), readLong())
+    80 -> Call.Request(readTracks(), readInt(), readFlag())
+    81 -> Call.Commit(readLong())
+    82 -> Call.Veto(readLong())
     else -> throw IllegalArgumentException("call $tag")
 }
 
@@ -949,6 +966,11 @@ fun Parcel.writeReply(r: Reply) {
             for (o in r.offers) writePickOffer(o)
             writeString(r.refused)
         }
+        is Reply.Requested -> {
+            writeInt(13)
+            writeLong(r.id)
+            writeLong(r.track)
+        }
     }
 }
 
@@ -965,6 +987,7 @@ fun Parcel.readReply(): Reply = when (val tag = readInt()) {
     9 -> Reply.Renamed(Renamed.entries[readInt()])
     11 -> Reply.Number(readInt())
     12 -> Reply.Offers(readLong(), List(readInt()) { readPickOffer() }, readString())
+    13 -> Reply.Requested(readLong(), readLong())
     else -> throw IllegalArgumentException("reply $tag")
 }
 

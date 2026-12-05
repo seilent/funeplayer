@@ -773,6 +773,20 @@ object JniCodec {
                 text(c.key)
                 long(c.at)
             }
+            is Call.Request -> {
+                int(80)
+                tracks(c.tracks)
+                int(c.index)
+                flag(c.shuffle)
+            }
+            is Call.Commit -> {
+                int(81)
+                long(c.id)
+            }
+            is Call.Veto -> {
+                int(82)
+                long(c.id)
+            }
         }
     }
 
@@ -898,6 +912,9 @@ object JniCodec {
         77 -> Call.ArtPick(long(), int(), nullable { window() }, text(), nullableText(), flag())
         78 -> Call.ArtUndoPick(text(), long())
         79 -> Call.ArtTryAgain(text(), long())
+        80 -> Call.Request(tracks(), int(), flag())
+        81 -> Call.Commit(long())
+        82 -> Call.Veto(long())
         else -> throw IllegalArgumentException("call $tag")
     }
 
@@ -956,6 +973,11 @@ object JniCodec {
                 }
                 nullableText(r.refused)
             }
+            is Reply.Requested -> {
+                int(13)
+                long(r.id)
+                long(r.track)
+            }
         }
     }
 
@@ -972,6 +994,7 @@ object JniCodec {
         9 -> Reply.Renamed(Renamed.entries[int()])
         11 -> Reply.Number(int())
         12 -> Reply.Offers(long(), List(int()) { PickOffer(text(), text(), text(), int(), int(), nullable { window() }, nullable { int() }) }, nullableText())
+        13 -> Reply.Requested(long(), long())
         else -> throw IllegalArgumentException("reply $tag")
     }
 

@@ -279,6 +279,9 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
             is Call.Delete -> deletes(c)
             is Call.ArtBlock, is Call.ArtUnblock, is Call.ArtSources, is Call.ArtKey, is Call.ArtClear, is Call.ArtBrowse, is Call.ArtOffer, is Call.ArtStop,
             is Call.ArtPick, is Call.ArtUndoPick, is Call.ArtTryAgain -> Reply.Failed(Fault.Refused, NO_FETCH)
+            is Call.Request -> fake.player.request(c.tracks, c.index, c.shuffle)?.let { Reply.Requested(it.id, it.track) } ?: Reply.Done
+            is Call.Commit -> Reply.Flag(fake.player.commit(c.id))
+            is Call.Veto -> done { fake.player.veto(c.id) }
         }
     } catch (e: Expired) {
         Reply.Expired(e.generation)

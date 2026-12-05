@@ -228,6 +228,7 @@ class FuneEngine(
         is Call.PlaylistAdd -> c.copy(tracks = local(c.tracks))
         is Call.FavoritesAdd -> c.copy(tracks = local(c.tracks))
         is Call.Delete -> c.copy(generation = local(null, c.generation))
+        is Call.Request -> c.copy(tracks = local(c.tracks))
         else -> c
     }
 
