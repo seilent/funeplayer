@@ -72,7 +72,7 @@ class DrawerRow(val app: AppEntry?, val letter: Int) {
     val model: RowModel = if (app == null) {
         RowModel(kind = RowKind.Divider, primary = Section.letter(letter), collection = true, appTile = true)
     } else {
-        RowModel(primary = app.label, collection = true, ring = true, art = true, appTile = true)
+        RowModel(primary = app.name, collection = true, ring = true, art = true, appTile = true)
     }
 }
 
@@ -124,6 +124,12 @@ fun drawerFocus(rows: List<DrawerRow>, row: Int, off: Long, view: Long, pitch: L
     return row
 }
 
+fun drawerInto(top: Int, end: Int, off: Int, view: Int): Int = when {
+    top < off -> top
+    end > off + view -> end - view
+    else -> off
+}
+
 fun drawerLetters(rows: List<DrawerRow>): BooleanArray = BooleanArray(Section.count).also { a -> for (r in rows) a[r.letter] = true }
 
 data class RowLook(val alpha: Float, val focused: Boolean, val glow: Float?, val back: Boolean = false, val frame: Float = 0f)
@@ -142,10 +148,12 @@ class DrawerState {
     val fade = ThumbFade()
     val shown = HashMap<AppEntry, ImageBitmap>()
     var composed = false
+    var follow: Pair<String, String>? = null
     private var rows: List<DrawerRow> = emptyList()
 
     fun reset(rows: List<DrawerRow>) {
         this.rows = rows
+        follow = null
         focus.attach()
         focus.set(drawerApp(rows, 0), rows.size, 0L, false)
         press.reset()

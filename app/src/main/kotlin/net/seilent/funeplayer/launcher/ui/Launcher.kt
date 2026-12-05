@@ -619,6 +619,12 @@ private fun rememberDrawer(apps: Apps, page: Scale): DrawerSet {
         if (counted[0] !== rows) {
             touch.count(rows.size, drawerAnchor(counted[0], rows, touch.first))
             counted[0] = rows
+            state.follow?.let { (k, name) ->
+                val i = rows.indexOfFirst { drawerKey(it) == k }
+                if (i >= 0 && rows[i].app?.name != name) return@let
+                state.follow = null
+                if (i >= 0) touch.toPx(drawerInto(touch.topOf(i), touch.topOf(i + 1), touch.px, drawer.geo.bottom - drawer.geo.top))
+            }
         }
     }
     return remember(apps, appRows, drawer, rows, touch) { DrawerSet(apps, appRows, state, drawer, rows, touch) }
@@ -772,7 +778,7 @@ internal fun LauncherPages(
         eqSave.launch(name)
     }
     val hosts = remember { arrayOfNulls<MusicHost<Screen>>(1) }
-    val appActs = remember(apps) { apps?.let { AppActs(it, { sh, pick -> hosts[0]?.openSheet(sh, pick) }, ::launcherLog) } }
+    val appActs = remember(apps) { apps?.let { a -> AppActs(a, { sh, pick -> hosts[0]?.openSheet(sh, pick) }, { hosts[0]?.typed(it) != null }, ::launcherLog) } }
     val eqPage = remember {
         val rows = EngineEq(false, { musicSource?.eq }, eqView, eqRun, {
             eqAsker = false
@@ -1341,7 +1347,7 @@ internal fun LauncherPages(
                     },
                     frozen = d.frozen,
                     leavesLit = { stack.moving },
-                    onHold = { r, b -> r.app?.let { appActs?.held(it, b) } == true },
+                    onHold = { r, b -> r.app?.let { app -> appActs?.held(app, b) { name -> ds.state.follow = drawerKey(r) to name } } == true },
                 )
             }
         }

@@ -48,7 +48,7 @@ fun appsSub(names: List<String>, max64: Int, width64: (String) -> Int): String {
 
 fun appsNames(rows: List<AppRow>, self: String): List<String> =
     rows.filter { it.app.pkg != self }.distinctBy { it.app.user to it.app.pkg }.sortedByDescending { it.app.installed }
-        .map { it.app.label }.distinctBy { asciiLower(it) }
+        .map { it.app.name }.distinctBy { asciiLower(it) }
 
 private fun asciiLower(n: String): String = buildString { for (c in n) append(if (c in 'A'..'Z') c.lowercaseChar() else c) }
 

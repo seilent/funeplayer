@@ -23,15 +23,24 @@ import android.os.HandlerThread
 import android.os.UserHandle
 import android.os.UserManager
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import net.seilent.funekit.kit.art.Art
 import java.io.File
+import java.util.concurrent.Executor
 
 class Apps internal constructor(private val context: Context, handler: Handler) {
     private val launcher = context.getSystemService(LauncherApps::class.java)
     private val users = context.getSystemService(UserManager::class.java)
     private val am = context.getSystemService(ActivityManager::class.java)
-    private val model = AppModel(::query)
+    private val prefs = Prefs.of(context)
+    private val model = AppModel(::query, appMarks(prefs.values.value))
+    private val marks = CoroutineScope(SupervisorJob() + Executor { handler.post(it) }.asCoroutineDispatcher())
     @Volatile
     var iconPx = am.launcherLargeIconSize
     val icons = IconCache(File(context.cacheDir, "icons"), Art.get(context), { iconPx }, render = ::render)
@@ -48,6 +57,8 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
 
         override fun onPackageRemoved(packageName: String, user: UserHandle) {
             drop(user, listOf(packageName))
+            val serial = users.getSerialNumberForUser(user)
+            forget { it.startsWith(appKey(serial, packageName, "")) }
         }
 
         override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
@@ -62,6 +73,9 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             reload()
+            if (intent.action != Intent.ACTION_MANAGED_PROFILE_REMOVED) return
+            val live = serials().toSet()
+            forget { k -> k.substringBefore('.').toLongOrNull()?.let { it !in live } == true }
         }
     }
 
@@ -71,6 +85,7 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
         for (a in RELOAD) filter.addAction(a)
         ContextCompat.registerReceiver(context, receiver, filter, null, handler, ContextCompat.RECEIVER_NOT_EXPORTED)
         handler.post { reload() }
+        marks.launch { prefs.values.map(::appMarks).distinctUntilChanged().collect { model.mark(it) } }
     }
 
     fun launch(app: AppEntry, bounds: Rect?, opts: Bundle?): Boolean {
@@ -97,8 +112,23 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
         }
     }
 
+    fun rename(app: AppEntry, name: String) {
+        prefs.write(mapOf(APP_NAME + app.key to name.takeIf { it != app.label }))
+    }
+
+    private fun forget(gone: (String) -> Boolean) {
+        val change = HashMap<String, String?>()
+        for (k in prefs.values.value.keys) {
+            val p = APP_KEYED.firstOrNull { k.startsWith(it) } ?: continue
+            if (gone(k.substring(p.length))) change[k] = null
+        }
+        if (change.isNotEmpty()) prefs.write(change)
+    }
+
+    private fun serials(): List<Long> = users.userProfiles.map { users.getSerialNumberForUser(it) }.distinct()
+
     private fun reload() {
-        val serials = users.userProfiles.map { users.getSerialNumberForUser(it) }.distinct()
+        val serials = serials()
         model.load(serials)
         icons.sweep(model.rows.value.map { it.app }, serials)
     }
