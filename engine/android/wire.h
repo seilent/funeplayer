@@ -258,7 +258,8 @@ struct State {
 
 struct Event {
     enum Tag : int32_t {
-        Started, Ended, Failed, OutputLost, RouteTimeout, FormatChanged, RouteChanged, Xruns, QueueChanged, Scanned
+        Started, Ended, Failed, OutputLost, RouteTimeout, FormatChanged, RouteChanged, Xruns, QueueChanged, Scanned,
+        NotRenamed
     } tag = QueueChanged;
     int64_t track = 0;
     std::string message;

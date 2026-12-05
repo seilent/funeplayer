@@ -412,6 +412,9 @@ void put(Writer& o, const Event& e)
     case Event::Scanned:
         put_scan(o, e.scan);
         break;
+    case Event::NotRenamed:
+        o.str(e.message);
+        break;
     case Event::OutputLost:
     case Event::RouteTimeout:
     case Event::QueueChanged:

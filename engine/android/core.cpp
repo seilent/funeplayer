@@ -2022,7 +2022,12 @@ void Core::tick(int64_t now)
     }
     track_play(now);
     shelf_.log_tick(now);
-    shelf_.list_tick();
+    for (const std::string& name : shelf_.list_tick()) {
+        w::Event e;
+        e.tag = w::Event::NotRenamed;
+        e.message = name;
+        emit(e);
+    }
     int64_t through_at = now_ms();
     size_t added = play_through();
     save_queue();

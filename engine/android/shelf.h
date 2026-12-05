@@ -286,7 +286,7 @@ public:
     void set_queue(QueueRows q);
     void log_append(fd::PlayEntry e);
     void log_tick(int64_t now_ms);
-    void list_tick();
+    std::vector<std::string> list_tick();
     bool list_waiting() const { return !list_waits_.empty() || !list_failed_.empty(); }
     void plays(int64_t log, int64_t after, w::Plays& out) const;
 
@@ -307,6 +307,13 @@ private:
     struct ListWait {
         std::string key;
         uint64_t seq;
+    };
+
+    struct RenameWait {
+        std::string key;
+        uint64_t seq;
+        std::string name;
+        bool failed;
     };
 
     struct Live {
@@ -358,6 +365,7 @@ private:
     void merge_trees(const View& v);
     void load_edits();
     bool read_edit(const std::string& path, TreeEdit& e) const;
+    static bool read_names(const std::string& path, std::map<std::string, ListName>& out);
     void save_edit(const TreeEdit& e);
     void drop_edits(const std::string& prefix);
     std::string edit_path(const std::string& source) const;
@@ -369,8 +377,8 @@ private:
     void save_pins();
     void save_history();
     void save_favorites();
-    void save_lists();
-    void save_names();
+    uint64_t save_lists();
+    uint64_t save_names();
     void prune_names(const View& v);
     void save_offsets();
     void refresh_names(bool mount = false, bool fresh = false);
@@ -425,6 +433,7 @@ private:
     std::map<std::string, TreeEdit> edits_;
     std::vector<ListWait> list_waits_;
     std::set<std::string> list_failed_;
+    std::map<int64_t, RenameWait> renames_;
     std::shared_ptr<const fd::Snapshot> edit_snap_;
     std::vector<std::string> not_read_;
 };

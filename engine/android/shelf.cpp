@@ -1307,15 +1307,7 @@ void Shelf::load()
     }
     read_favorites(c_.dir + "/" + kFavoritesFile, live_.fav_rev, live_.favorites);
     read_lists(c_.dir + "/" + kListsFile, live_.lists_rev, live_.next_list, live_.lists);
-    if (read_store(c_.dir + "/" + kNamesFile, b)) {
-        w::Reader in(b.data(), b.size());
-        int32_t n = in.i32();
-        for (int32_t i = 0; i < n && in.ok(); i++) {
-            std::string source = in.str(), name = in.str();
-            if (in.ok())
-                live_.list_names[fd::m3u_fold(source)] = {source, name};
-        }
-    }
+    read_names(c_.dir + "/" + kNamesFile, live_.list_names);
     if (read_store(c_.dir + "/" + kOffsetsFile, b)) {
         w::Reader in(b.data(), b.size());
         int32_t n = in.i32();
@@ -1392,7 +1384,7 @@ void Shelf::save_favorites()
         list_waits_.push_back({kFavoritesFile, seq});
 }
 
-void Shelf::save_lists()
+uint64_t Shelf::save_lists()
 {
     w::Writer o;
     o.i64(live_.lists_rev);
@@ -1406,11 +1398,13 @@ void Shelf::save_lists()
         for (uint64_t t : u.tracks)
             o.i64(int64_t(t));
     }
-    if (uint64_t seq = write_store(persist_, c_.dir + "/" + kListsFile, seal_store(o)))
+    uint64_t seq = write_store(persist_, c_.dir + "/" + kListsFile, seal_store(o));
+    if (seq)
         list_waits_.push_back({kListsFile, seq});
+    return seq;
 }
 
-void Shelf::save_names()
+uint64_t Shelf::save_names()
 {
     w::Writer o;
     o.i32(int32_t(live_.list_names.size()));
@@ -1418,7 +1412,10 @@ void Shelf::save_names()
         o.str(n.second.source);
         o.str(n.second.name);
     }
-    write_store(persist_, c_.dir + "/" + kNamesFile, seal_store(o));
+    uint64_t seq = write_store(persist_, c_.dir + "/" + kNamesFile, seal_store(o));
+    if (seq)
+        list_waits_.push_back({kNamesFile, seq});
+    return seq;
 }
 
 void Shelf::prune_names(const View& v)
@@ -1958,6 +1955,21 @@ void Shelf::load_edits()
     }
 }
 
+bool Shelf::read_names(const std::string& path, std::map<std::string, ListName>& out)
+{
+    std::vector<uint8_t> b;
+    if (!read_store(path, b))
+        return false;
+    w::Reader in(b.data(), b.size());
+    int32_t n = in.i32();
+    for (int32_t i = 0; i < n && in.ok(); i++) {
+        std::string source = in.str(), name = in.str();
+        if (in.ok())
+            out[fd::m3u_fold(source)] = {source, name};
+    }
+    return true;
+}
+
 bool Shelf::read_edit(const std::string& path, TreeEdit& e) const
 {
     std::vector<uint8_t> b;
@@ -2286,6 +2298,7 @@ w::Reply Shelf::delete_list(int64_t id, bool* gone)
             live_.lists.erase(it);
             live_.lists_rev++;
             save_lists();
+            renames_.erase(id);
             *gone = true;
             return w::Reply::done();
         }
@@ -2303,6 +2316,7 @@ w::Reply Shelf::delete_list(int64_t id, bool* gone)
     e.d.doc = fd::M3u{};
     e.d.index();
     tree_edited(e, *v);
+    renames_.erase(id);
     *gone = true;
     return w::Reply::done();
 }
@@ -2346,7 +2360,7 @@ w::Reply Shelf::rename_list(int64_t id, const std::string& name)
         if (me) {
             u->name = name;
             u->rev = live_.lists_rev;
-            save_lists();
+            renames_[id] = {kListsFile, save_lists(), name, false};
             return w::Reply::renamed(w::Renamed::Done);
         }
         if (name == file_name(source))
@@ -2354,7 +2368,7 @@ w::Reply Shelf::rename_list(int64_t id, const std::string& name)
         else
             live_.list_names[fd::m3u_fold(source)] = {source, name};
         save_lists();
-        save_names();
+        renames_[id] = {kNamesFile, save_names(), name, false};
     }
     merge_trees(*v);
     return w::Reply::renamed(w::Renamed::Done);
@@ -2391,14 +2405,18 @@ void Shelf::log_tick(int64_t now_ms)
     log_.tick(now_ms);
 }
 
-void Shelf::list_tick()
+std::vector<std::string> Shelf::list_tick()
 {
+    std::vector<std::string> out;
     if (!persist_ || !list_waiting())
-        return;
+        return out;
     uint64_t low = persist_->done_below();
     std::vector<uint64_t> seqs;
     for (const ListWait& lw : list_waits_)
         seqs.push_back(lw.seq);
+    for (const auto& r : renames_)
+        if (!r.second.failed)
+            seqs.push_back(r.second.seq);
     std::vector<uint64_t> bad = persist_->take_failed(seqs);
     for (auto it = list_waits_.begin(); it != list_waits_.end();) {
         bool fail = std::find(bad.begin(), bad.end(), it->seq) != bad.end();
@@ -2410,7 +2428,15 @@ void Shelf::list_tick()
             list_failed_.insert(it->key);
         it = list_waits_.erase(it);
     }
+    for (auto it = renames_.begin(); it != renames_.end();) {
+        RenameWait& r = it->second;
+        r.failed = r.failed || std::find(bad.begin(), bad.end(), r.seq) != bad.end();
+        bool left = std::any_of(list_waits_.begin(), list_waits_.end(),
+                                [&r](const ListWait& lw) { return lw.key == r.key; });
+        it = r.failed || left ? std::next(it) : renames_.erase(it);
+    }
     bool trees = false;
+    std::map<std::string, bool> reread;
     for (auto it = list_failed_.begin(); it != list_failed_.end();) {
         const std::string& key = *it;
         if (std::any_of(list_waits_.begin(), list_waits_.end(), [&key](const ListWait& lw) { return lw.key == key; })) {
@@ -2432,6 +2458,20 @@ void Shelf::list_tick()
                     u.rev = live_.lists_rev;
                 live_.lists = std::move(lists);
             }
+            reread[key] = read;
+        } else if (key == kNamesFile) {
+            std::string path = c_.dir + "/" + kNamesFile;
+            std::map<std::string, ListName> names;
+            bool read = read_names(path, names) || absent(path);
+            fd::log_info("funeplayer: playlist write failed, reread%s\n", read ? "" : " failed");
+            if (read) {
+                std::lock_guard<std::mutex> l(mu_);
+                shared_.reset();
+                live_.lists_rev++;
+                live_.list_names = std::move(names);
+                trees = true;
+            }
+            reread[key] = read;
         } else if (key == kFavoritesFile) {
             std::string path = c_.dir + "/" + kFavoritesFile;
             int64_t rev = 0;
@@ -2470,6 +2510,33 @@ void Shelf::list_tick()
     }
     if (trees)
         merge_trees(*current());
+    if (reread.empty())
+        return out;
+    std::shared_ptr<const View> v = current();
+    std::lock_guard<std::mutex> l(mu_);
+    const fd::PlaylistSet* set = tree_lists(*v, live_);
+    for (auto it = renames_.begin(); it != renames_.end();) {
+        const RenameWait& r = it->second;
+        auto f = reread.find(r.key);
+        if (!r.failed || f == reread.end()) {
+            ++it;
+            continue;
+        }
+        const std::string* shown = nullptr;
+        if (f->second && r.key == kListsFile) {
+            for (const UserList& u : live_.lists)
+                if (u.id == it->first)
+                    shown = &u.name;
+        } else if (f->second && set) {
+            for (const fd::Playlist& p : set->lists)
+                if (int64_t(tree_list_id(p.source)) == it->first && !tree_favorites(p.source))
+                    shown = &shown_name(live_, p);
+        }
+        if (shown && *shown != r.name)
+            out.push_back(*shown);
+        it = renames_.erase(it);
+    }
+    return out;
 }
 
 void Shelf::plays(int64_t log, int64_t after, w::Plays& out) const
