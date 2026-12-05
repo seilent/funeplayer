@@ -44,6 +44,7 @@ constexpr int32_t kNoCheck = INT32_MIN;
 constexpr char kReplugDac[] = "replug the dac";
 constexpr size_t kFailsKept = 64;
 constexpr int32_t kBalanceLimit = 20;
+constexpr int64_t kReplugMs = 5000;
 
 constexpr uint8_t offer_bit(w::Output o)
 {
@@ -77,6 +78,7 @@ public:
     virtual void route(const RouteReq& r, w::RouteAnswer& a) = 0;
     virtual void clear_route() = 0;
     virtual int open(const std::string& path) = 0;
+    virtual void stream_at_most(int pct, int32_t opened) = 0;
     virtual Scaled scale(int fd, int64_t offset, int64_t length, int side, std::vector<uint8_t>& out) = 0;
 };
 
@@ -118,6 +120,7 @@ public:
     void clear(bool always = false);
     void added();
     void dac(std::function<void()> job);
+    std::shared_ptr<std::atomic<bool>> cap(int pct, int32_t opened);
     bool fast(const fa::PcmFormat& f, w::RouteAnswer& a);
     void unfast();
     bool stuck();
@@ -186,6 +189,7 @@ public:
     void end_check() { check_ = kNoCheck; }
     int32_t checking() const { return check_.load(); }
     void settle(bool on) { settle_ = on; }
+    void cap_next(int pct) { cap_ = pct; }
 
     bool open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkRequest& req = fa::SinkRequest{}) override;
     bool prepare() override { return route_.prepare(); }
@@ -225,6 +229,7 @@ private:
     std::atomic<bool> opened_{false}, clear_{false};
     std::atomic<int32_t> check_{kNoCheck};
     std::atomic<bool> settle_{false};
+    std::atomic<int> cap_{-1};
     bool refused_ = false;
     std::mutex fail_mu_;
     std::deque<FailRecord> fails_;
@@ -315,6 +320,12 @@ private:
         Sinks outs;
     };
     enum class Newest : uint8_t { None, Usb, Bt, Wired };
+    struct Replug {
+        bool on = false, playing = false, hit = false, armed = false;
+        Dac dac;
+        std::string name;
+        int64_t gone_ms = -1;
+    };
 
     void ctl_main();
     void drain_cmds();
@@ -328,7 +339,7 @@ private:
     bool usb_wanted() const;
     bool bt_wins() const;
     void flip(w::Output o, bool check);
-    void enter_usb(const std::string& name);
+    void enter_usb(const std::string& name, bool plug);
     void use_dac(const std::string& name);
     void grant(const std::string& name);
     void dac_gone(const std::string& name);
@@ -336,6 +347,7 @@ private:
     void place();
     void apply_level();
     void arm_back();
+    void unplugged(const Dac& d, int level);
     void drain_eq();
     void drain_dels();
     void del_viewed();
@@ -538,6 +550,8 @@ private:
     int32_t bt_out_ = -1;
     std::string bt_out_addr_;
     std::map<std::string, int> bt_levels_;
+    Replug replug_;
+    bool lost_play_ = false;
     bool back_ = false;
     std::string back_name_;
     int32_t back_out_ = -1;

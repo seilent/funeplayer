@@ -90,6 +90,7 @@ public:
     void set_reroute(bool on) { reroute_ = on; }
     void set_gain(int index) { gain_index_ = index; }
     void set_device(int32_t id) { device_ = id; }
+    bool named() const { return device_.load() > 0; }
     void set_taps(Tap* in, Tap* out)
     {
         in_tap_ = in;

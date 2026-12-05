@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -63,7 +64,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         perfect = BitPerfect(AndroidMixers(audio), gates.bitPerfect) { Log.i(LOG, it) }
         dac = UsbDac(AndroidUsbPort(context), AndroidWake(context), gates.usbDirect) { Log.i(LOG, it) }
         dac.start()
-        handle = JniCore.open(dir.path, context.cacheDir.path, TREE, leaseMs, Host(tree, perfect, dac, cut) { id, w, h, c -> onFetched(id, w, h, c) }, gates.mask())
+        handle = JniCore.open(dir.path, context.cacheDir.path, TREE, leaseMs, Host(tree, perfect, dac, audio, cut) { id, w, h, c -> onFetched(id, w, h, c) }, gates.mask())
         check(handle != 0L) { "native core did not start" }
         dac.onAttached = { name, granted ->
             JniCore.usbAttached(handle, name)
@@ -220,6 +221,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         private val tree: SafTree,
         private val bitPerfect: BitPerfect,
         private val dac: UsbDac,
+        private val audio: AudioManager,
         private val cut: ThreadLocal<CancellationSignal?>,
         private val fetched: (String, Int, Int, () -> Boolean) -> ArtScale.Shot,
     ) : JniHost {
@@ -314,6 +316,20 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
         override fun usbLeaked(name: String) = dac.leaked(name)
 
+        override fun streamAtMost(pct: Int, opened: Int) {
+            if (opened >= 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val music = audio.getAudioDevicesForAttributes(MUSIC).firstOrNull()
+                val routed = music?.let { m -> audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == m.type && it.address == m.address }?.id } ?: -1
+                if (routed != opened) {
+                    Log.i(LOG, "stream cap skipped, opened $opened, routed $routed")
+                    return
+                }
+            }
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val at = pct.coerceIn(0, PERCENT) * max / PERCENT
+            if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) > at) audio.setStreamVolume(AudioManager.STREAM_MUSIC, at, 0)
+        }
+
         override fun usbReattach(): ByteArray = JniCodec.encode {
             val (name, id) = dac.reattach()
             text(name)
@@ -343,6 +359,8 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         private const val WAKE = "fp-wake"
         private const val RELEASE_WAIT_MS = 2_500L
         private const val OFFERS_WAIT_MS = 2_500L
+        private const val PERCENT = 100
+        private val MUSIC = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
         private val BLUETOOTH = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
             AudioDeviceInfo.TYPE_BLE_HEADSET,
@@ -397,6 +415,8 @@ interface JniHost {
     fun usbLeaked(name: String)
 
     fun usbReattach(): ByteArray
+
+    fun streamAtMost(pct: Int, opened: Int)
 }
 
 object JniCore {
