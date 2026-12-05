@@ -51,6 +51,7 @@ import net.seilent.funekit.api.Lyrics
 import net.seilent.funekit.api.NoCard
 import net.seilent.funekit.api.NoSpace
 import net.seilent.funekit.api.Page
+import net.seilent.funekit.api.PlayRequest
 import net.seilent.funekit.api.Player
 import net.seilent.funekit.api.PlayModes
 import net.seilent.funekit.api.PlayPrefs
@@ -596,6 +597,13 @@ class FuneClient(
         override suspend fun repeat(mode: Repeat) = done(Call.SetRepeat(mode))
 
         override suspend fun sleep(minutes: Int) = done(Call.Sleep(minutes))
+
+        override suspend fun request(tracks: TrackSet, index: Int, shuffle: Boolean): PlayRequest? =
+            (call(Call.Request(tracks, index, shuffle)) as? Reply.Requested)?.let { PlayRequest(it.id, it.track) }
+
+        override suspend fun commit(request: Long): Boolean = flag(Call.Commit(request))
+
+        override suspend fun veto(request: Long) = done(Call.Veto(request))
     }
 
     private inner class ClientLibrary : Library {
