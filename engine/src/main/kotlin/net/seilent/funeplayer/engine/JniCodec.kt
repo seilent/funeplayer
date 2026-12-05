@@ -437,6 +437,10 @@ object JniCodec {
                 int(9)
                 scan(e.progress)
             }
+            is EngineEvent.NotRenamed -> {
+                int(10)
+                text(e.name)
+            }
         }
     }
 
@@ -451,6 +455,7 @@ object JniCodec {
         7 -> EngineEvent.Xruns(long())
         8 -> EngineEvent.QueueChanged
         9 -> EngineEvent.Scan(scan())
+        10 -> EngineEvent.NotRenamed(text())
         else -> throw IllegalArgumentException("event $tag")
     }
 
@@ -798,6 +803,16 @@ object JniCodec {
                 int(82)
                 long(c.id)
             }
+            is Call.EqMark -> {
+                int(83)
+                long(c.mark)
+                flag(c.correction)
+            }
+            is Call.EqRestore -> {
+                int(84)
+                long(c.mark)
+                flag(c.correction)
+            }
         }
     }
 
@@ -926,6 +941,8 @@ object JniCodec {
         80 -> Call.Request(tracks(), int(), flag())
         81 -> Call.Commit(long())
         82 -> Call.Veto(long())
+        83 -> Call.EqMark(long(), flag())
+        84 -> Call.EqRestore(long(), flag())
         else -> throw IllegalArgumentException("call $tag")
     }
 

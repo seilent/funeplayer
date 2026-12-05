@@ -439,6 +439,10 @@ fun Parcel.writeEvent(e: EngineEvent) {
             writeInt(9)
             writeScan(e.progress)
         }
+        is EngineEvent.NotRenamed -> {
+            writeInt(10)
+            writeString(e.name)
+        }
     }
 }
 
@@ -453,6 +457,7 @@ fun Parcel.readEvent(): EngineEvent = when (val tag = readInt()) {
     7 -> EngineEvent.Xruns(readLong())
     8 -> EngineEvent.QueueChanged
     9 -> EngineEvent.Scan(readScan())
+    10 -> EngineEvent.NotRenamed(text())
     else -> throw IllegalArgumentException("event $tag")
 }
 
@@ -813,6 +818,16 @@ fun Parcel.writeCall(c: Call) {
             writeInt(82)
             writeLong(c.id)
         }
+        is Call.EqMark -> {
+            writeInt(83)
+            writeLong(c.mark)
+            writeFlag(c.correction)
+        }
+        is Call.EqRestore -> {
+            writeInt(84)
+            writeLong(c.mark)
+            writeFlag(c.correction)
+        }
     }
 }
 
@@ -918,6 +933,8 @@ fun Parcel.readCall(): Call = when (val tag = readInt()) {
     80 -> Call.Request(readTracks(), readInt(), readFlag())
     81 -> Call.Commit(readLong())
     82 -> Call.Veto(readLong())
+    83 -> Call.EqMark(readLong(), readFlag())
+    84 -> Call.EqRestore(readLong(), readFlag())
     else -> throw IllegalArgumentException("call $tag")
 }
 

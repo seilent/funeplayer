@@ -21,6 +21,7 @@ import net.seilent.funekit.api.PlayerState
 import net.seilent.funekit.api.Refused
 import net.seilent.funekit.api.Stale
 import net.seilent.funekit.api.engine.Dac
+import net.seilent.funekit.api.engine.EqAnswer
 import net.seilent.funekit.fake.Fake
 import net.seilent.funekit.fake.FakeEq
 import net.seilent.funeplayer.wire.Answer
@@ -46,6 +47,7 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
 
     private val work = Channel<Work>(Channel.UNLIMITED)
     private val sent = HashMap<KClass<out Item>, Item>()
+    private val marks = HashMap<Boolean, Pair<Long, Long>>()
     private val photoState = MutableStateFlow(Item.PhotoState(true, 0))
     private var state: PlayerState? = null
 
@@ -282,6 +284,8 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
             is Call.Request -> fake.player.request(c.tracks, c.index, c.shuffle)?.let { Reply.Requested(it.id, it.track) } ?: Reply.Done
             is Call.Commit -> Reply.Flag(fake.player.commit(c.id))
             is Call.Veto -> done { fake.player.veto(c.id) }
+            is Call.EqMark -> done { marks[c.correction] = c.mark to stage(c.correction).snapshot() }
+            is Call.EqRestore -> restore(c)
         }
     } catch (e: Expired) {
         Reply.Expired(e.generation)
@@ -311,6 +315,11 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
     private fun stage(correction: Boolean): FakeEq = if (correction) fake.correction else fake.eq
 
     private fun eq(r: EqResult): Reply = Reply.Eq(r.answer, r.name, r.log, r.text)
+
+    private suspend fun restore(c: Call.EqRestore): Reply {
+        val m = marks[c.correction]?.takeIf { it.first == c.mark } ?: return eq(EqResult(EqAnswer.Refused))
+        return eq(stage(c.correction).restore(m.second))
+    }
 
     private companion object {
         const val ART = "art"

@@ -27,6 +27,7 @@ import net.seilent.funekit.screens.eq.EqPivot
 import net.seilent.funekit.screens.eq.EqRow
 import net.seilent.funekit.screens.eq.EqRows
 import net.seilent.funekit.screens.eq.EqSaved
+import net.seilent.funekit.screens.eq.EqSnap
 import net.seilent.funekit.screens.eq.ask
 import net.seilent.funekit.screens.eq.eqGridOf
 import net.seilent.funekit.screens.eq.eqLevelRows
@@ -49,6 +50,8 @@ private const val NAME_NOT_ALLOWED = "name not allowed"
 private val bandsMax: Int = Tok.eq_bands.toInt()
 
 private class Laid(val lay: (EqView) -> EqView)
+
+private class Mark(val id: Long, val view: EqView) : EqSnap
 
 fun eqProfileText(v: EqView): String = if (v.missing) v.key + MISSING else v.key
 
@@ -210,6 +213,14 @@ class EngineEq(
     }
 
     override suspend fun remove(slot: String): EqOutcome = edit({ it.copy(filters = it.filters.dropLast(1)) }) { it.remove() }
+
+    override fun snapshot(slot: String): EqSnap = Mark(checkNotNull(eq()) { "an eq snapshot comes from a listed pivot" }.snapshot(), shown())
+
+    override suspend fun restore(slot: String, snap: EqSnap): EqOutcome {
+        val m = snap as Mark
+        val v = m.view
+        return outcome(send({ it.copy(on = v.on, key = v.key, shown = v.shown, origin = v.origin) }) { it.restore(m.id) })
+    }
 
     fun imported(name: String, text: String?) {
         if (eq() == null || text == null) {

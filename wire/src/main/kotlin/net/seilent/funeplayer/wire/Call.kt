@@ -97,6 +97,8 @@ sealed interface Call {
     data class Request(val tracks: TrackSet, val index: Int, val shuffle: Boolean) : Call
     data class Commit(val id: Long) : Call
     data class Veto(val id: Long) : Call
+    data class EqMark(val mark: Long, val correction: Boolean = false) : Call
+    data class EqRestore(val mark: Long, val correction: Boolean = false) : Call
 }
 
 sealed interface Reply {

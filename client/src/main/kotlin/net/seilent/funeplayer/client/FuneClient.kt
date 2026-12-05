@@ -338,6 +338,16 @@ class FuneClient(
         }
     }
 
+    private fun post(id: Long, c: Call): Long {
+        val l = synchronized(lock) { link?.takeIf { up.value == it.serial } } ?: return 0L
+        return try {
+            l.fune.call(l.listener, id, CallP(c))
+            id
+        } catch (e: RemoteException) {
+            0L
+        }
+    }
+
     private suspend fun <T> read(block: suspend () -> T): T {
         if (coroutineContext[FailFast] != null) {
             if (up.value == 0L) throw Disconnected()
@@ -710,6 +720,10 @@ class FuneClient(
         override suspend fun export(key: String): EqResult = eqResult(Call.EqExport(key))
 
         override suspend fun rename(key: String, name: String): EqResult = eqResult(Call.EqRename(key, name))
+
+        override fun snapshot(): Long = ids.incrementAndGet().let { post(it, Call.EqMark(it, correction)) }
+
+        override suspend fun restore(snapshot: Long): EqResult = eqResult(Call.EqRestore(snapshot, correction))
     }
 
     private inner class ClientModes : PlayModes {
