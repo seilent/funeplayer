@@ -404,6 +404,7 @@ private:
     VolumeOwner volume_;
     fd::PlayTracker tracker_;
     std::vector<fd::PlayEdge> edges_;
+    uint64_t recorded_ = 0;
     Outbox out_;
     EqStore eq_;
     Deleter del_;

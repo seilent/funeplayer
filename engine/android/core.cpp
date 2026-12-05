@@ -1708,6 +1708,10 @@ void Core::track_play(int64_t now)
     s.dur_ms = duration_ms();
     s.playing = session_.status() == fa::Session::Status::Playing;
     s.held = s.playing && !session_.pos_valid();
+    if (s.playing && s.track != recorded_ && v->track_of(s.track) != fd::kNone) {
+        recorded_ = s.track;
+        shelf_.played(s.track);
+    }
     for (const fd::PlayEdge& e : edges)
         tracker_.edge(e);
     tracker_.sample(s);
@@ -1744,7 +1748,6 @@ void Core::track_play(int64_t now)
         e.zone_s = 0;
         e.start_local_s = int64_t(time(nullptr)) - (now - e.boot_open) / 1000;
         shelf_.log_append(e);
-        shelf_.played(e);
     }
 }
 

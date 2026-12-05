@@ -26,6 +26,7 @@ namespace fp {
 
 constexpr int64_t kScanPollMs = 250;
 constexpr size_t kHistoryRows = 100;
+constexpr size_t kHistoryCap = 2000;
 constexpr size_t kOffsetsCap = 4096;
 constexpr uint32_t kListShift = 32;
 std::string lrc_text(const std::vector<fd::LrcLine>& lines);
@@ -281,7 +282,7 @@ public:
     void set_offset(int64_t track, int32_t ms);
     int lyric_put(int64_t track, const std::string& text);
     int lyric_del(int64_t track);
-    void played(const fd::PlayEntry& e);
+    void played(uint64_t id);
     void set_queue(QueueRows q);
     void log_append(fd::PlayEntry e);
     void log_tick(int64_t now_ms);
@@ -363,9 +364,9 @@ private:
     void publish(std::shared_ptr<View> v);
     void prune_pins(const View& v, const View* was, const std::vector<std::string>& not_read);
     void move_albums(const fd::AlbumMoves& moves);
-    void history_from_log();
     void load();
     void save_pins();
+    void save_history();
     void save_favorites();
     void save_lists();
     void save_names();

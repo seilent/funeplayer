@@ -25,6 +25,7 @@ namespace fp {
 namespace {
 
 constexpr char kPinsFile[] = "pins.bin";
+constexpr char kHistoryFile[] = "history.bin";
 constexpr char kFavoritesFile[] = "favorites.bin";
 constexpr char kListsFile[] = "lists.bin";
 constexpr char kNamesFile[] = "list-names.bin";
@@ -1231,7 +1232,6 @@ bool Shelf::start(fd::Persist* persist)
         log_.attach(persist_, c_.dir + "/" + fd::kPlayLogFile);
         log_.load();
     }
-    history_from_log();
     publish(std::make_shared<View>(1, fd::Snapshot::empty(), nullptr, nullptr, std::vector<uint32_t>{}, c_.tree));
     fd::ScanOptions o;
     o.root = c_.tree;
@@ -1276,6 +1276,15 @@ void Shelf::load()
             uint64_t id = uint64_t(in.i64());
             if (in.ok())
                 live_.pins.push_back({k, id});
+        }
+    }
+    if (read_store(c_.dir + "/" + kHistoryFile, b)) {
+        w::Reader in(b.data(), b.size());
+        int32_t n = in.i32();
+        for (int32_t i = 0; i < n && in.ok(); i++) {
+            uint64_t id = uint64_t(in.i64());
+            if (in.ok())
+                live_.history.push_back(id);
         }
     }
     if (read_store(c_.dir + "/" + kFavoritesFile, b)) {
@@ -1352,6 +1361,15 @@ void Shelf::save_pins()
         o.i64(int64_t(p.id));
     }
     write_store(persist_, c_.dir + "/" + kPinsFile, seal_store(o));
+}
+
+void Shelf::save_history()
+{
+    w::Writer o;
+    o.i32(int32_t(live_.history.size()));
+    for (uint64_t id : live_.history)
+        o.i64(int64_t(id));
+    write_store(persist_, c_.dir + "/" + kHistoryFile, seal_store(o));
 }
 
 void Shelf::save_favorites()
@@ -1450,21 +1468,6 @@ std::string Shelf::root_name(const std::string& uri) const
     std::string tail = unescape(slash == std::string::npos ? uri : uri.substr(slash + 1));
     size_t colon = tail.rfind(':');
     return colon == std::string::npos ? tail : tail.substr(colon + 1);
-}
-
-void Shelf::history_from_log()
-{
-    std::vector<uint64_t> h;
-    {
-        std::lock_guard<std::mutex> l(log_mu_);
-        const std::deque<fd::PlayEntry>& es = log_.entries();
-        for (auto it = es.rbegin(); it != es.rend() && h.size() < kHistoryRows; ++it)
-            if (it->track && std::find(h.begin(), h.end(), it->track) == h.end())
-                h.push_back(it->track);
-    }
-    std::lock_guard<std::mutex> l(mu_);
-    shared_.reset();
-    live_.history = std::move(h);
 }
 
 void Shelf::publish(std::shared_ptr<View> v)
@@ -2344,8 +2347,14 @@ void Shelf::set_offset(int64_t track, int32_t ms)
 
 void Shelf::log_append(fd::PlayEntry e)
 {
-    std::lock_guard<std::mutex> l(log_mu_);
-    log_.append(std::move(e));
+    {
+        std::lock_guard<std::mutex> l(log_mu_);
+        log_.append(std::move(e));
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    live_.qp_rev++;
+    save_pins();
 }
 
 void Shelf::log_tick(int64_t now_ms)
@@ -2454,19 +2463,20 @@ void Shelf::plays(int64_t log, int64_t after, w::Plays& out) const
     }
 }
 
-void Shelf::played(const fd::PlayEntry& e)
+void Shelf::played(uint64_t id)
 {
-    if (!e.track)
-        return;
     std::lock_guard<std::mutex> l(mu_);
-    shared_.reset();
     auto& h = live_.history;
-    h.erase(std::remove(h.begin(), h.end(), e.track), h.end());
-    h.insert(h.begin(), e.track);
-    if (h.size() > kHistoryRows)
-        h.resize(kHistoryRows);
+    if (!h.empty() && h.front() == id)
+        return;
+    shared_.reset();
+    h.erase(std::remove(h.begin(), h.end(), id), h.end());
+    h.insert(h.begin(), id);
+    if (h.size() > kHistoryCap)
+        h.resize(kHistoryCap);
     live_.qp_rev++;
     save_pins();
+    save_history();
 }
 
 void Shelf::set_queue(QueueRows q)
@@ -2536,6 +2546,8 @@ void Shelf::live_rows(const View& v, const Live& s, const w::Listing& l, Listed&
     case w::Listing::History:
         out.revision = s.qp_rev;
         for (uint64_t id : s.history) {
+            if (out.rows.size() >= kHistoryRows)
+                break;
             uint32_t t = v.track_of(id);
             if (t != fd::kNone)
                 out.rows.push_back(v.song_row(t));
