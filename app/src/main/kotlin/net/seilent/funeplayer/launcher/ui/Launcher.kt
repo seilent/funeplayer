@@ -138,7 +138,6 @@ import net.seilent.funekit.kit.touch.Arbiter
 import net.seilent.funekit.kit.touch.Gesture
 import net.seilent.funekit.kit.touch.Kind
 import net.seilent.funekit.kit.touch.ListTouch
-import net.seilent.funekit.kit.touch.RowSpec
 import net.seilent.funekit.kit.touch.Swipe
 import net.seilent.funekit.kit.touch.Swipes
 import net.seilent.funekit.kit.touch.arbiter
@@ -618,7 +617,7 @@ private fun rememberDrawer(apps: Apps, page: Scale): DrawerSet {
     val drawer = remember(page, chrome) { Drawer(page, chrome, state) }
     val rows = remember(all) { drawerRows(appRows, all.top.filter { it.app.pkg != context.packageName }) }
     val hidden = remember(all) { all.hidden.filter { it.pkg != context.packageName } }
-    val touch = rememberListTouch(Kind.List, page, rows = RowSpec(drawer.geo.pitch, drawer.geo.bottom - drawer.geo.top), fling = rememberPlatformFling())
+    val touch = rememberListTouch(Kind.List, page, rows = drawer.geo.spec, fling = rememberPlatformFling())
     val counted = remember { arrayOfNulls<List<DrawerRow>>(1) }
     SideEffect {
         apps.iconPx = Rows.appTile(page, 0, true).w

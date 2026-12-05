@@ -56,6 +56,7 @@ import net.seilent.funekit.kit.tileGlows
 import net.seilent.funekit.kit.touch.Arbiter
 import net.seilent.funekit.kit.touch.FuneList
 import net.seilent.funekit.kit.touch.ListTouch
+import net.seilent.funekit.kit.touch.RowSpec
 import net.seilent.funekit.kit.touch.Tap
 import net.seilent.funekit.px
 import net.seilent.funeplayer.launcher.AppEntry
@@ -146,6 +147,7 @@ class DrawerGeo(val s: Scale) {
     val top: Int = px(s.board.page_contentTop, s.ppu)
     val bottom: Int = px(s.stdContentBottom, s.stdPpu)
     val pitch: Int = Rows.pitch(s, true)
+    val spec: RowSpec = RowSpec(pitch, bottom - top)
 }
 
 class DrawerState {
@@ -283,7 +285,8 @@ fun DrawerLayer(
 ) {
     val s = d.s
     val g = d.geo
-    val buckets = remember { (0 until Section.count).toList() }
+    val buckets = remember(rows) { drawerLetters(rows).let { a -> (0 until Section.count).filter { a[it] } } }
+    val scrubs = live && buckets.isNotEmpty() && g.spec.topOf(rows.size) > g.bottom - g.top
     SideEffect { d.st.refocus(rows, now()) }
     val bar = remember(d, rows.size) { d.thumbAt(rows.size, 0) }
     val rowTap: (Int) -> Tap? = { i ->
@@ -327,7 +330,7 @@ fun DrawerLayer(
         Column {
             Box(Modifier.pxSize(s.widthPx, g.top))
             val list = Modifier.pxSize(s.widthPx, g.bottom - g.top)
-            Box(if (live) list.edgeScrub(s, buckets, a) { d.jumpTo(rows, touch, it, now()); poke() } else list) {
+            Box(if (scrubs) list.edgeScrub(s, buckets, a) { d.jumpTo(rows, touch, it, now()); poke() } else list) {
                 FuneList(a, touch, Modifier.pxSize(s.widthPx, g.bottom - g.top), if (live) 0 else HIDDEN, rowTap) {
                     itemsIndexed(rows, key = { _, r -> drawerKey(r) }) { i, r ->
                         val icon = rememberIcon(apps, d, r.app)
