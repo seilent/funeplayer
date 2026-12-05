@@ -135,6 +135,7 @@ public:
     void flush();
     void skip(uint64_t frames);
     void aim(int index);
+    void offsets(int left, int right);
     uint32_t wire_bytes() const { return channels_ * enc_bytes(enc_); }
 
 private:

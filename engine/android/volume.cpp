@@ -72,25 +72,4 @@ int VolumeOwner::volume() const
     return r ? r->level : kNewDacLevel;
 }
 
-int VolumeOwner::app_index() const
-{
-    if (!owned())
-        return kUnityIndex;
-    int v = volume();
-    if (!unit_.present)
-        return v;
-    return v >= unit_.floor ? kUnityIndex : kUnityIndex - (unit_.floor - v);
-}
-
-int VolumeOwner::unit_index() const
-{
-    return owned() && unit_.present ? volume() : -1;
-}
-
-bool VolumeOwner::bit_perfect(bool dsp) const
-{
-    return route_ != Route::System && (route_ != Route::Usb || attached_) && !dsp && !ducked_ &&
-           app_index() == kUnityIndex;
-}
-
 }

@@ -11,10 +11,6 @@ class AudioVolume(context: Context) : StreamVolume {
 
     override fun max(): Int = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
 
-    override fun adjust(direction: Int, flags: Int) {
-        audio?.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, flags)
-    }
-
     override fun set(index: Int, flags: Int) {
         audio?.setStreamVolume(AudioManager.STREAM_MUSIC, index, flags)
     }

@@ -128,13 +128,30 @@ void UsbSink::lose(const char* why)
 
 void UsbSink::set_level(int index)
 {
-    int app;
+    int app, left, right;
     {
         std::lock_guard<std::mutex> l(lmu_);
         level_ = std::clamp(index, 0, kUnityIndex);
-        app = app_index();
+        gains(app, left, right);
     }
     ring_.aim(app);
+    ring_.offsets(left, right);
+}
+
+void UsbSink::set_balance(int half_db)
+{
+    int app, left, right;
+    {
+        std::lock_guard<std::mutex> l(lmu_);
+        if (half_db == bal_)
+            return;
+        bal_ = half_db;
+        gains(app, left, right);
+        if (hold_.load())
+            balance_line(app, left, right);
+    }
+    ring_.aim(app);
+    ring_.offsets(left, right);
 }
 
 int UsbSink::unit_index() const
@@ -143,12 +160,47 @@ int UsbSink::unit_index() const
     return std::max(level_, floor);
 }
 
-int UsbSink::app_index() const
+int UsbSink::channel_index(int index, uint8_t c) const
 {
-    if (!unit_live_)
-        return level_;
+    if (!split())
+        return index;
+    if (c == 0)
+        return kUnityIndex;
+    if (c != 1 && c != 2)
+        return index;
+    int off = std::max(0, c == 1 ? bal_ : -bal_);
+    return std::max(index - off, std::max(0, uac::index_of(unit_.min)));
+}
+
+void UsbSink::gains(int& app, int& left, int& right) const
+{
+    int l = std::max(0, bal_), r = std::max(0, -bal_);
+    if (!unit_live_) {
+        app = level_;
+        left = l;
+        right = r;
+        return;
+    }
     int floor = std::max(0, uac::index_of(unit_.min));
-    return level_ >= floor ? kUnityIndex : kUnityIndex - (floor - level_);
+    auto at = [floor](int v) { return v >= floor ? kUnityIndex : kUnityIndex - (floor - v); };
+    if (!split()) {
+        app = at(level_);
+        left = l;
+        right = r;
+        return;
+    }
+    int a = at(level_ - l), b = at(level_ - r);
+    app = std::max(a, b);
+    left = app - a;
+    right = app - b;
+}
+
+void UsbSink::balance_line(int app, int left, int right) const
+{
+    bool per = unit_live_ && split();
+    int idx = unit_index();
+    log_balance(std::max(0, bal_), std::max(0, -bal_), per ? channel_index(idx, 1) : -1, per ? channel_index(idx, 2) : -1,
+                kUnityIndex - app + left, kUnityIndex - app + right);
 }
 
 int16_t UsbSink::unit_value(int index) const
@@ -286,22 +338,26 @@ void UsbSink::unit_send(DacHold& h, int index)
 {
     int16_t v = unit_value(index);
     bool was_mute = sent_index_ == 0;
-    if (sent_index_ >= 0 && v == unit_value(sent_index_) && was_mute == (index == 0)) {
+    bool same = sent_index_ >= 0 && v == unit_value(sent_index_) && sent_bal_ == bal_;
+    if (same && was_mute == (index == 0)) {
         sent_index_ = index;
         return;
     }
     if (index == 0 && !was_mute)
         mute_send(h, true);
-    if (sent_index_ < 0 || v != unit_value(sent_index_)) {
-        uint8_t b[2];
-        put_le(b, uint16_t(v), 2);
-        for (uint8_t c = 0; c < 32; c++)
-            if (unit_.volume >> c & 1)
-                h.send(uac::entity(false, uac::kCur, uac::kVolume, c, unit_.id, h.dev.control_iface), b, 2);
+    if (!same) {
+        for (uint8_t c = 0; c < 32; c++) {
+            if (!(unit_.volume >> c & 1))
+                continue;
+            uint8_t b[2];
+            put_le(b, uint16_t(unit_value(channel_index(index, c))), 2);
+            h.send(uac::entity(false, uac::kCur, uac::kVolume, c, unit_.id, h.dev.control_iface), b, 2);
+        }
     }
     if (index > 0 && was_mute)
         mute_send(h, false);
     sent_index_ = index;
+    sent_bal_ = bal_;
 }
 
 bool UsbSink::set_unit(DacHold& h)
@@ -313,7 +369,10 @@ bool UsbSink::set_unit(DacHold& h)
     if (!unit_.present)
         return true;
     int idx = unit_index();
-    int16_t v = unit_value(idx);
+    int bal = bal_;
+    int16_t vs[32];
+    for (uint8_t c = 0; c < 32; c++)
+        vs[c] = unit_value(channel_index(idx, c));
     UnitRange u = unit_;
     l.unlock();
     uint8_t ac = h.dev.control_iface;
@@ -332,11 +391,11 @@ bool UsbSink::set_unit(DacHold& h)
         for (uint8_t c = 0; c < 32; c++)
             if ((u.mute >> c & 1) && !set(uac::kMute, c, &on, 1))
                 return false;
-    uint8_t b[2];
-    put_le(b, uint16_t(v), 2);
     for (uint8_t c = 0; c < 32 && !dead; c++) {
         if (!(u.volume >> c & 1))
             continue;
+        uint8_t b[2];
+        put_le(b, uint16_t(vs[c]), 2);
         if (!set(uac::kVolume, c, b, 2))
             return false;
         uint8_t r[2] = {};
@@ -345,7 +404,7 @@ bool UsbSink::set_unit(DacHold& h)
         if (e == UsbErr::NoDevice)
             return false;
         int back = int16_t(uint16_t(le(r, 2)));
-        dead = dead || e != UsbErr::Ok || got < 2 || std::abs(back - v) > std::max(1, u.res);
+        dead = dead || e != UsbErr::Ok || got < 2 || std::abs(back - vs[c]) > std::max(1, u.res);
     }
     if (idx > 0 && !dead)
         for (uint8_t c = 0; c < 32; c++)
@@ -356,6 +415,7 @@ bool UsbSink::set_unit(DacHold& h)
     unit_dead_ = dead;
     uglide_.reset(idx);
     sent_index_ = idx;
+    sent_bal_ = bal;
     if (dead)
         fd::log_info("funeplayer: usb unit %u did not read back, the app gain takes the level\n", unsigned(u.id));
     return true;
@@ -367,15 +427,19 @@ bool UsbSink::check_unit(DacHold& h)
     if (!unit_live_)
         return true;
     UnitRange u = unit_;
-    int16_t v = unit_value(unit_index());
+    int idx = unit_index();
+    int16_t vs[32];
+    for (uint8_t c = 0; c < 32; c++)
+        vs[c] = unit_value(channel_index(idx, c));
     l.unlock();
     uint8_t get_cur = h.dev.uac2() ? uac::kCur : uac::kGetCur;
     bool dead = false;
-    uint8_t b[2];
-    put_le(b, uint16_t(v), 2);
     for (uint8_t c = 0; c < 32 && !dead; c++) {
         if (!(u.volume >> c & 1))
             continue;
+        int16_t v = vs[c];
+        uint8_t b[2];
+        put_le(b, uint16_t(v), 2);
         for (int i = 0; i < 2; i++) {
             uint8_t r[2] = {};
             uint32_t got = 0;
@@ -703,7 +767,7 @@ void UsbSink::service(int64_t now)
     if (!unit_live_)
         return;
     uglide_.aim(unit_index());
-    if (uglide_.tick())
+    if (uglide_.tick() || sent_bal_ != bal_)
         unit_send(*h, uglide_.at());
 }
 
@@ -992,12 +1056,14 @@ bool UsbSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkRe
                                       plan_.feedback);
     geo_ = usb_geometry(in.rate, plan_.service_hz, block_, usb_cap_in(pump_->cap(), in.rate, plan_.rate));
     uint32_t ring = uint32_t(std::max<uint64_t>(uint64_t(geo_.ring) * den_ / num_, uint64_t(block_) * den_ / num_ + 1));
-    int app;
+    int app, left, right;
     {
         std::lock_guard<std::mutex> l(lmu_);
-        app = app_index();
+        gains(app, left, right);
+        balance_line(app, left, right);
     }
     ring_.open(fmt_, plan_.channels, plan_.rate, ring, plan_.enc, dop_, app);
+    ring_.offsets(left, right);
     in_frame_ = 0;
     if (plan_.feedback == UacFeedback::Implicit)
         for (const UacAlt& a : h.dev.alts)

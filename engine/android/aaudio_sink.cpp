@@ -238,6 +238,16 @@ void AAudioSink::drop(bool wait)
     post(j);
 }
 
+void AAudioSink::set_balance(int left, int right, bool shown)
+{
+    bool moved = left != bal_left_.exchange(left);
+    moved = right != bal_right_.exchange(right) || moved;
+    if (!moved || !shown || !live_.load())
+        return;
+    int app = kUnityIndex - gain_index_.load();
+    log_balance(left, right, -1, -1, app + left, app + right);
+}
+
 void AAudioSink::abort()
 {
     {
@@ -473,12 +483,15 @@ bool AAudioSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::Sin
     latency_now_ = measured_ ? l->second : 0;
     buffer_ = stream_->set_buffer(measured_ ? budget(latency_now_) : kBursts * burst_);
     gain_.setup(c.rate, gain_index_);
+    int app = kUnityIndex - gain_index_.load();
+    log_balance(bal_left_, bal_right_, -1, -1, app + bal_left_, app + bal_right_);
     restart();
     started_ = false;
     start_ns_ = 0;
     win_ = 0;
     drained_ = false;
     open_ = true;
+    live_ = true;
     publish();
     info.format = fmt_;
     info.channels = channels;
@@ -630,6 +643,7 @@ bool AAudioSink::emit(const uint8_t* p, uint32_t frames, uint32_t fade)
         const uint8_t* src = p + size_t(done) * frame_bytes_;
         const uint8_t* out = src;
         gain_.aim(gain_index_);
+        gain_.offsets(bal_left_, bal_right_);
         if (fade || !gain_.unity() || !enc_copies(cfg_.enc)) {
             memcpy(work_.data(), src, size_t(m) * frame_bytes_);
             gain_.run(work_.data(), fmt_, m, cfg_.channels, fade, done);
@@ -803,6 +817,7 @@ void AAudioSink::shut()
     bound_ = false;
     pending_ = 0;
     open_ = false;
+    live_ = false;
     started_ = false;
 }
 

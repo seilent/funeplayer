@@ -211,6 +211,12 @@ void UsbRing::aim(int index)
     gain_.aim(index);
 }
 
+void UsbRing::offsets(int left, int right)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    gain_.offsets(left, right);
+}
+
 void UsbRing::fill(uint8_t* out, uint32_t frames)
 {
     if (!dop_) {

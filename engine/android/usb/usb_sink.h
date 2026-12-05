@@ -41,6 +41,7 @@ public:
 
     void abort();
     void set_level(int index);
+    void set_balance(int half_db);
     void set_dsp(bool on) { dsp_ = on; }
     void set_taps(Tap* in, Tap* out)
     {
@@ -71,7 +72,10 @@ private:
     bool set_unit(DacHold& h);
     bool check_unit(DacHold& h);
     int unit_index() const;
-    int app_index() const;
+    bool split() const { return (unit_.volume & 6u) == 6u; }
+    int channel_index(int index, uint8_t c) const;
+    void gains(int& app, int& left, int& right) const;
+    void balance_line(int app, int left, int right) const;
     int16_t unit_value(int index) const;
     void unit_send(DacHold& h, int index);
     void mute_send(DacHold& h, bool on);
@@ -151,6 +155,8 @@ private:
 
     std::mutex lmu_;
     int level_ = kNewDacLevel;
+    int bal_ = 0;
+    int sent_bal_ = 0;
     UnitRange unit_;
     bool unit_live_ = false;
     Glide uglide_;

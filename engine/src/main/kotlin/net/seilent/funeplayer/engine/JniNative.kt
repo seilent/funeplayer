@@ -330,6 +330,11 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
             if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) > at) audio.setStreamVolume(AudioManager.STREAM_MUSIC, at, 0)
         }
 
+        override fun streamSet(pct: Int) {
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (pct.coerceIn(0, PERCENT) * max + PERCENT / 2) / PERCENT, 0)
+        }
+
         override fun usbReattach(): ByteArray = JniCodec.encode {
             val (name, id) = dac.reattach()
             text(name)
@@ -417,6 +422,8 @@ interface JniHost {
     fun usbReattach(): ByteArray
 
     fun streamAtMost(pct: Int, opened: Int)
+
+    fun streamSet(pct: Int)
 }
 
 object JniCore {

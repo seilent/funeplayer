@@ -9,7 +9,6 @@ namespace fp {
 constexpr int kVolumeMax = 255;
 constexpr int kVolumeFloorDb2 = -141;
 constexpr int kVolumeSpan = -kVolumeFloorDb2;
-constexpr int kVolumeStepPct = 5;
 
 constexpr std::array<uint8_t, 101> volume_table()
 {

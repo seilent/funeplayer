@@ -168,8 +168,8 @@ class EnginePlayer(
         if (remote == null) {
             b.setDeviceInfo(DeviceInfo.UNKNOWN)
         } else {
-            val (pct, step) = remote
-            b.setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(detents(PERCENT, step)).build())
+            val (pct, step, max) = remote
+            b.setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(detents(max, step)).build())
                 .setDeviceVolume(detents(pct, step))
         }
         val w = window.value?.takeIf { it.rows.isNotEmpty() }
@@ -243,10 +243,10 @@ class EnginePlayer(
 
     override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> = future(Call.StepVolume(-1))
 
-    private fun remote(sound: Sound?): Pair<Int, Int>? {
+    private fun remote(sound: Sound?): Triple<Int, Int, Int>? {
         val pct = sound?.volumePct ?: return null
         val step = sound.volumeStepPct?.takeIf { it > 0 } ?: return null
-        return pct to step
+        return Triple(pct, step, sound.maxVolume)
     }
 
     private fun detents(pct: Int, step: Int): Int = (pct + step - 1) / step

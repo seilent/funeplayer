@@ -482,6 +482,17 @@ std::shared_ptr<std::atomic<bool>> Router::cap(int pct, int32_t opened)
     return done;
 }
 
+void Router::set_stream(int pct)
+{
+    Job j;
+    j.kind = Kind::Run;
+    j.run = [this, pct]() {
+        if (host_)
+            host_->stream_set(pct);
+    };
+    post(audio_, std::move(j));
+}
+
 bool Router::fast(const fa::PcmFormat& f, w::RouteAnswer& a)
 {
     std::lock_guard<std::mutex> l(audio_.mu);
@@ -800,8 +811,9 @@ bool Gate::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkReque
         }
         check_.compare_exchange_strong(check, kNoCheck);
     }
-    int cap = usb ? -1 : cap_.exchange(-1);
-    if (cap >= 0 && !asked && !primary_.named()) {
+    int once = usb ? -1 : cap_.exchange(-1);
+    int cap = std::min(once < 0 ? 100 : once, max_.load());
+    if (!usb && !asked && cap < 100 && !primary_.named()) {
         auto done = router_.cap(cap, primary_.device());
         int64_t until = router_.now() + kRouteTimeoutMs;
         for (;;) {
@@ -966,6 +978,8 @@ bool Core::start()
         return false;
     load_sound();
     newest_ = sound_.output == w::Output::Usb ? Newest::Usb : Newest::None;
+    gate_.cap_all(sound_.max_volume);
+    usb_.set_balance(sound_.balance);
     w::Output route = routed();
     set_route(route);
     route_dirty_ = false;
@@ -990,6 +1004,7 @@ bool Core::start()
         echo_until_ = now_ms() + kRerouteTagMs;
     }
     bool fresh = load_play();
+    boot_ = fresh;
     fd::log_info("funeplayer: boot %s, resume %s, %s\n", c_.boot.empty() ? "none" : c_.boot.c_str(),
                  resume_word(play_.resume), fresh ? "new boot" : "same boot");
     restore(fresh ? play_.resume : w::ResumeMode::Position);
@@ -1369,6 +1384,8 @@ void Core::on_fact(const Fact& f)
             if (back_)
                 arm_back();
             prioritize("", false);
+            if (boot_ && sound_.power_on_volume > 0 && routed() == w::Output::System && !volume_.streaming())
+                router_.set_stream(sound_.power_on_volume);
         } else if (changed) {
             bool lost = bt_out_ >= 0 && (!f.outs.bt || f.outs.bt_id < bt_out_);
             if (lost && session_.status() == fa::Session::Status::Playing) {
@@ -1479,6 +1496,7 @@ void Core::enter_usb(const std::string& name, bool plug)
         replug_.on = false;
         replug_.armed = true;
     }
+    power_on_ = plug;
     bool playing = session_.status() == fa::Session::Status::Playing;
     if (playing) {
         session_.pause();
@@ -1515,6 +1533,7 @@ bool Core::aim_stream(int32_t id)
         int level = it != bt_levels_.end() ? it->second : kUnityIndex;
         if (gate_.want() == Route::Usb && volume_.owned())
             level = std::min(level, percent_volume(volume_percent(volume_.volume())));
+        level = std::min(level, level_cap());
         volume_.stream(level);
         bt_levels_[bt_out_addr_] = level;
         gate_.end_check();
@@ -1527,8 +1546,15 @@ bool Core::aim_stream(int32_t id)
 void Core::place()
 {
     bool on = volume_.streaming();
+    bool sys = volume_.route() == Route::System;
     primary_.set_device(on ? bt_out_ : 0);
     primary_.set_gain(on ? volume_.volume() : kUnityIndex);
+    primary_.set_balance(sys ? std::max(0, sound_.balance) : 0, sys ? std::max(0, -sound_.balance) : 0, sys);
+}
+
+int Core::level_cap() const
+{
+    return percent_volume(sound_.max_volume);
 }
 
 void Core::apply_level()
@@ -1716,7 +1742,8 @@ void Core::current(const Dac& d, const std::string& name)
     unit.present = r && r->unit.present;
     unit.lo = 0;
     unit.hi = kUnityIndex;
-    unit.floor = unit.present && r->unit.max > r->unit.min ? std::max(0, uac::index_of(r->unit.min)) : 0;
+    DacRecord& rec = volume_.record(d);
+    rec.level = std::min(rec.level, level_cap());
     volume_.attach(d, unit);
     current_ = d;
     has_current_ = true;
@@ -1729,13 +1756,21 @@ void Core::on_dac(const DacNote& n)
     switch (n.kind) {
     case DacNote::Probed: {
         Replug plug = replug_;
+        bool power = power_on_;
+        power_on_ = false;
         if (replug_.armed)
             replug_ = Replug{};
         if (!n.why.empty()) {
             fd::log_info("funeplayer: usb probe, %s\n", n.why.c_str());
             break;
         }
+        bool quick = plug.armed && n.dac == plug.dac;
+        bool fresh = !volume_.find(n.dac);
         DacRecord& r = volume_.record(n.dac);
+        if (power && !quick && sound_.power_on_volume > 0) {
+            int v = percent_volume(sound_.power_on_volume);
+            r.level = fresh ? std::min(v, kNewDacLevel) : v;
+        }
         if (!n.unit.present) {
             r.unit = UnitRange{};
             r.unit_live = false;
@@ -1751,7 +1786,7 @@ void Core::on_dac(const DacNote& n)
         if (slot_.state() == DacState::None)
             current(n.dac, n.name);
         save_sound();
-        if (plug.armed && plug.playing && n.dac == plug.dac && routed() == w::Output::Usb)
+        if (quick && plug.playing && routed() == w::Output::Usb)
             resume();
         break;
     }
@@ -1945,10 +1980,8 @@ void Core::tick(int64_t now)
     if (no_output_ && eng_.first_word() != out_first_)
         no_output_ = false;
     int duck = duck_want_.exchange(-1);
-    if (duck >= 0 && ducked_ != (duck == 1)) {
+    if (duck >= 0 && ducked_ != (duck == 1))
         ducked_ = duck == 1;
-        volume_.set_ducked(ducked_);
-    }
     if (shelf_.poll_scan()) {
         w::Event e;
         e.tag = w::Event::Scanned;
@@ -2194,7 +2227,7 @@ w::Sound Core::sound() const
     if (v >= 0) {
         s.volume = v;
         s.volume_pct = volume_percent(v);
-        s.volume_step_pct = kVolumeStepPct;
+        s.volume_step_pct = sound_.volume_step;
     }
     return s;
 }
@@ -2880,7 +2913,7 @@ w::Reply Core::volume(int index)
 {
     if (!volume_.owned())
         return w::Reply::done();
-    volume_.set_volume(std::clamp(index, 0, kVolumeMax));
+    volume_.set_volume(std::clamp(index, 0, std::min(kVolumeMax, level_cap())));
     apply_level();
     save_sound();
     apply_dop();
@@ -2914,6 +2947,7 @@ w::Reply Core::update(const w::Sound& s)
     sound_.max_volume = std::clamp(sound_.max_volume, 1, 100);
     sound_.power_on_volume = std::clamp(sound_.power_on_volume, 0, 100);
     sound_.balance = std::clamp(sound_.balance, -kBalanceLimit, kBalanceLimit);
+    sound_.power_on_volume = std::min(sound_.power_on_volume, sound_.max_volume);
     if (sound_.crossfade_ms != was.crossfade_ms) {
         eng_.set_crossfade(uint32_t(sound_.crossfade_ms));
         if ((was.crossfade_ms > 0) != (sound_.crossfade_ms > 0))
@@ -2937,6 +2971,17 @@ w::Reply Core::update(const w::Sound& s)
         set_route(routed());
     else if (routed() == w::Output::Usb && !has_probed_)
         slot_.probe();
+    if (sound_.max_volume != was.max_volume) {
+        gate_.cap_all(sound_.max_volume);
+        if (volume_.owned() && volume_.volume() > level_cap())
+            volume(level_cap());
+        else if (routed() == w::Output::System && !volume_.streaming())
+            router_.cap(sound_.max_volume, -1);
+    }
+    if (sound_.balance != was.balance) {
+        usb_.set_balance(sound_.balance);
+        place();
+    }
     save_sound();
     if (sound_.priority != was.priority) {
         if (sound_.priority == w::Priority::Newest && routed() == w::Output::Usb)
@@ -3302,7 +3347,7 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
     case w::Call::StepVolume:
         if (!volume_.owned())
             return w::Reply::done();
-        return volume(volume_step(volume_.volume(), c.value, kVolumeStepPct));
+        return volume(volume_step(volume_.volume(), c.value, sound_.volume_step));
     case w::Call::EqOn:
         return eq_reply(eq_.set_on(stage_of(c), c.on, now_ms()));
     case w::Call::EqPick:

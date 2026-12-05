@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "../funeos/player/core/log.h"
 #include "sinkramp.h"
 
 namespace fp {
@@ -40,6 +41,12 @@ int64_t scaled(int64_t x, int64_t g)
 int32_t gain_q29(int index)
 {
     return table().q29[std::clamp(index, 0, kUnityIndex)];
+}
+
+void log_balance(int left, int right, int unit_left, int unit_right, int app_left, int app_right)
+{
+    fd::log_info("funeplayer: balance l %d r %d half db, unit %d %d, app %d %d\n", left, right, unit_left, unit_right,
+                 app_left, app_right);
 }
 
 void Glide::reset(int index)
@@ -89,9 +96,16 @@ void Gain::aim(int index)
     }
 }
 
+void Gain::offsets(int left, int right)
+{
+    side_[0] = gain_q29(kUnityIndex - left);
+    side_[1] = gain_q29(kUnityIndex - right);
+}
+
 bool Gain::unity() const
 {
-    return ramp_at_ >= ramp_ && from_ == kUnityIndex && glide_.at() == kUnityIndex && glide_.settled();
+    return ramp_at_ >= ramp_ && from_ == kUnityIndex && glide_.at() == kUnityIndex && glide_.settled() &&
+           side_[0] == kUnityQ29 && side_[1] == kUnityQ29;
 }
 
 int64_t Gain::frame_gain()
@@ -121,15 +135,18 @@ void Gain::run(void* data, fa::OutFormat f, uint32_t frames, uint32_t channels, 
         int64_t g = frame_gain();
         if (fade)
             g = g * int64_t(fade - 1 - std::min(fade_at + k, fade - 1)) / int64_t(fade);
+        int64_t side[2] = {scaled(g, side_[0]), scaled(g, side_[1])};
         if (f == fa::OutFormat::S16) {
             int16_t* s = static_cast<int16_t*>(data) + size_t(k) * channels;
             for (uint32_t c = 0; c < channels; c++)
-                s[c] = int16_t(sat(scaled(s[c], g), -32768, 32767));
+                s[c] = int16_t(sat(scaled(s[c], c < 2 ? side[c] : g), -32768, 32767));
         } else {
             int32_t* s = static_cast<int32_t*>(data) + size_t(k) * channels;
             bool s24 = f == fa::OutFormat::S24;
-            for (uint32_t c = 0; c < channels; c++)
-                s[c] = s24 ? sat(scaled(s[c], g), -(1 << 23), (1 << 23) - 1) : sat(scaled(s[c], g), INT32_MIN, INT32_MAX);
+            for (uint32_t c = 0; c < channels; c++) {
+                int64_t gc = c < 2 ? side[c] : g;
+                s[c] = s24 ? sat(scaled(s[c], gc), -(1 << 23), (1 << 23) - 1) : sat(scaled(s[c], gc), INT32_MIN, INT32_MAX);
+            }
         }
     }
 }

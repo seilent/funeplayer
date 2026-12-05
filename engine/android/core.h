@@ -79,6 +79,7 @@ public:
     virtual void clear_route() = 0;
     virtual int open(const std::string& path) = 0;
     virtual void stream_at_most(int pct, int32_t opened) = 0;
+    virtual void stream_set(int pct) = 0;
     virtual Scaled scale(int fd, int64_t offset, int64_t length, int side, std::vector<uint8_t>& out) = 0;
 };
 
@@ -121,6 +122,7 @@ public:
     void added();
     void dac(std::function<void()> job);
     std::shared_ptr<std::atomic<bool>> cap(int pct, int32_t opened);
+    void set_stream(int pct);
     bool fast(const fa::PcmFormat& f, w::RouteAnswer& a);
     void unfast();
     bool stuck();
@@ -190,6 +192,7 @@ public:
     int32_t checking() const { return check_.load(); }
     void settle(bool on) { settle_ = on; }
     void cap_next(int pct) { cap_ = pct; }
+    void cap_all(int pct) { max_ = pct; }
 
     bool open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkRequest& req = fa::SinkRequest{}) override;
     bool prepare() override { return route_.prepare(); }
@@ -230,6 +233,7 @@ private:
     std::atomic<int32_t> check_{kNoCheck};
     std::atomic<bool> settle_{false};
     std::atomic<int> cap_{-1};
+    std::atomic<int> max_{100};
     bool refused_ = false;
     std::mutex fail_mu_;
     std::deque<FailRecord> fails_;
@@ -340,6 +344,7 @@ private:
     bool bt_wins() const;
     void flip(w::Output o, bool check);
     void enter_usb(const std::string& name, bool plug);
+    int level_cap() const;
     void use_dac(const std::string& name);
     void grant(const std::string& name);
     void dac_gone(const std::string& name);
@@ -551,6 +556,8 @@ private:
     std::string bt_out_addr_;
     std::map<std::string, int> bt_levels_;
     Replug replug_;
+    bool power_on_ = false;
+    bool boot_ = false;
     bool lost_play_ = false;
     bool back_ = false;
     std::string back_name_;

@@ -90,6 +90,7 @@ public:
     void set_reroute(bool on) { reroute_ = on; }
     void set_gain(int index) { gain_index_ = index; }
     void set_device(int32_t id) { device_ = id; }
+    void set_balance(int left, int right, bool shown);
     bool named() const { return device_.load() > 0; }
     void set_taps(Tap* in, Tap* out)
     {
@@ -175,6 +176,8 @@ private:
     std::atomic<int> route_enc_{-1};
     std::atomic<int> gain_index_{kUnityIndex};
     std::atomic<int32_t> device_{0};
+    std::atomic<int> bal_left_{0}, bal_right_{0};
+    std::atomic<bool> live_{false};
     std::atomic<uint32_t> shown_rate_{0};
     std::atomic<bool> shown_resampled_{false};
     std::atomic<const char*> error_{""};

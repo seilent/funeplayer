@@ -152,7 +152,7 @@ public:
                   get(usb_closed_, "usbClosed", "(Ljava/lang/String;)V") &&
                   get(usb_leaked_, "usbLeaked", "(Ljava/lang/String;)V") &&
                   get(usb_reattach_, "usbReattach", "()[B") &&
-                  get(stream_at_most_, "streamAtMost", "(II)V");
+                  get(stream_at_most_, "streamAtMost", "(II)V") && get(stream_set_, "streamSet", "(I)V");
         env->DeleteLocalRef(c);
         return ok;
     }
@@ -496,6 +496,15 @@ public:
         cleared(env);
     }
 
+    void stream_set(int pct)
+    {
+        JNIEnv* env = enter();
+        if (!env)
+            return;
+        env->CallVoidMethod(host_, stream_set_, jint(pct));
+        cleared(env);
+    }
+
     std::string usb_reattach(int32_t& id)
     {
         id = -1;
@@ -556,7 +565,7 @@ private:
     jmethodID scale_ = nullptr, photo_card_ = nullptr, photo_fetched_ = nullptr;
     jmethodID usb_probe_ = nullptr, usb_hold_ = nullptr, usb_release_ = nullptr, usb_closed_ = nullptr;
     jmethodID usb_reattach_ = nullptr, usb_leaked_ = nullptr;
-    jmethodID stream_at_most_ = nullptr;
+    jmethodID stream_at_most_ = nullptr, stream_set_ = nullptr;
     std::function<void()> check_;
 };
 
@@ -712,6 +721,7 @@ public:
     }
 
     void stream_at_most(int pct, int32_t opened) override { up.stream_at_most(pct, opened); }
+    void stream_set(int pct) override { up.stream_set(pct); }
 
     Upcalls up;
     JniRoots roots;

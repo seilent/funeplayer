@@ -1,9 +1,8 @@
 package net.seilent.funeplayer.ui.music
 
-import android.media.AudioManager
 import net.seilent.funekit.api.Settings
+import net.seilent.funekit.gen.Tok
 import net.seilent.funekit.screens.host.VolumeLevel
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val PCT = 100
@@ -11,7 +10,6 @@ private const val PCT = 100
 interface StreamVolume {
     fun index(): Int
     fun max(): Int
-    fun adjust(direction: Int, flags: Int)
     fun set(index: Int, flags: Int)
 }
 
@@ -29,7 +27,14 @@ class VolumeSource(private val settings: Settings?, private val stream: StreamVo
     override fun stepPct(): Int {
         if (owned) return settings?.sound?.value?.volumeStepPct ?: 1
         val max = stream.max()
-        return if (max <= 0) PCT else (PCT + max - 1) / max
+        return if (max <= 0) PCT else (PCT * indexes(max) + max - 1) / max
+    }
+
+    override fun maxPct(): Int? {
+        if (owned) return settings?.sound?.value?.maxVolume
+        val max = stream.max()
+        if (max <= 0) return null
+        return (PCT * cap(max).toFloat() / max).roundToInt()
     }
 
     override suspend fun step(detents: Int) {
@@ -38,9 +43,10 @@ class VolumeSource(private val settings: Settings?, private val stream: StreamVo
             s.stepVolume(detents)
             return
         }
-        val dir = if (detents > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        val max = stream.max()
+        if (max <= 0) return
         try {
-            repeat(abs(detents)) { stream.adjust(dir, 0) }
+            stream.set((stream.index() + detents * indexes(max)).coerceIn(0, maxOf(stream.index(), cap(max))), 0)
         } catch (_: SecurityException) {
         }
     }
@@ -54,8 +60,12 @@ class VolumeSource(private val settings: Settings?, private val stream: StreamVo
         val max = stream.max()
         if (max <= 0) return
         try {
-            stream.set((pct.coerceIn(0, PCT) * max.toFloat() / PCT).roundToInt(), 0)
+            stream.set((pct.coerceIn(0, PCT) * max.toFloat() / PCT).roundToInt().coerceAtMost(cap(max)), 0)
         } catch (_: SecurityException) {
         }
     }
+
+    private fun indexes(max: Int): Int = maxOf(1, ((settings?.sound?.value?.volumeStep ?: Tok.volume_stepDefault.toInt()) * max.toFloat() / PCT).roundToInt())
+
+    private fun cap(max: Int): Int = (settings?.sound?.value?.maxVolume ?: PCT) * max / PCT
 }
