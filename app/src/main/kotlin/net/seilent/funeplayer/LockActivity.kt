@@ -89,6 +89,11 @@ class LockActivity : ComponentActivity() {
         screenOff()
     }
 
+    override fun onStart() {
+        super.onStart()
+        (application as FuneApp).started++
+    }
+
     override fun onResume() {
         super.onResume()
         if (isFinishing) return

@@ -47,6 +47,9 @@ class MainActivity : ComponentActivity() {
     private var homeTask = false
     private var npAsk by mutableLongStateOf(0L)
     private var npTop = false
+    private var otherAsk by mutableLongStateOf(0L)
+    private var other = false
+    private var started by mutableIntStateOf(0)
     private var shownOn = 0
     private var marked = false
     private var forwarded = false
@@ -80,6 +83,7 @@ class MainActivity : ComponentActivity() {
         shownOn = CoverLaunch.displayId(this)
         if (forwards && CoverLaunch.onCover(this)) marked = true
         if (CoverLaunch.asked(intent, savedInstanceState != null)) npAsk = CoverLaunch.clock()
+        if (CoverLaunch.other(intent, savedInstanceState != null)) otherAsk = CoverLaunch.clock()
         val start = SafeHome.start(this)
         val cold = !app.launched
         app.launched = true
@@ -105,7 +109,7 @@ class MainActivity : ComponentActivity() {
             val deletes: suspend () -> Deletes = remember { { PlayerLink.of(this).deletes } }
             val scans: suspend () -> Scans = remember { { PlayerLink.of(this).scans } }
             val lyricFetch: suspend () -> LyricFetch = remember { { PlayerLink.of(this).lyricFetch } }
-            Launcher(remember { Apps.get(this) }, homes, safe, quickplay, music, photos, deletes, scans, lyricFetch, npAsk = npAsk, onNpTop = { npTop = it }, gate = gate, volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, inMultiWindow = multi, onBars = {
+            Launcher(remember { Apps.get(this) }, homes, safe, quickplay, music, photos, deletes, scans, lyricFetch, npAsk = npAsk, onNpTop = { npTop = it }, lyricsOther = otherAsk, onOther = { other = it }, started = started, gate = gate, volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, inMultiWindow = multi, onBars = {
                 if (bars.take(it)) Platform.systemBars(this, bars.shown)
             }) {
                 SafeHome.retry(this)
@@ -157,6 +161,7 @@ class MainActivity : ComponentActivity() {
         idle.stamp(SystemClock.uptimeMillis())
         coreExtra(this, intent)
         if (intent.action == CoverLaunch.NOW_PLAYING) npAsk = CoverLaunch.clock()
+        if (CoverLaunch.other(intent, false)) otherAsk = CoverLaunch.clock()
         if (CoverLaunch.forwards(intent) && CoverLaunch.onCover(this)) {
             forwarded = false
             mark()
@@ -169,6 +174,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        val app = application as FuneApp
+        app.started++
+        started = app.started
         expire()
         check()
     }
@@ -232,7 +240,7 @@ class MainActivity : ComponentActivity() {
         forwarded = true
         marked = false
         val carry = npTop || npAsk > ViewModelProvider(this)[LauncherModels::class.java].npHandled
-        startActivity(CoverLaunch.cover(this, carry), CoverLaunch.options(CoverLaunch.displayId(this)).toBundle())
+        startActivity(CoverLaunch.cover(this, carry, other), CoverLaunch.options(CoverLaunch.displayId(this)).toBundle())
         if (homeTask) moveTaskToBack(true) else finishAndRemoveTask()
     }
 

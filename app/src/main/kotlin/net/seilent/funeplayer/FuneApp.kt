@@ -3,6 +3,9 @@ package net.seilent.funeplayer
 import android.app.Application
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import net.seilent.funekit.kit.Ink
 import net.seilent.funekit.kit.Scheme
 import net.seilent.funekit.screens.host.IdleClock
@@ -19,6 +22,8 @@ open class FuneApp : Application() {
 
     @Volatile
     var resumed = Resumed.None
+
+    var started by mutableIntStateOf(0)
 
     val prefs: Prefs by lazy { Prefs.at(this) }
 

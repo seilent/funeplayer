@@ -15,6 +15,7 @@ import net.seilent.funeplayer.MainActivity
 object CoverLaunch {
     const val NOW_PLAYING = "net.seilent.funeplayer.cover.NOW_PLAYING"
     const val NO_FORWARD = "net.seilent.funeplayer.cover.NO_FORWARD"
+    const val OTHER = "net.seilent.funeplayer.cover.OTHER"
     const val ASK_MS = 60000L
     private const val ART = 1
 
@@ -29,13 +30,15 @@ object CoverLaunch {
     @VisibleForTesting
     internal var clock: () -> Long = { SystemClock.elapsedRealtime() }
 
-    fun cover(context: Context, ask: Boolean): Intent = Intent(context, CoverActivity::class.java).apply {
+    fun cover(context: Context, ask: Boolean, other: Boolean = false): Intent = Intent(context, CoverActivity::class.java).apply {
         if (ask) action = NOW_PLAYING
+        if (other) putExtra(OTHER, true)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    fun main(context: Context, ask: Boolean): Intent = Intent(context, MainActivity::class.java).apply {
+    fun main(context: Context, ask: Boolean, other: Boolean = false): Intent = Intent(context, MainActivity::class.java).apply {
         if (ask) action = NOW_PLAYING
+        if (other) putExtra(OTHER, true)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         putExtra(NO_FORWARD, true)
     }
@@ -56,4 +59,6 @@ object CoverLaunch {
         context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON
 
     fun forwards(intent: Intent?): Boolean = intent?.hasExtra(NO_FORWARD) != true
+
+    fun other(intent: Intent?, saved: Boolean): Boolean = !saved && intent?.getBooleanExtra(OTHER, false) == true
 }

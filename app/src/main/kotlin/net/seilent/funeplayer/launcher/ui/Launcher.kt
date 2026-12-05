@@ -63,6 +63,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.seilent.funekit.screens.saver.KeepOn
@@ -70,6 +71,7 @@ import net.seilent.funekit.screens.saver.SaverGate
 import net.seilent.funekit.screens.saver.SaverMode
 import net.seilent.funeplayer.Bars
 import net.seilent.funeplayer.BuildConfig
+import net.seilent.funeplayer.FuneApp
 import java.util.Calendar
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -347,6 +349,7 @@ class LauncherModels : ViewModel() {
     val music = MusicModels()
     val pages = pageModels { entry, page -> pageModel(entry, page, music.hub) }
     var npHandled = 0L
+    var otherHandled = 0L
 
     override fun onCleared() = pages.retain(emptySet())
 }
@@ -497,6 +500,9 @@ internal fun Launcher(
     cover: Boolean = false,
     npAsk: Long = 0L,
     onNpTop: (Boolean) -> Unit = {},
+    lyricsOther: Long = 0L,
+    onOther: (Boolean) -> Unit = {},
+    started: Int = 0,
     gate: InputGate? = null,
     volumeKeys: VolumeKeys? = null,
     idle: IdleClock? = null,
@@ -534,7 +540,7 @@ internal fun Launcher(
                 LauncherPages(
                     apps, quickplay, home, page, homes, safe, onRetry, music = music, photos = photos, deletes = deletes, scans = scans,
                     lyricFetch = lyricFetch, npScale = npScale,
-                    npSplit = npSplit, cover = cover, npAsk = npAsk, onNpTop = onNpTop, gate = gate, volumeKeys = volumeKeys,
+                    npSplit = npSplit, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, started = started, gate = gate, volumeKeys = volumeKeys,
                     idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = raw, rowLaid = row, onLaid = { rowLaid = it }, onBars = onBars,
                     bottomBar = w.navigationBars.bottom > 0, onMenu = seam.menu, onStack = seam.stack,
                 )
@@ -637,6 +643,9 @@ internal fun LauncherPages(
     cover: Boolean = false,
     npAsk: Long = 0L,
     onNpTop: (Boolean) -> Unit = {},
+    lyricsOther: Long = 0L,
+    onOther: (Boolean) -> Unit = {},
+    started: Int = 0,
     gate: InputGate? = null,
     volumeKeys: VolumeKeys? = null,
     onMove: (MovePaint) -> Unit = {},
@@ -1175,9 +1184,24 @@ internal fun LauncherPages(
         }
         holder.npHandled = stamp
     }
+    LaunchedEffect(lyricsOther) {
+        if (lyricsOther <= holder.otherHandled) return@LaunchedEffect
+        holder.otherHandled = lyricsOther
+        musicHost.takeOther(true)
+    }
+    val life = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(started, musicHost) {
+        val app = owner.application as? FuneApp ?: return@LaunchedEffect
+        if (started == 0) return@LaunchedEffect
+        snapshotFlow { app.started }.first { it != started }
+        life.currentStateFlow.first { !it.isAtLeast(Lifecycle.State.STARTED) }
+        musicHost.mvDrop()
+    }
     val npDest = npDestination(stack, musicHost.opened)
+    val other = musicHost.lyricsOther
     SideEffect {
         onNpTop(npDest)
+        onOther(other)
     }
     val homePan = remember(stack, homeState) { homeState.homePan(stack) }
     val heldTarget by rememberUpdatedState { o: Offset, at: Long ->
@@ -1328,9 +1352,9 @@ internal fun LauncherPages(
         }
         musicHost.MenuOverlayHost()
         musicHost.EntryHost()
-        if (!cover) musicHost.SaverHost(saverGate)
+        if (cover) musicHost.MvHost(saverGate) else musicHost.SaverHost(saverGate)
         musicHost.ToastHost(shown.volume)
         musicHost.VolumeHost()
-        if (!cover) musicHost.SaverInput()
+        musicHost.SaverInput()
     }
 }
