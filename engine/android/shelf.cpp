@@ -1948,6 +1948,14 @@ void Shelf::load_edits()
     }
     std::lock_guard<std::mutex> l(mu_);
     live_.lists_rev = std::max(live_.lists_rev, top);
+    size_t had = live_.list_names.size();
+    for (const auto& e : edits_)
+        if (e.second.gone)
+            live_.list_names.erase(e.first);
+    if (live_.list_names.size() != had) {
+        shared_.reset();
+        save_names();
+    }
 }
 
 bool Shelf::read_edit(const std::string& path, TreeEdit& e) const
@@ -2288,13 +2296,6 @@ w::Reply Shelf::delete_list(int64_t id, bool* gone)
         return w::Reply::done();
     if (!tree_writable(t.source))
         return w::Reply::failed(w::Fault::Refused, "");
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        if (live_.list_names.erase(fd::m3u_fold(t.source))) {
-            shared_.reset();
-            save_names();
-        }
-    }
     TreeEdit& e = edits_[fd::m3u_fold(t.source)];
     if (e.d.list.source.empty())
         edit_init(e.d, t.source);
