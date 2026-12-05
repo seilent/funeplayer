@@ -1232,6 +1232,8 @@ bool Shelf::start(fd::Persist* persist)
         log_.attach(persist_, c_.dir + "/" + fd::kPlayLogFile);
         log_.load();
     }
+    if (access((c_.dir + "/" + kHistoryFile).c_str(), F_OK) != 0)
+        history_from_log();
     publish(std::make_shared<View>(1, fd::Snapshot::empty(), nullptr, nullptr, std::vector<uint32_t>{}, c_.tree));
     fd::ScanOptions o;
     o.root = c_.tree;
@@ -1460,6 +1462,23 @@ void Shelf::save_offsets()
         o.i32(p.second);
     }
     write_store(persist_, c_.dir + "/" + kOffsetsFile, seal_store(o));
+}
+
+void Shelf::history_from_log()
+{
+    std::vector<uint64_t> h;
+    {
+        std::lock_guard<std::mutex> l(log_mu_);
+        const std::deque<fd::PlayEntry>& es = log_.entries();
+        std::set<uint64_t> seen;
+        for (auto it = es.rbegin(); it != es.rend() && h.size() < kHistoryCap; ++it)
+            if (it->track && seen.insert(it->track).second)
+                h.push_back(it->track);
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    shared_.reset();
+    live_.history = std::move(h);
+    save_history();
 }
 
 std::string Shelf::root_name(const std::string& uri) const

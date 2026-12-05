@@ -364,6 +364,7 @@ private:
     void publish(std::shared_ptr<View> v);
     void prune_pins(const View& v, const View* was, const std::vector<std::string>& not_read);
     void move_albums(const fd::AlbumMoves& moves);
+    void history_from_log();
     void load();
     void save_pins();
     void save_history();
