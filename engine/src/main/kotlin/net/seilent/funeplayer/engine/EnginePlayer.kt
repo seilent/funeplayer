@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Bitmap
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
@@ -41,6 +40,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.seilent.funekit.api.ArtRef
 import net.seilent.funekit.api.Listing
 import net.seilent.funekit.api.PlayerState
 import net.seilent.funekit.api.Repeat
@@ -50,6 +50,7 @@ import net.seilent.funekit.api.engine.Sound
 import net.seilent.funeplayer.wire.Answer
 import net.seilent.funeplayer.wire.Call
 import net.seilent.funeplayer.wire.Query
+import java.io.IOException
 import android.media.AudioAttributes as PlatformAttributes
 
 @OptIn(markerClass = [UnstableApi::class])
@@ -382,12 +383,24 @@ class EnginePlayer(
         if (page != null && page.revision != k.revision) return null
         val current = page?.rows?.getOrNull(k.index - start)
         if (page == null || current == null || current.id != k.track) return Window(k, 0, emptyList(), null, s)
-        val art = current.art?.let { ref -> EngineArt.raw(engine, g, ref, ART_SIDE)?.let(::bytes) }
-        return Window(k, start, page.rows, art, s)
+        return Window(k, start, page.rows, current.art?.let { ref -> art(g, ref, current.id) }, s)
     }
 
-    private fun bytes(bytes: ByteArray): ByteArray =
-        ArtScale.scaled(bytes, ART_SIDE, shorter = false)?.let { ArtScale.encode(it, Bitmap.CompressFormat.PNG, 0) } ?: bytes
+    private fun art(g: Long, ref: ArtRef, track: Long): ByteArray? {
+        val raw = try {
+            EngineArt.raw(engine, g, ref, ART_SIDE)
+        } catch (e: IOException) {
+            engine.log("session art $track at $ART_SIDE px: $e")
+            return null
+        } ?: return null
+        val out = try {
+            ArtScale.scaled(raw, ART_SIDE, shorter = false)
+        } catch (e: IOException) {
+            null
+        }
+        if (out == null) engine.log("session art $track at $ART_SIDE px: does not decode")
+        return out
+    }
 
     private fun data(w: Window, i: Int, r: Row): MediaItemData {
         val at = w.start + i

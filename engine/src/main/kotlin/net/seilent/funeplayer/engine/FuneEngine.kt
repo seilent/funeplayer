@@ -58,7 +58,7 @@ class FuneEngine(
     private val boot: String? = null,
     private val sleepStore: SyncedFile? = null,
     private val wait: suspend (Long) -> Unit = { delay(it) },
-    private val log: (String) -> Unit = {},
+    val log: (String) -> Unit = {},
 ) {
     private sealed interface Asker
 

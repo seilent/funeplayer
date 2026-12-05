@@ -217,14 +217,16 @@ object ArtScale {
         }
     }
 
-    fun scaled(bytes: ByteArray, side: Int, shorter: Boolean): Bitmap? {
+    fun scaled(bytes: ByteArray, side: Int, shorter: Boolean): ByteArray? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (measure(bounds.outWidth, bounds.outHeight, shorter) <= side) return null
-        val read = pick(bounds, bytes.size.toLong(), side, shorter) { if (it < bytes.size) bytes[it.toInt()].toInt() and BYTE else -1 }
-        return boxed(read, bounds.outWidth, bounds.outHeight, side, shorter, { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }) {
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val box = minOf(side, measure(bounds.outWidth, bounds.outHeight, shorter))
+        val read = pick(bounds, bytes.size.toLong(), box, shorter) { if (it < bytes.size) bytes[it.toInt()].toInt() and BYTE else -1 }
+        val out = boxed(read, bounds.outWidth, bounds.outHeight, box, shorter, { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }) {
             regions(ByteArrayInputStream(bytes))
-        }
+        } ?: return null
+        return encoded(out).takeIf { it.isNotEmpty() }
     }
 
     fun encode(b: Bitmap, format: Bitmap.CompressFormat, quality: Int): ByteArray = ByteArrayOutputStream().use { s ->
@@ -263,7 +265,7 @@ object ArtScale {
             }
             f
         } ?: return@use NONE
-        if (out.hasAlpha()) encode(out, Bitmap.CompressFormat.PNG, 0) else encode(out, Bitmap.CompressFormat.JPEG, QUALITY)
+        encoded(out)
     }
 
     fun photo(fd: ParcelFileDescriptor, size: Long, crc: Long, fx: Int, fy: Int, w: Int, h: Int, whole: Boolean, cut: () -> Boolean) =
@@ -344,6 +346,13 @@ object ArtScale {
     @Suppress("DEPRECATION")
     internal fun regions(s: InputStream): Frames =
         Regions(BitmapRegionDecoder.newInstance(s, false) ?: throw IOException("no region decoder"))
+
+    private fun encoded(b: Bitmap): ByteArray = ByteArrayOutputStream().use { s ->
+        val png = b.hasAlpha()
+        val ok = b.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, if (png) 0 else QUALITY, s)
+        b.recycle()
+        if (ok) s.toByteArray() else NONE
+    }
 
     private fun pick(bounds: BitmapFactory.Options, length: Long, side: Int, shorter: Boolean, at: (Long) -> Int): ArtRead {
         val mime = bounds.outMimeType
