@@ -445,6 +445,10 @@ void put(Writer& o, const Reply& r)
     case Reply::Renamed:
         o.i32(int32_t(r.ren));
         break;
+    case Reply::Requested:
+        o.i64(r.value);
+        o.i64(r.track);
+        break;
     case Reply::Done:
         break;
     }
@@ -655,7 +659,8 @@ bool get(Reader& in, Call& c)
     bool known = (t >= 0 && t <= int32_t(Call::SetVolume)) ||
                  (t >= int32_t(Call::SetOffset) && t <= int32_t(Call::StepVolume)) ||
                  (t >= int32_t(Call::SetDop) && t <= int32_t(Call::EqImport)) || t == int32_t(Call::SetPlay) ||
-                 (t >= int32_t(Call::Delete) && t <= int32_t(Call::PlaylistRename));
+                 (t >= int32_t(Call::Delete) && t <= int32_t(Call::PlaylistRename)) ||
+                 (t >= int32_t(Call::Request) && t <= int32_t(Call::Veto));
     if (!known)
         in.fail();
     c.tag = in.ok() ? Call::Tag(t) : Call::Toggle;
@@ -795,6 +800,15 @@ bool get(Reader& in, Call& c)
     case Call::PlaylistRename:
         c.id = in.i64();
         c.name = in.str();
+        break;
+    case Call::Request:
+        get_tracks(in, c);
+        c.index = in.i32();
+        c.shuffle = in.flag();
+        break;
+    case Call::Commit:
+    case Call::Veto:
+        c.id = in.i64();
         break;
     case Call::EqRemove:
     case Call::EqSave:

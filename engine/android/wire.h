@@ -269,7 +269,7 @@ struct Call {
         ToggleFavorite, CreatePlaylist, PlaylistAdd, PlaylistRemove, PlaylistMove, DeletePlaylist, Update, SetVolume,
         SetOffset = 32, SetVolumePercent, StepVolume, SetDop = 41, PlayAt, PlayNextAt, FavoritesAdd, FavoritesRemove,
         FavoritesMove, EqOn, EqPick, EqPreamp, EqFilterSet, EqAdd, EqRemove, EqSave, EqReset, EqDelete, EqImport,
-        SetPlay = 59, Delete, Rebuild, EqUpdate, EqExport, EqRename, PlaylistRename
+        SetPlay = 59, Delete, Rebuild, EqUpdate, EqExport, EqRename, PlaylistRename, Request = 80, Commit, Veto
     } tag = Toggle;
     std::vector<int64_t> ids;
     bool listed = false;
@@ -295,7 +295,7 @@ struct Call {
 };
 
 struct Reply {
-    enum Tag : int32_t { Done, Flag, Id, Expired, Stale, Failed, Eq, Deleted = 8, Renamed } tag = Done;
+    enum Tag : int32_t { Done, Flag, Id, Expired, Stale, Failed, Eq, Deleted = 8, Renamed, Requested = 13 } tag = Done;
     bool flag = false;
     int64_t value = 0;
     Fault fault = Fault::State;
@@ -306,6 +306,7 @@ struct Reply {
     Opt<std::string> name;
     std::vector<std::string> log;
     Opt<std::string> text;
+    int64_t track = 0;
 
     static Reply done() { return Reply{}; }
     static Reply of_flag(bool v)

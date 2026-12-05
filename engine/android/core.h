@@ -324,8 +324,21 @@ private:
     int64_t due(int64_t now_ms) const;
     w::Reply run(const w::Call& c, int64_t id, bool& owed);
     bool track_set(const w::Call& c, std::vector<uint64_t>& ids);
+    struct Build {
+        int64_t id = 0;
+        std::vector<Pick> picks;
+        int start = -1;
+        w::Opt<w::Listing> origin;
+        bool shuffle = false;
+        std::shared_ptr<const View> view;
+    };
+    bool build_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index, Build& b,
+                      bool& keep);
+    w::Reply start_build(Build& b, int64_t pos_ms);
     w::Reply play_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index,
                          int64_t pos_ms, const w::Opt<w::Listing>& origin, bool shuffle);
+    w::Reply request_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index,
+                            const w::Opt<w::Listing>& origin, bool shuffle);
     void start_queue(std::vector<Pick>& picks, int start, const w::Opt<w::Listing>& origin, bool shuffle);
     w::Reply add_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, bool next,
                         const w::Opt<w::Listing>& origin);
@@ -437,6 +450,9 @@ private:
     bool synced_ = false;
 
     std::vector<uint64_t> row_ids_;
+    Build build_;
+    int64_t builds_ = 0;
+    uint32_t rng_ = 0;
     w::Opt<w::Listing> origin_;
     w::Sound sound_;
     uint8_t offers_ = kOffersAll;

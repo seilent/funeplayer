@@ -143,6 +143,7 @@ bool resolves_library(w::Call::Tag t)
     case w::Call::FavoritesRemove:
     case w::Call::FavoritesMove:
     case w::Call::Delete:
+    case w::Call::Request:
         return true;
     case w::Call::Toggle:
     case w::Call::Pause:
@@ -184,6 +185,8 @@ bool resolves_library(w::Call::Tag t)
     case w::Call::EqExport:
     case w::Call::EqRename:
     case w::Call::PlaylistRename:
+    case w::Call::Commit:
+    case w::Call::Veto:
         return false;
     }
     return false;
@@ -2305,8 +2308,8 @@ void Core::seek_ms(int64_t ms)
     seq_++;
 }
 
-w::Reply Core::play_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index,
-                           int64_t pos_ms, const w::Opt<w::Listing>& origin, bool shuffle)
+bool Core::build_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index, Build& b,
+                        bool& keep)
 {
     std::vector<uint32_t> tracks;
     int start = -1;
@@ -2321,18 +2324,21 @@ w::Reply Core::play_tracks(const std::vector<uint32_t>& rows, const std::shared_
         else
             tracks.push_back(rows[i]);
     }
-    if (held && tracks.empty())
-        return w::Reply::done();
-    std::vector<Pick> picks;
-    v->picks(tracks, picks);
-    if (picks.empty()) {
-        clear();
-        return w::Reply::done();
-    }
-    if (start >= int(picks.size()))
-        start = -1;
-    start_queue(picks, start, origin, shuffle || q_.shuffle());
-    const fd::LibTrack& tr = v->snap().track(v->track_of(row_ids_[q_.current_row()]));
+    keep = held && tracks.empty();
+    if (keep)
+        return false;
+    v->picks(tracks, b.picks);
+    if (b.picks.empty())
+        return false;
+    b.start = start < int(b.picks.size()) ? start : -1;
+    b.view = v;
+    return true;
+}
+
+w::Reply Core::start_build(Build& b, int64_t pos_ms)
+{
+    start_queue(b.picks, b.start, b.origin, b.shuffle);
+    const fd::LibTrack& tr = b.view->snap().track(b.view->track_of(row_ids_[q_.current_row()]));
     uint32_t rate = tr.depth == 1 ? fa::dsd_pcm_rate(tr.rate) : tr.rate;
     int64_t ms = std::clamp<int64_t>(pos_ms, 0, int64_t(tr.dur_ms));
     fed(!q_.empty(), [&]() {
@@ -2340,6 +2346,51 @@ w::Reply Core::play_tracks(const std::vector<uint32_t>& rows, const std::shared_
     });
     seq_++;
     return w::Reply::done();
+}
+
+w::Reply Core::play_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index,
+                           int64_t pos_ms, const w::Opt<w::Listing>& origin, bool shuffle)
+{
+    build_ = Build{};
+    Build b;
+    bool keep = false;
+    if (!build_tracks(rows, v, index, b, keep)) {
+        if (!keep)
+            clear();
+        return w::Reply::done();
+    }
+    b.origin = origin;
+    b.shuffle = shuffle || q_.shuffle();
+    return start_build(b, pos_ms);
+}
+
+w::Reply Core::request_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index,
+                              const w::Opt<w::Listing>& origin, bool shuffle)
+{
+    build_ = Build{};
+    Build b;
+    bool keep = false;
+    if (!build_tracks(rows, v, index, b, keep))
+        return w::Reply::done();
+    b.origin = origin;
+    b.shuffle = shuffle || q_.shuffle();
+    if (b.start < 0 && b.shuffle) {
+        if (!rng_)
+            rng_ = uint32_t(time(nullptr)) | 1u;
+        rng_ ^= rng_ << 13;
+        rng_ ^= rng_ >> 17;
+        rng_ ^= rng_ << 5;
+        b.start = int(rng_ % uint32_t(b.picks.size()));
+    }
+    if (b.start < 0)
+        b.start = 0;
+    b.id = ++builds_;
+    w::Reply r;
+    r.tag = w::Reply::Requested;
+    r.value = b.id;
+    r.track = int64_t(b.picks[size_t(b.start)].id);
+    build_ = std::move(b);
+    return r;
 }
 
 void Core::start_queue(std::vector<Pick>& picks, int start, const w::Opt<w::Listing>& origin, bool shuffle)
@@ -2703,6 +2754,28 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         if (!shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v))
             return w::Reply::expired(c.generation);
         return play_tracks(rows, v, c.index, c.pos_ms, c.listing, c.shuffle);
+    case w::Call::Request:
+        if (c.listed) {
+            if (!shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v))
+                return w::Reply::expired(c.generation);
+            return request_tracks(rows, v, c.index, c.listing, c.shuffle);
+        }
+        v = shelf_.current();
+        for (int64_t t : c.ids)
+            rows.push_back(v->track_of(uint64_t(t)));
+        return request_tracks(rows, v, c.index, {}, c.shuffle);
+    case w::Call::Commit: {
+        if (!build_.id || build_.id != c.id)
+            return w::Reply::of_flag(false);
+        Build b = std::move(build_);
+        build_ = Build{};
+        start_build(b, 0);
+        return w::Reply::of_flag(true);
+    }
+    case w::Call::Veto:
+        if (build_.id == c.id)
+            build_ = Build{};
+        return w::Reply::done();
     case w::Call::Toggle:
         if (session_.status() == fa::Session::Status::Playing) {
             session_.pause();
@@ -2765,6 +2838,7 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
     case w::Call::Remove:
         return remove(c.index, c.revision);
     case w::Call::PlayAt:
+        build_ = Build{};
         return play_at(c.index, c.revision);
     case w::Call::PlayNextAt:
         return play_next_at(c.index, c.revision);
