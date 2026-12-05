@@ -927,6 +927,8 @@ internal fun LauncherPages(
 
         override fun backdropCurrent(track: Long?, shown: NpPicture): Boolean = artistPhoto.current(shown)
 
+        override fun backdropWanted(track: Long?): Boolean = artistPhoto.wanted(track)
+
         override fun npArtHold(): Boolean = sheetActs[0]?.held(artistPhoto.ref(), artistPhoto.ask(), np.shown.artist) == true
 
         override fun npKeyArt(): List<NpKeyVerb> = sheetActs[0]?.keyArt(artistPhoto.ref()).orEmpty()

@@ -35,6 +35,9 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import net.seilent.funekit.FuneTheme
 import net.seilent.funekit.Platform
 import net.seilent.funekit.Surface
@@ -215,7 +218,8 @@ class SaverDream : DreamService() {
         val inputs = remember { MutableStateFlow(BackdropInputs(null, null, 0, 0, false)) }
         val artist = remember(lifecycle) { artistBackdrop(lifecycle, scope, inputs, ::dreamLog) }
         SideEffect { inputs.value = BackdropInputs(photos, music.player.state, s.widthPx, s.heightPx, false) }
-        val feeds = rememberNpFeeds(music, noPhone, artist.picture, s, Dispatchers.Default, ::dreamLog, now, look.saverLyrics)
+        val track by remember(music, scope) { music.player.state.map { it.track }.stateIn(scope, SharingStarted.Eagerly, music.player.state.value.track) }.collectAsState()
+        val feeds = rememberNpFeeds(music, noPhone, artist.picture, s, Dispatchers.Default, ::dreamLog, now, look.saverLyrics, cover = { !artist.wanted(track) })
         val generation by music.library.generation.collectAsState()
         val feed = feeds.feed
         val ready = generation > 0 || (feed as? NpFeed.Own)?.state?.track != null

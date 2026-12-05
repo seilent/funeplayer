@@ -2,6 +2,9 @@ package net.seilent.funeplayer.launcher.ui
 
 import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.flowWithLifecycle
@@ -31,10 +34,19 @@ private data class Want(val photos: Photos, val ask: Photos.Ask, val w: Int, val
 
 private class Drawn(val ref: PhotoRef, val w: Int, val h: Int, val picture: NpPicture)
 
+private sealed interface Wanted {
+    data object None : Wanted
+
+    data object Pending : Wanted
+
+    data class Read(val ask: Photos.Ask, val photo: Boolean) : Wanted
+}
+
 class ArtistPhoto(
     val picture: StateFlow<NpPicture?>,
     private val shown: () -> PhotoRef?,
     private val asked: () -> Photos.Ask? = { null },
+    private val wants: (Long?) -> Boolean,
     private val drawn: (NpPicture) -> Boolean = { true },
 ) {
     fun ref(): PhotoRef? = shown()
@@ -42,6 +54,8 @@ class ArtistPhoto(
     fun ask(): Photos.Ask? = asked()
 
     fun current(p: NpPicture): Boolean = drawn(p)
+
+    fun wanted(track: Long?): Boolean = wants(track)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -56,6 +70,7 @@ fun artistBackdrop(
     var shown: Drawn? = null
     var read: PhotoRef? = null
     var prev: Drawn? = null
+    var wanted by mutableStateOf<Wanted>(Wanted.Pending)
 
     fun want(i: BackdropInputs, photos: Photos, s: PlayerState, on: Boolean, revision: Long): Want? {
         if (!on) {
@@ -71,11 +86,14 @@ fun artistBackdrop(
         if (w == null) {
             shown = null
             read = null
+            wanted = Wanted.None
             return null
         }
+        if ((wanted as? Wanted.Read)?.ask != w.ask) wanted = Wanted.Pending
         try {
             val ref = w.photos.ref(w.ask)
             read = ref
+            wanted = Wanted.Read(w.ask, ref != null)
             if (ref == null) {
                 shown = null
                 return null
@@ -102,6 +120,7 @@ fun artistBackdrop(
         } catch (e: Exception) {
             log("photo: $e")
             shown = null
+            if ((wanted as? Wanted.Read)?.ask != w.ask) wanted = Wanted.Read(w.ask, false)
             return null
         }
     }
@@ -118,7 +137,13 @@ fun artistBackdrop(
         .stateIn(scope, SharingStarted.Eagerly, null)
     fun drawnAs(d: Drawn?, p: NpPicture, r: PhotoRef): Boolean = d != null && d.picture === p && d.ref.id == r.id && d.ref.crc == r.crc
 
-    return ArtistPhoto(shownPicture, { shown?.ref }, { last?.ask }) { p ->
+    fun wants(track: Long?): Boolean = track != null && when (val v = wanted) {
+        Wanted.None -> false
+        Wanted.Pending -> true
+        is Wanted.Read -> v.photo || v.ask != Photos.Ask.Track(track)
+    }
+
+    return ArtistPhoto(shownPicture, { shown?.ref }, { last?.ask }, ::wants) { p ->
         val r = read
         r != null && (drawnAs(shown, p, r) || drawnAs(prev, p, r))
     }

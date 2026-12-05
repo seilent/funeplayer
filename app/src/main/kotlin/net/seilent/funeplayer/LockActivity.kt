@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +29,9 @@ import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import net.seilent.funekit.FuneTheme
 import net.seilent.funekit.Platform
 import net.seilent.funekit.Surface
@@ -223,7 +227,8 @@ class LockActivity : ComponentActivity() {
         val inputs = remember { MutableStateFlow(BackdropInputs(null, null, 0, 0, false)) }
         val artist = remember(lifecycle) { artistBackdrop(lifecycle, scope, inputs, ::lockLog) }
         SideEffect { inputs.value = BackdropInputs(photos, music.player.state, s.widthPx, s.heightPx, false) }
-        val feeds = rememberNpFeeds(music, noPhone, artist.picture, s, Dispatchers.Default, ::lockLog, now, true)
+        val track by remember(music, scope) { music.player.state.map { it.track }.stateIn(scope, SharingStarted.Eagerly, music.player.state.value.track) }.collectAsState()
+        val feeds = rememberNpFeeds(music, noPhone, artist.picture, s, Dispatchers.Default, ::lockLog, now, true, cover = { !artist.wanted(track) })
         val volume = remember(music) { VolumeSource(music.settings, AudioVolume(this)) }
         FuneTheme(s) {
             LockScreen(state, feeds, s, ::clock, volume, under, ::refresh, ::opened, ::lockLog, now, System::currentTimeMillis)
