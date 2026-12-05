@@ -1,6 +1,10 @@
 package net.seilent.funeplayer
 
 import android.app.Activity
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -17,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import net.seilent.funekit.Platform
+import net.seilent.funekit.R
 import net.seilent.funekit.Surface
 import net.seilent.funekit.appPpi
 import net.seilent.funekit.dpiReject
@@ -40,6 +45,11 @@ const val CLIENT_WAIT_MS = 30_000L
 const val POSTURE_WAIT_MS = 5_000L
 private const val FRAME_MS = 16L
 private const val INSET_TRIES = 120
+private const val VERT_PX = 60f
+private const val VERT_FEATURES = "vert,vrt2,vkna"
+private const val PATH_ERROR = 0.5f
+private val vertSet = intArrayOf(0x3001, 0x3002, 0x300C, 0x300D, 0x30FC, 0xFF08, 0xFF5E, 0x3041, 0x30A1)
+private val vertControls = intArrayOf(0x6F22, 0x2014)
 
 fun scaleLines(activity: Activity, insets: WindowInsetsCompat): List<String> {
     val d = Platform.dpi(activity)
@@ -107,6 +117,7 @@ class ReadActivity : ComponentActivity() {
                     "posture" -> posture()
                     "client" -> client()
                     "idle" -> idle()
+                    "vert" -> vert()
                     else -> Log.i(READ_TAG, "read: no mode $mode")
                 }
             } catch (e: CancellationException) {
@@ -146,6 +157,30 @@ class ReadActivity : ComponentActivity() {
         val c = (application as FuneApp).idle
         val r = c.returned.takeIf { it != Long.MIN_VALUE }
         Log.i(READ_TAG, "idle: uptime ${SystemClock.uptimeMillis()} last ${c.last} returned ${r ?: "none"} gap ${r?.let { it - c.last } ?: "none"}")
+    }
+
+    private fun vert() {
+        for ((name, id) in listOf("serif" to R.font.notoserifjp, "hans" to R.font.notosanshans_demilight)) {
+            val plain = Paint(Paint.ANTI_ALIAS_FLAG).also {
+                it.typeface = resources.getFont(id)
+                it.textSize = VERT_PX
+            }
+            val twin = Paint(plain).also { it.fontFeatureSettings = VERT_FEATURES }
+            for (cp in vertSet + vertControls) {
+                val s = String(Character.toChars(cp))
+                val a = Path()
+                val b = Path()
+                plain.getTextPath(s, 0, s.length, 0f, 0f, a)
+                twin.getTextPath(s, 0, s.length, 0f, 0f, b)
+                val ra = RectF()
+                val rb = RectF()
+                a.computeBounds(ra, true)
+                b.computeBounds(rb, true)
+                val same = a.approximate(PATH_ERROR).contentEquals(b.approximate(PATH_ERROR))
+                val expect = if (cp in vertSet) "alt" else "none"
+                Log.i(READ_TAG, "vert: sdk ${Build.VERSION.SDK_INT} face $name cp ${Integer.toHexString(cp)} expect $expect plain ${ra.toShortString()} twin ${rb.toShortString()} adv ${plain.measureText(s)} ${twin.measureText(s)} same $same")
+            }
+        }
     }
 
     private suspend fun client() {
