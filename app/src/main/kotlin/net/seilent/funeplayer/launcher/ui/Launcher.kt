@@ -706,7 +706,7 @@ internal fun LauncherPages(
     val ds = if (apps != null) rememberDrawer(apps, page) else null
     val stored by prefs.values.collectAsStateWithLifecycle()
     val offered = AppOffers.offered
-    val look = remember(stored) { Look.of(stored, if (BuildConfig.SAVER_ON) SaverMode.On else SaverMode.Off) }
+    val look = remember(stored, offered) { Look.of(stored, if (BuildConfig.SAVER_ON) SaverMode.On else SaverMode.Off).offered(offered) }
     val accentOff = look.accentOff
     val accent = Accent.color(look.accentHue, accentOff)
     val scope = rememberCoroutineScope()
@@ -917,6 +917,8 @@ internal fun LauncherPages(
         override val lyricsStyle: LyricsStyle get() = look.lyricsStyle
 
         override val noSynced: NoSynced get() = look.noSynced
+
+        override val mvOffered: Boolean get() = offered.mv
 
         override fun cancel(top: Screen?) {
             when (top) {

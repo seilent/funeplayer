@@ -36,6 +36,8 @@ data class Look(
     val lyricsStyle: LyricsStyle = LyricsStyle.Text,
     val noSynced: NoSynced = NoSynced.Saver,
 ) {
+    fun offered(o: Offered): Look = if (o.saver) this else copy(saver = SaverMode.Off, saverLyrics = false, saverBlur = false)
+
     companion object {
         const val ACCENT_OFF = "accentOff"
         const val ACCENT_HUE = "accentHue"
