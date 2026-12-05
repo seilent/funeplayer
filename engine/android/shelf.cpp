@@ -728,6 +728,22 @@ bool absent(const std::string& path)
     return stat(path.c_str(), &sb) != 0 && errno == ENOENT;
 }
 
+bool read_favorites(const std::string& path, int64_t& rev, std::vector<uint64_t>& out)
+{
+    std::vector<uint8_t> b;
+    if (!read_store(path, b))
+        return false;
+    w::Reader in(b.data(), b.size());
+    rev = in.i64();
+    int32_t n = in.i32();
+    for (int32_t i = 0; i < n && in.ok(); i++) {
+        uint64_t id = uint64_t(in.i64());
+        if (in.ok())
+            out.push_back(id);
+    }
+    return true;
+}
+
 bool read_lists(const std::string& path, int64_t& rev, int64_t& next, std::vector<UserList>& out)
 {
     std::vector<uint8_t> b;
@@ -1289,16 +1305,7 @@ void Shelf::load()
                 live_.history.push_back(id);
         }
     }
-    if (read_store(c_.dir + "/" + kFavoritesFile, b)) {
-        w::Reader in(b.data(), b.size());
-        live_.fav_rev = in.i64();
-        int32_t n = in.i32();
-        for (int32_t i = 0; i < n && in.ok(); i++) {
-            uint64_t id = uint64_t(in.i64());
-            if (in.ok())
-                live_.favorites.push_back(id);
-        }
-    }
+    read_favorites(c_.dir + "/" + kFavoritesFile, live_.fav_rev, live_.favorites);
     read_lists(c_.dir + "/" + kListsFile, live_.lists_rev, live_.next_list, live_.lists);
     if (read_store(c_.dir + "/" + kNamesFile, b)) {
         w::Reader in(b.data(), b.size());
@@ -1381,7 +1388,8 @@ void Shelf::save_favorites()
     o.i32(int32_t(live_.favorites.size()));
     for (uint64_t id : live_.favorites)
         o.i64(int64_t(id));
-    write_store(persist_, c_.dir + "/" + kFavoritesFile, seal_store(o));
+    if (uint64_t seq = write_store(persist_, c_.dir + "/" + kFavoritesFile, seal_store(o)))
+        list_waits_.push_back({kFavoritesFile, seq});
 }
 
 void Shelf::save_lists()
@@ -2422,6 +2430,18 @@ void Shelf::list_tick()
                 for (UserList& u : lists)
                     u.rev = live_.lists_rev;
                 live_.lists = std::move(lists);
+            }
+        } else if (key == kFavoritesFile) {
+            std::string path = c_.dir + "/" + kFavoritesFile;
+            int64_t rev = 0;
+            std::vector<uint64_t> favorites;
+            bool read = read_favorites(path, rev, favorites) || absent(path);
+            fd::log_info("funeplayer: favorites write failed, reread%s\n", read ? "" : " failed");
+            if (read) {
+                std::lock_guard<std::mutex> l(mu_);
+                shared_.reset();
+                live_.fav_rev = std::max(live_.fav_rev, rev) + 1;
+                live_.favorites = std::move(favorites);
             }
         } else {
             auto e = edits_.find(key);
