@@ -145,6 +145,14 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
         }
     }
 
+    fun hide(app: AppEntry) {
+        prefs.update { v -> mapOf(APP_HIDDEN + app.key to APP_ON, PIN_TOP to appText(appList(v[PIN_TOP]) - app.key)) }
+    }
+
+    fun show(key: String) {
+        prefs.write(mapOf(APP_HIDDEN + key to null))
+    }
+
     fun rename(app: AppEntry, name: String) {
         prefs.write(mapOf(APP_NAME + app.key to name.takeIf { it != app.label }))
     }

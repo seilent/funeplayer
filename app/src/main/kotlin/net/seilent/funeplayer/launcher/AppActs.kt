@@ -22,6 +22,7 @@ private const val RENAME = "rename app"
 private const val UNDO_RENAME = "undo rename"
 private const val PICK_ICON = "pick icon"
 private const val UNDO_ICON = "undo icon"
+private const val HIDE = "hide app"
 
 private fun typedName(t: String): String = t.lines().joinToString(" ").trim()
 
@@ -48,6 +49,8 @@ class AppActs(
 
         data object UndoIcon : Act
 
+        data object Hide : Act
+
         data object Info : Act
     }
 
@@ -62,6 +65,7 @@ class AppActs(
             (UNDO_RENAME to Act.UndoRename).takeIf { app.name != app.label },
             PICK_ICON to Act.PickIcon,
             (UNDO_ICON to Act.UndoIcon).takeIf { app.icon != 0L },
+            HIDE to Act.Hide,
             INFO to Act.Info,
         )
         val sheet = SettingSheet(MenuForm.Sheet, app.name, rows.map { it.first }, mixedTitle = true)
@@ -100,6 +104,10 @@ class AppActs(
         }
         Act.UndoIcon -> {
             run { withContext(Dispatchers.IO) { apps.clearIcon(app) } }
+            true
+        }
+        Act.Hide -> {
+            apps.hide(app)
             true
         }
         Act.Info -> {

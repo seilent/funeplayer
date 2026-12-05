@@ -241,6 +241,7 @@ import net.seilent.funeplayer.ui.settings.ArtTarget
 import net.seilent.funeplayer.ui.settings.Clock
 import net.seilent.funeplayer.ui.settings.Look
 import net.seilent.funeplayer.ui.settings.SettingsAct
+import net.seilent.funeplayer.ui.settings.SettingsApp
 import net.seilent.funeplayer.ui.settings.settingRows
 import net.seilent.funeplayer.useMadeUp
 import net.seilent.funeplayer.windowCarry
@@ -604,6 +605,7 @@ internal class DrawerSet(
     val drawer: Drawer,
     val rows: List<DrawerRow>,
     val touch: ListTouch,
+    val hidden: List<AppEntry>,
 )
 
 @Composable
@@ -615,6 +617,7 @@ private fun rememberDrawer(apps: Apps, page: Scale): DrawerSet {
     val state = remember { DrawerState() }
     val drawer = remember(page, chrome) { Drawer(page, chrome, state) }
     val rows = remember(all) { drawerRows(appRows, all.top.filter { it.app.pkg != context.packageName }) }
+    val hidden = remember(all) { all.hidden.filter { it.pkg != context.packageName } }
     val touch = rememberListTouch(Kind.List, page, rows = RowSpec(drawer.geo.pitch, drawer.geo.bottom - drawer.geo.top), fling = rememberPlatformFling())
     val counted = remember { arrayOfNulls<List<DrawerRow>>(1) }
     SideEffect {
@@ -631,7 +634,7 @@ private fun rememberDrawer(apps: Apps, page: Scale): DrawerSet {
             }
         }
     }
-    return remember(apps, appRows, drawer, rows, touch) { DrawerSet(apps, appRows, state, drawer, rows, touch) }
+    return remember(apps, appRows, drawer, rows, touch, hidden) { DrawerSet(apps, appRows, state, drawer, rows, touch, hidden) }
 }
 
 @Composable
@@ -735,7 +738,8 @@ internal fun LauncherPages(
     val usbAsks = rememberUsbAsks(musicSource?.settings, usbOffered && !cover, usbAsker, ::launcherLog) { b -> scope.launch(FailFast) { b() } }
     var made by remember { mutableStateOf(madeUp(context)) }
     var noBrowser by remember { mutableStateOf(false) }
-    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture)
+    val hiddenApps = remember(ds?.hidden) { ds?.hidden?.map { SettingsApp(it.key, it.name) }.orEmpty() }
+    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps)
     val settingsPivots = rememberUpdatedState(remember(settingsInfo) { settingRows(settingsInfo) })
     val sheetActs = remember { arrayOfNulls<SettingsActs>(1) }
     val actSheet = remember { arrayOfNulls<Overlay>(1) }
@@ -1109,6 +1113,7 @@ internal fun LauncherPages(
             }
         },
         typed = { hosts[0]?.typed(it) != null },
+        onShowApp = { apps?.show(it) },
     )
     SideEffect {
         pickArt[0] = { p, n, w ->

@@ -7,9 +7,11 @@ import net.seilent.funekit.core.Section
 
 const val APP_NAME = "appName."
 const val APP_ICON = "appIcon."
+const val APP_HIDDEN = "appHidden."
+const val APP_ON = "on"
 const val PIN_TOP = "pinTop"
 
-val APP_KEYED = listOf(APP_NAME, APP_ICON)
+val APP_KEYED = listOf(APP_NAME, APP_ICON, APP_HIDDEN)
 val APP_LISTS = listOf(PIN_TOP)
 
 fun appKey(user: Long, pkg: String, cls: String): String = "$user.$pkg/$cls"
@@ -26,11 +28,11 @@ data class AppEntry(val pkg: String, val cls: String, val user: Long, val label:
 
 data class AppRow(val app: AppEntry, val letter: Int)
 
-data class AppList(val rows: List<AppRow>, val top: List<AppRow>)
+data class AppList(val rows: List<AppRow>, val top: List<AppRow>, val hidden: List<AppEntry>)
 
 class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, private var marks: Map<String, String> = emptyMap()) {
     private var apps: List<AppEntry> = emptyList()
-    private val state = MutableStateFlow(AppList(emptyList(), emptyList()))
+    private val state = MutableStateFlow(AppList(emptyList(), emptyList(), emptyList()))
     val list: StateFlow<AppList> = state.asStateFlow()
 
     fun shown(m: Map<String, String> = marks): List<AppEntry> = apps.map { shown(it, m) }
@@ -65,9 +67,10 @@ class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, 
     }
 
     private fun publish() {
-        val rows = sorted(shown())
+        val (hidden, listed) = shown().partition { marks[APP_HIDDEN + it.key] == APP_ON }
+        val rows = sorted(listed)
         val by = rows.associateBy { it.app.key }
-        state.value = AppList(rows, appList(marks[PIN_TOP]).mapNotNull { by[it] })
+        state.value = AppList(rows, appList(marks[PIN_TOP]).mapNotNull { by[it] }, sorted(hidden).map { it.app })
     }
 
     companion object {

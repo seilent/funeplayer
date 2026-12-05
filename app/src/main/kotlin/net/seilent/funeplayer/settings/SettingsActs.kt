@@ -86,6 +86,7 @@ import net.seilent.funeplayer.ui.settings.CardSpace
 import net.seilent.funeplayer.ui.settings.Look
 import net.seilent.funeplayer.ui.settings.SettingKey
 import net.seilent.funeplayer.ui.settings.SettingsAct
+import net.seilent.funeplayer.ui.settings.SettingsApp
 import net.seilent.funeplayer.ui.settings.SettingsBlock
 import net.seilent.funeplayer.ui.settings.SettingsCredit
 import net.seilent.funeplayer.ui.settings.SettingsFolder
@@ -107,6 +108,7 @@ import net.seilent.funeplayer.ui.settings.dopWarning
 import net.seilent.funeplayer.ui.settings.eqValue
 import net.seilent.funeplayer.ui.settings.rebuildSheet
 import net.seilent.funeplayer.ui.settings.foldersSheet
+import net.seilent.funeplayer.ui.settings.hiddenAppsSheet
 import net.seilent.funeplayer.ui.settings.loadingSheet
 import net.seilent.funeplayer.ui.settings.lookPick
 import net.seilent.funeplayer.ui.settings.noPhotoSheet
@@ -124,6 +126,7 @@ import net.seilent.funeplayer.ui.settings.pickedThrough
 import net.seilent.funeplayer.ui.settings.removeFoldersSheet
 import net.seilent.funeplayer.ui.settings.removeSheet
 import net.seilent.funeplayer.ui.settings.scrobbleSheet
+import net.seilent.funeplayer.ui.settings.showAppSheet
 import net.seilent.funeplayer.ui.settings.sleepLeftMinutes
 import net.seilent.funeplayer.ui.settings.sleepLeftMs
 import net.seilent.funeplayer.ui.settings.sleepSheet
@@ -211,6 +214,7 @@ fun rememberSettingsInfo(
     navRow: Boolean = false,
     fetch: LyricFetch? = null,
     gestureRow: Boolean = false,
+    hidden: List<SettingsApp> = emptyList(),
 ): SettingsInfo {
     val context = LocalContext.current
     val facts = rememberSettingsFacts()
@@ -299,6 +303,7 @@ fun rememberSettingsInfo(
         picked = art.picked,
         noOutput = noOutput,
         dreamRow = facts.dream,
+        hidden = hidden,
     )
 }
 
@@ -354,6 +359,7 @@ class SettingsActs(
     private val gallery: suspend () -> GalleryRead.Staged? = { null },
     private val offered: suspend (Overlay, ArtTarget, Reply.Offers?, Boolean) -> Unit = { _, _, _, _ -> },
     private val typed: (TypedAsk) -> Boolean = { false },
+    private val showApp: (String) -> Unit = {},
 ) {
     private enum class Live { Sleep, Lists, About }
 
@@ -586,6 +592,9 @@ class SettingsActs(
                 entry(TypedAsk(a.title, "", true, "", "", 0, 1, KEY_MAX, { null }, { k -> k.trim().takeIf { it.isNotEmpty() }?.let { t -> feature("photo key") { p.setKey(t) } } }))
             }
             SettingsAct.ClearKey -> photos()?.let { p -> feature("photo key") { p.setKey("") } }
+            SettingsAct.HiddenApps -> info().hidden.takeIf { it.isNotEmpty() }?.let { show(hiddenAppsSheet(it)) }
+            is SettingsAct.AskShow -> show(showAppSheet(a.app))
+            is SettingsAct.ShowApp -> showApp(a.key)
         }
     }
 
@@ -924,6 +933,7 @@ fun rememberSettingsActs(
     onBrowseArt: (ArtTarget) -> Unit = {},
     offered: suspend (Overlay, ArtTarget, Reply.Offers?, Boolean) -> Unit = { _, _, _, _ -> },
     typed: (TypedAsk) -> Boolean = { false },
+    onShowApp: (String) -> Unit = {},
 ): SettingsActs {
     val context = LocalContext.current
     val src by rememberUpdatedState(source)
@@ -946,6 +956,7 @@ fun rememberSettingsActs(
     val browseNow by rememberUpdatedState(onBrowseArt)
     val offeredNow by rememberUpdatedState(offered)
     val typedNow by rememberUpdatedState(typed)
+    val showNow by rememberUpdatedState(onShowApp)
     val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { HomeRole.result(context, it.resultCode) }
     val acts = remember { arrayOfNulls<SettingsActs>(1) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { acts[0]?.added(it) }
@@ -1002,6 +1013,7 @@ fun rememberSettingsActs(
             },
             offered = { o, t, r, b -> offeredNow(o, t, r, b) },
             typed = { typedNow(it) },
+            showApp = { showNow(it) },
         ).also { acts[0] = it }
     }
     LaunchedEffect(built, info.sleepLeft) { built.sleepChanged() }
