@@ -12,6 +12,7 @@ enum class Output : int32_t { System, BitPerfect, Usb };
 enum class ReplayGain : int32_t { Off, Track, Album };
 enum class Crossfeed : int32_t { Off, Default, ChuMoy, JanMeier };
 enum class Tube : int32_t { Off, Low, Mid, High };
+enum class Priority : int32_t { Newest, Usb, Bluetooth };
 enum class Fault : int32_t { Argument, State, Busy, Refused, NoCard, NoSpace, Internal };
 enum class EqAnswer : int32_t { Done, Refused, NoSpace, Failed, Fitting, Taken };
 enum class EqPart : int32_t { Type, Freq, Gain, Q };
@@ -129,12 +130,18 @@ struct Sound {
     Tube tube = Tube::Off;
     Output output = Output::System;
     Opt<int32_t> volume, volume_pct, volume_step_pct;
+    Priority priority = Priority::Usb;
+    int32_t volume_step = 5;
+    int32_t max_volume = 100;
+    int32_t power_on_volume = 0;
+    int32_t balance = 0;
     bool operator==(const Sound& o) const
     {
         return gapless == o.gapless && crossfade_ms == o.crossfade_ms && replay_gain == o.replay_gain &&
                preamp_db == o.preamp_db && crossfeed == o.crossfeed && width == o.width && tube == o.tube &&
                output == o.output && volume == o.volume && volume_pct == o.volume_pct &&
-               volume_step_pct == o.volume_step_pct;
+               volume_step_pct == o.volume_step_pct && priority == o.priority && volume_step == o.volume_step &&
+               max_volume == o.max_volume && power_on_volume == o.power_on_volume && balance == o.balance;
     }
 };
 

@@ -32,6 +32,7 @@ import net.seilent.funekit.api.engine.EqView
 import net.seilent.funekit.api.engine.Format
 import net.seilent.funekit.api.engine.Output
 import net.seilent.funekit.api.engine.Outputs
+import net.seilent.funekit.api.engine.Priority
 import net.seilent.funekit.api.engine.ReplayGain
 import net.seilent.funekit.api.engine.Root
 import net.seilent.funekit.api.engine.Sound
@@ -273,6 +274,11 @@ object JniCodec {
         nullable(s.volume) { int(it) }
         nullable(s.volumePct) { int(it) }
         nullable(s.volumeStepPct) { int(it) }
+        int(s.priority.ordinal)
+        int(s.volumeStep)
+        int(s.maxVolume)
+        int(s.powerOnVolume)
+        int(s.balance)
     }
 
     fun In.sound(): Sound = Sound(
@@ -287,6 +293,11 @@ object JniCodec {
         volume = nullable { int() },
         volumePct = nullable { int() },
         volumeStepPct = nullable { int() },
+        priority = Priority.entries[int()],
+        volumeStep = int(),
+        maxVolume = int(),
+        powerOnVolume = int(),
+        balance = int(),
     )
 
     private fun Out.eqFilter(f: EqFilter) {

@@ -347,6 +347,11 @@ void put(Writer& o, const Sound& s)
     put_opt(o, s.volume, put_i32);
     put_opt(o, s.volume_pct, put_i32);
     put_opt(o, s.volume_step_pct, put_i32);
+    o.i32(int32_t(s.priority));
+    o.i32(s.volume_step);
+    o.i32(s.max_volume);
+    o.i32(s.power_on_volume);
+    o.i32(s.balance);
 }
 
 void put(Writer& o, const Format& f)
@@ -634,6 +639,11 @@ bool get(Reader& in, Sound& s)
     s.volume = get_opt_i32(in);
     s.volume_pct = get_opt_i32(in);
     s.volume_step_pct = get_opt_i32(in);
+    s.priority = enum_of<Priority>(in, 3);
+    s.volume_step = in.i32();
+    s.max_volume = in.i32();
+    s.power_on_volume = in.i32();
+    s.balance = in.i32();
     return in.ok();
 }
 

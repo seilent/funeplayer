@@ -43,6 +43,7 @@ constexpr int64_t kLeaveSettleMs = 2500;
 constexpr int32_t kNoCheck = INT32_MIN;
 constexpr char kReplugDac[] = "replug the dac";
 constexpr size_t kFailsKept = 64;
+constexpr int32_t kBalanceLimit = 20;
 
 constexpr uint8_t offer_bit(w::Output o)
 {

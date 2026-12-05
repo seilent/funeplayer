@@ -32,6 +32,7 @@ import net.seilent.funekit.api.engine.EqView
 import net.seilent.funekit.api.engine.Format
 import net.seilent.funekit.api.engine.Output
 import net.seilent.funekit.api.engine.Outputs
+import net.seilent.funekit.api.engine.Priority
 import net.seilent.funekit.api.engine.ReplayGain
 import net.seilent.funekit.api.engine.Root
 import net.seilent.funekit.api.engine.Sound
@@ -263,6 +264,11 @@ fun Parcel.writeSound(s: Sound) {
     writeNullable(s.volume) { writeInt(it) }
     writeNullable(s.volumePct) { writeInt(it) }
     writeNullable(s.volumeStepPct) { writeInt(it) }
+    writeInt(s.priority.ordinal)
+    writeInt(s.volumeStep)
+    writeInt(s.maxVolume)
+    writeInt(s.powerOnVolume)
+    writeInt(s.balance)
 }
 
 fun Parcel.readSound(): Sound = Sound(
@@ -277,6 +283,11 @@ fun Parcel.readSound(): Sound = Sound(
     volume = readNullable { readInt() },
     volumePct = readNullable { readInt() },
     volumeStepPct = readNullable { readInt() },
+    priority = Priority.entries[readInt()],
+    volumeStep = readInt(),
+    maxVolume = readInt(),
+    powerOnVolume = readInt(),
+    balance = readInt(),
 )
 
 fun Parcel.writeEqFilter(f: EqFilter) {

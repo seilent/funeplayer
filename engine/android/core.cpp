@@ -2561,6 +2561,10 @@ w::Reply Core::update(const w::Sound& s)
     sound_.volume_pct = {};
     sound_.volume_step_pct = {};
     sound_.crossfade_ms = std::max(0, sound_.crossfade_ms);
+    sound_.volume_step = std::clamp(sound_.volume_step, 1, 100);
+    sound_.max_volume = std::clamp(sound_.max_volume, 1, 100);
+    sound_.power_on_volume = std::clamp(sound_.power_on_volume, 0, 100);
+    sound_.balance = std::clamp(sound_.balance, -kBalanceLimit, kBalanceLimit);
     if (sound_.crossfade_ms != was.crossfade_ms) {
         eng_.set_crossfade(uint32_t(sound_.crossfade_ms));
         if ((was.crossfade_ms > 0) != (sound_.crossfade_ms > 0))
@@ -3238,6 +3242,11 @@ void Core::save_sound()
         o.i32(int32_t(d.unit.mute));
         o.flag(d.unit_live);
     }
+    o.i32(int32_t(sound_.priority));
+    o.i32(sound_.volume_step);
+    o.i32(sound_.max_volume);
+    o.i32(sound_.power_on_volume);
+    o.i32(sound_.balance);
     write_store(&persist_, c_.files + "/" + kSoundFile, seal_store(o));
 }
 
@@ -3288,6 +3297,16 @@ void Core::load_sound()
             levels = more;
             cur = c;
         }
+    }
+    if (in.ok() && !in.done()) {
+        w::Sound t = s;
+        t.priority = w::Priority(in.tag(3));
+        t.volume_step = in.i32();
+        t.max_volume = in.i32();
+        t.power_on_volume = in.i32();
+        t.balance = in.i32();
+        if (in.ok())
+            s = t;
     }
     sound_ = s;
     volume_.restore(levels);
