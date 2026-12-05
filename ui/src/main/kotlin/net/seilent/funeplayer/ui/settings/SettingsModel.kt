@@ -92,6 +92,12 @@ private const val KEEP_HIDDEN = "keep hidden"
 private const val HOME_ENTRIES = "home entries"
 private const val EDIT_TEXT = "edit text"
 private const val REMOVE_ENTRY_ASK = "remove entry?"
+private const val LYRICS_STYLE = "lyrics style"
+private const val HELD = "opens with the unlock"
+private const val MV_HELD = "static mv opens with the unlock"
+private const val ON_HELD = "on opens with the unlock"
+private const val PICK_HELD = "paste link and browse open with the unlock"
+private const val TRY_HELD = "try again opens with the unlock"
 private const val HTTPS = "https://"
 private const val MIN = "min"
 private const val SLEEP = "sleep timer"
@@ -211,6 +217,7 @@ data class SettingsInfo(
     val dreamRow: Boolean = false,
     val hidden: List<SettingsApp> = emptyList(),
     val homeEntries: List<SettingsHome> = emptyList(),
+    val offered: Offered = Offered(),
 )
 
 enum class SettingKey {
@@ -382,6 +389,10 @@ sealed interface SettingsAct {
     data class AskRemoveEntry(val entry: SettingsHome) : SettingsAct
 
     data class RemoveEntry(val key: String) : SettingsAct
+
+    data object Withheld : SettingsAct
+
+    data class Word(val key: SettingKey, val word: String) : SettingsAct
 }
 
 private val PHOTO_KEYS = mapOf(
@@ -390,6 +401,18 @@ private val PHOTO_KEYS = mapOf(
     "fanarttv" to SettingKey.PhotoFanartTv,
     "youtube" to SettingKey.PhotoYouTube,
 )
+
+private val SAVER_KEYS = setOf(SettingKey.Saver, SettingKey.SaverLyricsScene, SettingKey.SaverBlur, SettingKey.ScreenSaver)
+
+fun withheldRows(info: SettingsInfo): Set<SettingKey> {
+    val o = info.offered
+    return (if (o.saver) emptySet() else SAVER_KEYS) + listOfNotNull(SettingKey.LyricsOnline.takeIf { !o.fetch })
+}
+
+private fun markedRows(info: SettingsInfo): Set<SettingKey> {
+    val rows = withheldRows(info)
+    return if (info.offered.fetch) rows else rows + SOURCE_KEYS + PHOTO_KEYS.values
+}
 
 fun photoKey(id: String): SettingKey? = PHOTO_KEYS[id]
 
@@ -533,8 +556,8 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
         SettingRow(SettingKey.ClearCache.name, CLEAR_CACHE, info.cache?.let { sizeText(it.bytes) }.orEmpty(), SettingKind.Action).takeIf { info.photo },
         choice(SettingKey.NavBar, "nav bar", FETCH_WORDS, if (look.navBar) 1 else 0).takeIf { info.navRow },
         choice(SettingKey.Gestures, "gestures", FETCH_WORDS, if (look.gestures) 1 else 0).takeIf { info.gestureRow },
-        choice(SettingKey.LyricsStyle, "lyrics style", STYLES, look.lyricsStyle, sub = "the look of lyrics mode"),
-        choice(SettingKey.NoSynced, "no synced lyrics", NO_SYNCED, look.noSynced, sub = "lyrics mode with no synced lyrics").takeIf { look.lyricsStyle == LyricsStyle.Mv },
+        choice(SettingKey.LyricsStyle, LYRICS_STYLE, STYLES, if (info.offered.mv) look.lyricsStyle else LyricsStyle.Text, sub = "the look of lyrics mode"),
+        choice(SettingKey.NoSynced, "no synced lyrics", NO_SYNCED, look.noSynced, sub = "lyrics mode with no synced lyrics").takeIf { info.offered.mv && look.lyricsStyle == LyricsStyle.Mv },
         SettingRow(SettingKey.HomeEntries.name, HOME_ENTRIES, "${info.homeEntries.size}", SettingKind.Action).takeIf { info.homeEntries.isNotEmpty() },
         SettingRow(SettingKey.HiddenApps.name, HIDDEN_APPS, "${info.hidden.size}", SettingKind.Action).takeIf { info.hidden.isNotEmpty() },
     )
@@ -554,7 +577,9 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
         info.madeUp?.let { choice(SettingKey.MadeUp, "made up library", MADE_UP, MADE_UP.indexOf(it)) },
         SettingRow(SettingKey.About.name, "about", info.version),
     )
-    val rows = mapOf(OUTPUT to output, EFFECTS to effects, LIBRARY to library, DISPLAY to display, SCREENS to screens, POWER to power, SYSTEM to system)
+    val marked = markedRows(info)
+    val all = mapOf(OUTPUT to output, EFFECTS to effects, LIBRARY to library, DISPLAY to display, SCREENS to screens, POWER to power, SYSTEM to system)
+    val rows = if (marked.isEmpty()) all else all.mapValues { (_, list) -> list.map { r -> if (SettingKey.valueOf(r.key) in marked) r.copy(sub = r.sub ?: HELD) else r } }
     return PIVOT_NAMES.mapNotNull { n -> rows[n]?.takeIf { it.isNotEmpty() }?.let { SettingPivot(n, it) } }
 }
 
@@ -657,7 +682,47 @@ class ActSheet(
     confirm: Boolean = false,
     edit: String? = null,
     mixedTitle: Boolean = false,
-) : SettingSheet(form, title, items, values, mixed, lead, readOnly, mixedRow, focus, mark, wrap, lift, confirm, edit, mixedTitle = mixedTitle)
+    wrapLead: Boolean = false,
+) : SettingSheet(form, title, items, values, mixed, lead, readOnly, mixedRow, focus, mark, wrap, lift, confirm, edit, wrapLead = wrapLead, mixedTitle = mixedTitle)
+
+fun withheldSheet(key: SettingKey, info: SettingsInfo): ActSheet? = when {
+    key == SettingKey.LyricsStyle && !info.offered.mv -> {
+        val text = 1 + STYLES.indexOfFirst { it.first == LyricsStyle.Text }
+        ActSheet(
+            MenuForm.Sheet,
+            LYRICS_STYLE,
+            listOf(MV_HELD) + STYLES.map { it.second },
+            listOf(null) + STYLES.mapIndexed { i, s -> if (s.first == LyricsStyle.Mv) SettingsAct.Withheld else SettingsAct.Pick(key, i) },
+            lead = 1,
+            focus = text,
+            mark = text,
+            wrap = true,
+            lift = true,
+            edit = key.name,
+        )
+    }
+    key in SOURCE_KEYS && !info.offered.fetch -> lyricSourceSheet(key, info)
+    else -> null
+}
+
+private fun lyricSourceSheet(key: SettingKey, info: SettingsInfo): ActSheet? {
+    val at = SOURCE_KEYS.indexOf(key)
+    val s = info.sources.getOrNull(at) ?: return null
+    val words = sourceWords(at, info.sources.size)
+    val i = if (s.second) 1 else 0
+    return ActSheet(
+        MenuForm.Sheet,
+        s.first.lowercase(),
+        listOf(ON_HELD) + words,
+        listOf(null) + words.map { if (it == ON) SettingsAct.Withheld else SettingsAct.Word(key, it) },
+        lead = 1,
+        focus = 1,
+        mark = 1 + i,
+        wrap = true,
+        lift = true,
+        edit = key.name,
+    )
+}
 
 fun scrobbleSheet(service: ScrobbleService, info: SettingsInfo): ActSheet {
     val v = info.scrobble
@@ -786,17 +851,19 @@ fun photoSheet(name: String, source: String, credit: String, block: Boolean = fa
     return ActSheet(MenuForm.Sheet, name, listOf(lead) + items, listOf(null) + acts, mixed = listOf(true) + items.map { false }, lead = 1, mixedTitle = true)
 }
 
-fun sourceSheet(s: SettingsSource, at: Int, size: Int): ActSheet {
+fun sourceSheet(s: SettingsSource, at: Int, size: Int, withheld: Boolean = false): ActSheet {
+    val lead = if (withheld) 1 else 0
     val rows = listOfNotNull(
+        Triple(ON_HELD, null, "").takeIf { withheld },
         Triple(OFF, SettingsAct.SourceOn(s.id, false), ""),
-        Triple(ON, SettingsAct.SourceOn(s.id, true), ""),
+        Triple(ON, if (withheld) SettingsAct.Withheld else SettingsAct.SourceOn(s.id, true), ""),
         Triple(SOURCE_UP, SettingsAct.MoveSource(s.id, -1), "").takeIf { at > 0 },
         Triple(SOURCE_DOWN, SettingsAct.MoveSource(s.id, 1), "").takeIf { at < size - 1 },
         Triple(CLEAR_PHOTOS, SettingsAct.ClearAsk(s.id), "").takeIf { (s.use?.photos ?: 0) > 0 },
         Triple(KEY, SettingsAct.AskKey("${s.label} $KEY"), if (s.key == true) KEY_SET else KEY_NOT_SET).takeIf { s.key != null },
         Triple(CLEAR_KEY, SettingsAct.ClearKey, "").takeIf { s.key == true },
     )
-    val i = if (s.on) 1 else 0
+    val i = lead + if (s.on) 1 else 0
     return ActSheet(
         MenuForm.Sheet,
         s.label,
@@ -804,7 +871,8 @@ fun sourceSheet(s: SettingsSource, at: Int, size: Int): ActSheet {
         rows.map { it.second },
         rows.map { it.third },
         rows.map { false },
-        focus = i,
+        lead = lead,
+        focus = if (withheld) lead else i,
         mark = i,
         lift = true,
         edit = photoKey(s.id)?.name,
@@ -832,8 +900,20 @@ fun noPhotoSheet(title: String): ActSheet = ActSheet(MenuForm.Sheet, title, list
 fun artistsSheet(title: String, names: List<String>): ActSheet =
     ActSheet(MenuForm.Sheet, title, names, names.indices.map { SettingsAct.PickArtist(it) }, mixed = names.map { true }, mixedTitle = true)
 
-fun pickSheet(name: String): ActSheet =
-    ActSheet(MenuForm.Sheet, name, listOf(PASTE_LINK, BROWSE, FROM_GALLERY), listOf(SettingsAct.PasteLink, SettingsAct.BrowseArt, SettingsAct.GalleryArt))
+fun pickSheet(name: String, withheld: Boolean = false): ActSheet {
+    if (!withheld) return ActSheet(MenuForm.Sheet, name, listOf(PASTE_LINK, BROWSE, FROM_GALLERY), listOf(SettingsAct.PasteLink, SettingsAct.BrowseArt, SettingsAct.GalleryArt))
+    val items = listOf(PICK_HELD, PASTE_LINK, BROWSE, FROM_GALLERY)
+    return ActSheet(
+        MenuForm.Sheet,
+        name,
+        items,
+        listOf(null, SettingsAct.Withheld, SettingsAct.Withheld, SettingsAct.GalleryArt),
+        mixed = listOf(true, false, false, false),
+        lead = 1,
+        focus = items.lastIndex,
+        wrapLead = true,
+    )
+}
 
 fun loadingSheet(name: String): ActSheet = ActSheet(MenuForm.Sheet, name, listOf(LOADING, CANCEL), listOf(null, SettingsAct.CancelPick), lead = 1)
 
@@ -842,7 +922,19 @@ fun pickedSheet(rows: List<SettingsPick>): ActSheet {
     return ActSheet(MenuForm.Sheet, PICKED, rows.map { it.name }, rows.map { SettingsAct.AskPicked(it) }, rows.map { it.line }, rows.map { true })
 }
 
-fun pickedRowSheet(p: SettingsPick): ActSheet {
+fun pickedRowSheet(p: SettingsPick, withheld: Boolean = false): ActSheet {
+    if (withheld && p.broken) {
+        return ActSheet(
+            MenuForm.Sheet,
+            p.name,
+            listOf(TRY_HELD, UNDO_PICK, TRY_AGAIN),
+            listOf(null, SettingsAct.UndoRow(p), SettingsAct.Withheld),
+            mixed = listOf(true, false, false),
+            lead = 1,
+            focus = 1,
+            wrapLead = true,
+        )
+    }
     val rows = listOfNotNull(UNDO_PICK to SettingsAct.UndoRow(p), (TRY_AGAIN to SettingsAct.TryAgain(p)).takeIf { p.broken })
     return ActSheet(MenuForm.Sheet, p.name, rows.map { it.first }, rows.map { it.second })
 }

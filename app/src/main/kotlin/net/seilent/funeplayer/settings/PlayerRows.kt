@@ -14,7 +14,9 @@ private val OPENED = setOf(
 
 class PlayerRows(override val pivots: State<List<SettingPivot>>, private val acts: () -> SettingsActs?) : SettingsRows {
     override fun open(row: SettingRow): Boolean {
-        if (SettingKey.valueOf(row.key) !in OPENED) return false
+        val key = SettingKey.valueOf(row.key)
+        if (acts()?.withheldOpen(key) == true) return true
+        if (key !in OPENED) return false
         actOf(row)?.let { acts()?.act(it) }
         return true
     }

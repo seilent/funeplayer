@@ -81,9 +81,11 @@ import net.seilent.funeplayer.engine.Photos.Companion.FETCHED
 import net.seilent.funeplayer.engine.Photos.Companion.PLACEHOLDERS
 import net.seilent.funekit.screens.music.MusicSource
 import net.seilent.funeplayer.ui.settings.ActSheet
+import net.seilent.funeplayer.ui.settings.AppOffers
 import net.seilent.funeplayer.ui.settings.ArtTarget
 import net.seilent.funeplayer.ui.settings.CardSpace
 import net.seilent.funeplayer.ui.settings.Look
+import net.seilent.funeplayer.ui.settings.Offered
 import net.seilent.funeplayer.ui.settings.SettingKey
 import net.seilent.funeplayer.ui.settings.SettingsAct
 import net.seilent.funeplayer.ui.settings.SettingsApp
@@ -138,6 +140,8 @@ import net.seilent.funeplayer.ui.settings.sourceSheet
 import net.seilent.funeplayer.ui.settings.throughSheet
 import net.seilent.funeplayer.ui.settings.unblockSheet
 import net.seilent.funeplayer.ui.settings.withPick
+import net.seilent.funeplayer.ui.settings.withheldRows
+import net.seilent.funeplayer.ui.settings.withheldSheet
 import net.seilent.funeplayer.wire.Answer
 import net.seilent.funeplayer.wire.ArtRow
 import net.seilent.funeplayer.wire.ArtUse
@@ -220,6 +224,7 @@ fun rememberSettingsInfo(
     gestureRow: Boolean = false,
     hidden: List<SettingsApp> = emptyList(),
     homeEntries: List<SettingsHome> = emptyList(),
+    offered: Offered = Offered(),
 ): SettingsInfo {
     val context = LocalContext.current
     val facts = rememberSettingsFacts()
@@ -310,6 +315,7 @@ fun rememberSettingsInfo(
         dreamRow = facts.dream,
         hidden = hidden,
         homeEntries = homeEntries,
+        offered = offered,
     )
 }
 
@@ -369,6 +375,7 @@ class SettingsActs(
     private val editEntry: (String) -> Boolean = { false },
     private val moveEntry: (String, Int) -> Unit = { _, _ -> },
     private val removeEntry: (String) -> Unit = {},
+    private val withheld: () -> Unit = {},
 ) {
     private enum class Live { Sleep, Lists, About }
 
@@ -565,7 +572,7 @@ class SettingsActs(
             is SettingsAct.ThroughList -> through { it.copy(through = PlayThrough.Playlist, list = a.list) }
             is SettingsAct.Source -> info().photoSources.let { all ->
                 val at = all.indexOfFirst { it.id == a.id }
-                if (at >= 0) show(sourceSheet(all[at], at, all.size))
+                if (at >= 0) show(sourceSheet(all[at], at, all.size, !info().offered.fetch))
             }
             is SettingsAct.SourceOn -> sourceOn(a.id, a.on)
             is SettingsAct.MoveSource -> moveSource(a.id, a.by)
@@ -593,7 +600,7 @@ class SettingsActs(
             }
             SettingsAct.CancelPick -> cancelPick()
             SettingsAct.Picked -> photos()?.let { p -> feature("picked") { show(pickedSheet(p.lists().picked.map(::pickRowOf))) } }
-            is SettingsAct.AskPicked -> show(pickedRowSheet(a.pick))
+            is SettingsAct.AskPicked -> show(pickedRowSheet(a.pick, !info().offered.fetch))
             is SettingsAct.UndoRow -> photos()?.let { p -> feature("undo pick") { p.undoPick(rowOf(a.pick)) } }
             is SettingsAct.TryAgain -> photos()?.let { p -> feature("try again") { p.tryAgain(rowOf(a.pick)) } }
             SettingsAct.PasteLink -> target?.let { t -> entry(TypedAsk(PASTE_LINK, "", true, "", "", 0, 1, LINK_MAX, { null }, { link(t, it.trim(), false) })) }
@@ -613,6 +620,8 @@ class SettingsActs(
             is SettingsAct.MoveEntry -> moveEntry(a.key, a.by)
             is SettingsAct.AskRemoveEntry -> show(removeEntrySheet(a.entry))
             is SettingsAct.RemoveEntry -> removeEntry(a.key)
+            SettingsAct.Withheld -> withheld()
+            is SettingsAct.Word -> set(a.key, a.word)
         }
     }
 
@@ -674,7 +683,7 @@ class SettingsActs(
 
     private fun pickFor(t: ArtTarget) {
         target = t
-        show(pickSheet(t.name))
+        show(pickSheet(t.name, !info().offered.fetch))
     }
 
     private fun undoPick() {
@@ -793,6 +802,16 @@ class SettingsActs(
                 st.sound.value.withPick(key, i)?.let { then -> offer("sound") { st.update(then) } }
             }
         }
+    }
+
+    fun withheldOpen(key: SettingKey): Boolean {
+        val i = info()
+        if (key in withheldRows(i)) {
+            withheld()
+            return true
+        }
+        show(withheldSheet(key, i) ?: return false)
+        return true
     }
 
     fun set(key: SettingKey, word: String): Boolean {
@@ -1041,6 +1060,7 @@ fun rememberSettingsActs(
             editEntry = { editNow(it) },
             moveEntry = { k, by -> moveNow(k, by) },
             removeEntry = { removeNow(it) },
+            withheld = { AppOffers.onWithheld?.invoke(context) ?: logNow("withheld: no host") },
         ).also { acts[0] = it }
     }
     LaunchedEffect(built, info.sleepLeft) { built.sleepChanged() }

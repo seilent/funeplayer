@@ -238,6 +238,7 @@ import net.seilent.funekit.screens.settings.SettingsId
 import net.seilent.funekit.screens.settings.SettingsPage
 import net.seilent.funekit.screens.settings.SettingsScreen
 import net.seilent.funeplayer.ui.settings.ActSheet
+import net.seilent.funeplayer.ui.settings.AppOffers
 import net.seilent.funeplayer.ui.settings.ArtTarget
 import net.seilent.funeplayer.ui.settings.Clock
 import net.seilent.funeplayer.ui.settings.Look
@@ -704,6 +705,7 @@ internal fun LauncherPages(
     val m = rememberTextMeasurer()
     val ds = if (apps != null) rememberDrawer(apps, page) else null
     val stored by prefs.values.collectAsStateWithLifecycle()
+    val offered = AppOffers.offered
     val look = remember(stored) { Look.of(stored, if (BuildConfig.SAVER_ON) SaverMode.On else SaverMode.Off) }
     val accentOff = look.accentOff
     val accent = Accent.color(look.accentHue, accentOff)
@@ -756,7 +758,7 @@ internal fun LauncherPages(
     var noBrowser by remember { mutableStateOf(false) }
     val hiddenApps = remember(ds?.hidden) { ds?.hidden?.map { SettingsApp(it.key, it.name) }.orEmpty() }
     val homeEntries = remember(stored) { appHomes(stored).map { SettingsHome(it.first, it.second) } }
-    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps, homeEntries)
+    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps, homeEntries, offered = offered)
     val settingsPivots = rememberUpdatedState(remember(settingsInfo) { settingRows(settingsInfo) })
     val sheetActs = remember { arrayOfNulls<SettingsActs>(1) }
     val actSheet = remember { arrayOfNulls<Overlay>(1) }
