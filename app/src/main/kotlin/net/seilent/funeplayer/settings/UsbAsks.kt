@@ -23,6 +23,7 @@ import net.seilent.funekit.api.Settings
 import net.seilent.funekit.api.engine.Output
 import net.seilent.funekit.api.engine.Outputs
 import net.seilent.funekit.api.engine.Sound
+import net.seilent.funeplayer.ui.settings.AppOffers
 
 private const val ASK = "net.seilent.funeplayer.USB_ASK"
 private const val PREFS = "usb_ask"
@@ -105,7 +106,7 @@ class UsbAsks(
     fun tap(then: Sound, outputs: Outputs) = ask(then, outputs, false)
 
     fun resume(sound: Sound, outputs: Outputs) {
-        if (sound.output == Output.Usb && outputs.asks) ask(sound, outputs, true)
+        if (sound.output == Output.Usb && outputs.asks && AppOffers.offered.usb) ask(sound, outputs, true)
     }
 
     private fun ask(then: Sound, outputs: Outputs, auto: Boolean) {

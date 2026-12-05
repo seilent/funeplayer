@@ -98,6 +98,7 @@ private const val MV_HELD = "static mv opens with the unlock"
 private const val ON_HELD = "on opens with the unlock"
 private const val PICK_HELD = "paste link and browse open with the unlock"
 private const val TRY_HELD = "try again opens with the unlock"
+private const val USB_HELD = "usb direct opens with the unlock"
 private const val HTTPS = "https://"
 private const val MIN = "min"
 private const val SLEEP = "sleep timer"
@@ -406,7 +407,7 @@ private val SAVER_KEYS = setOf(SettingKey.Saver, SettingKey.SaverLyricsScene, Se
 
 fun withheldRows(info: SettingsInfo): Set<SettingKey> {
     val o = info.offered
-    return (if (o.saver) emptySet() else SAVER_KEYS) + listOfNotNull(SettingKey.LyricsOnline.takeIf { !o.fetch })
+    return (if (o.saver) emptySet() else SAVER_KEYS) + listOfNotNull(SettingKey.LyricsOnline.takeIf { !o.fetch }, SettingKey.UsbDac.takeIf { !o.usb })
 }
 
 private fun markedRows(info: SettingsInfo): Set<SettingKey> {
@@ -456,7 +457,7 @@ private fun choice(key: SettingKey, title: String, words: List<String>, at: Int,
 private fun <T> choice(key: SettingKey, title: String, pairs: List<Pair<T, String>>, cur: T, sub: String? = null): SettingRow =
     choice(key, title, pairs.map { it.second }, pairs.indexOfFirst { it.first == cur }, sub = sub)
 
-fun offeredOutputs(info: SettingsInfo): List<Output> = OUTPUTS.map { it.first }.filter { it in info.outputs.offered && (info.usbAsk || it != Output.Usb) }
+fun offeredOutputs(info: SettingsInfo): List<Output> = OUTPUTS.map { it.first }.filter { it in info.outputs.offered && (info.usbAsk || it != Output.Usb) && (info.offered.usb || it != Output.Usb) }
 
 fun outputRow(info: SettingsInfo, sound: Sound): SettingRow {
     val items = offeredOutputs(info)
@@ -579,7 +580,7 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
     )
     val marked = markedRows(info)
     val all = mapOf(OUTPUT to output, EFFECTS to effects, LIBRARY to library, DISPLAY to display, SCREENS to screens, POWER to power, SYSTEM to system)
-    val rows = if (marked.isEmpty()) all else all.mapValues { (_, list) -> list.map { r -> if (SettingKey.valueOf(r.key) in marked) r.copy(sub = r.sub ?: HELD) else r } }
+    val rows = if (marked.isEmpty()) all else all.mapValues { (_, list) -> list.map { r -> if (SettingKey.valueOf(r.key) in marked) r.copy(sub = r.sub ?: if (r.key == SettingKey.UsbDac.name) USB_HELD else HELD) else r } }
     return PIVOT_NAMES.mapNotNull { n -> rows[n]?.takeIf { it.isNotEmpty() }?.let { SettingPivot(n, it) } }
 }
 
@@ -702,7 +703,25 @@ fun withheldSheet(key: SettingKey, info: SettingsInfo): ActSheet? = when {
         )
     }
     key in SOURCE_KEYS && !info.offered.fetch -> lyricSourceSheet(key, info)
+    key == SettingKey.Output && !info.offered.usb && info.usbAsk && info.outputs.dac != null -> info.sound?.let { outputSheet(info, it) }
     else -> null
+}
+
+private fun outputSheet(info: SettingsInfo, sound: Sound): ActSheet {
+    val items = offeredOutputs(info)
+    val at = items.indexOf(sound.output)
+    return ActSheet(
+        MenuForm.Sheet,
+        "output",
+        listOf(USB_HELD) + items.map { o -> OUTPUTS.first { it.first == o }.second } + OUTPUTS.first { it.first == Output.Usb }.second,
+        listOf(null) + items.indices.map { SettingsAct.Pick(SettingKey.Output, it) } + SettingsAct.Withheld,
+        lead = 1,
+        focus = 1 + max(0, at),
+        mark = if (at >= 0) 1 + at else -1,
+        wrap = true,
+        lift = true,
+        edit = SettingKey.Output.name,
+    )
 }
 
 private fun lyricSourceSheet(key: SettingKey, info: SettingsInfo): ActSheet? {

@@ -9,6 +9,7 @@ data class Offered(
     val saver: Boolean = true,
     val mv: Boolean = true,
     val fetch: Boolean = true,
+    val usb: Boolean = true,
 )
 
 object AppOffers {

@@ -198,7 +198,7 @@ class Features(
     }
 
     private fun outputsOf(d: Item.DacState): Outputs {
-        val usb = if (offered.usb) looked.usb else UsbView()
+        val usb = if (offered.usb) looked.usb else looked.usb.copy(attached = false, permission = false)
         val outs = listOf(Output.System) + listOfNotNull(Output.BitPerfect.takeIf { looked.bitPerfect }, Output.Usb.takeIf { usb.attached })
         val asks = usb.attached && !usb.permission
         return Outputs(outs, usb.dac, d.held, asks, if (asks) UsbDac.NO_PERMISSION else d.why, d.dop)
