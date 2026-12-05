@@ -65,10 +65,11 @@ import net.seilent.funekit.screens.music.staleIn
 import kotlin.math.max
 
 private const val HIDDEN = -1
+private const val TOP = "top/"
 
 const val DRAWER = "apps"
 
-class DrawerRow(val app: AppEntry?, val letter: Int) {
+class DrawerRow(val app: AppEntry?, val letter: Int, val top: Boolean = false) {
     val model: RowModel = if (app == null) {
         RowModel(kind = RowKind.Divider, primary = Section.letter(letter), collection = true, appTile = true)
     } else {
@@ -76,8 +77,9 @@ class DrawerRow(val app: AppEntry?, val letter: Int) {
     }
 }
 
-fun drawerRows(rows: List<AppRow>): List<DrawerRow> {
-    val out = ArrayList<DrawerRow>(rows.size)
+fun drawerRows(rows: List<AppRow>, top: List<AppRow> = emptyList()): List<DrawerRow> {
+    val out = ArrayList<DrawerRow>(top.size + rows.size)
+    for (r in top) out += DrawerRow(r.app, r.letter, true)
     var last = -1
     for (r in rows) {
         if (r.letter != last) {
@@ -98,13 +100,19 @@ fun drawerIndex(rows: List<DrawerRow>, letter: Int): Int {
 fun drawerApp(rows: List<DrawerRow>, from: Int): Int = (from until rows.size).firstOrNull { rows[it].app != null } ?: from
 
 fun drawerRefocus(old: List<DrawerRow>, rows: List<DrawerRow>, row: Int): Int {
-    val app = old.getOrNull(row)?.app
-    val same = if (app == null) -1 else rows.indexOfFirst { it.app?.user == app.user && it.app?.pkg == app.pkg }
+    val was = old.getOrNull(row)
+    val app = was?.app
+    val same = if (was == null || app == null) {
+        -1
+    } else {
+        rows.indexOfFirst { drawerKey(it) == drawerKey(was) }.takeIf { it >= 0 }
+            ?: rows.indexOfFirst { it.top == was.top && it.app?.user == app.user && it.app?.pkg == app.pkg }
+    }
     if (same >= 0) return same
     return (row until rows.size).firstOrNull { rows[it].app != null } ?: drawerApp(rows, 0)
 }
 
-fun drawerKey(r: DrawerRow): String = r.app?.let { "${it.user}/${it.pkg}/${it.cls}" } ?: "#${r.letter}"
+fun drawerKey(r: DrawerRow): String = r.app?.let { "${if (r.top) TOP else ""}${it.user}/${it.pkg}/${it.cls}" } ?: "#${r.letter}"
 
 fun drawerAnchor(old: List<DrawerRow>?, rows: List<DrawerRow>, first: Int): Int {
     val k = old?.getOrNull(first)?.let { drawerKey(it) } ?: return first

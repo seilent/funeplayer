@@ -50,6 +50,11 @@ class Prefs(
         return writes.launch { if (readFailed) log("prefs: ${file.name} not read, write dropped") else save(next) }
     }
 
+    @Synchronized
+    fun update(edit: (Map<String, String>) -> Map<String, String?>): Job? = edit(state.value).takeIf { it.isNotEmpty() }?.let(::write)
+
+    fun update(key: String, edit: (String?) -> String?): Job? = update { v -> mapOf(key to edit(v[key])) }
+
     private fun read(): List<String> {
         if (!file.isFile) return emptyList()
         return try {

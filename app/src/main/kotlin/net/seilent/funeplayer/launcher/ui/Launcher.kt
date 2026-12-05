@@ -609,12 +609,12 @@ internal class DrawerSet(
 @Composable
 private fun rememberDrawer(apps: Apps, page: Scale): DrawerSet {
     val context = LocalContext.current
-    val all by apps.rows.collectAsStateWithLifecycle()
-    val appRows = remember(all) { all.filter { it.app.pkg != context.packageName } }
+    val all by apps.list.collectAsStateWithLifecycle()
+    val appRows = remember(all) { all.rows.filter { it.app.pkg != context.packageName } }
     val chrome = rememberChrome(page, DRAWER, emptyList())
     val state = remember { DrawerState() }
     val drawer = remember(page, chrome) { Drawer(page, chrome, state) }
-    val rows = remember(appRows) { drawerRows(appRows) }
+    val rows = remember(all) { drawerRows(appRows, all.top.filter { it.app.pkg != context.packageName }) }
     val touch = rememberListTouch(Kind.List, page, rows = RowSpec(drawer.geo.pitch, drawer.geo.bottom - drawer.geo.top), fling = rememberPlatformFling())
     val counted = remember { arrayOfNulls<List<DrawerRow>>(1) }
     SideEffect {
@@ -1380,7 +1380,7 @@ internal fun LauncherPages(
                     },
                     frozen = d.frozen,
                     leavesLit = { stack.moving },
-                    onHold = { r, b -> r.app?.let { app -> appActs?.held(app, b) { name -> ds.state.follow = drawerKey(r) to name } } == true },
+                    onHold = { r, b -> r.app?.let { app -> appActs?.held(app, b, r.top) { name -> ds.state.follow = drawerKey(r) to name } } == true },
                 )
             }
         }

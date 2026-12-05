@@ -10,10 +10,14 @@ import net.seilent.funekit.kit.motion.Overlay
 import net.seilent.funekit.screens.host.NAME_MAX
 import net.seilent.funekit.screens.host.TypedAsk
 import net.seilent.funekit.screens.music.overlay.INFO
+import net.seilent.funekit.screens.music.overlay.MOVE_DOWN
+import net.seilent.funekit.screens.music.overlay.MOVE_UP
 import net.seilent.funekit.screens.music.overlay.NAME_NOT_ALLOWED
 import net.seilent.funekit.screens.settings.SettingSheet
 import net.seilent.funeplayer.settings.GalleryRead
 
+private const val PIN_TOP_WORD = "pin to top"
+private const val UNPIN_TOP = "unpin from top"
 private const val RENAME = "rename app"
 private const val UNDO_RENAME = "undo rename"
 private const val PICK_ICON = "pick icon"
@@ -32,6 +36,10 @@ class AppActs(
     private val log: (String) -> Unit = {},
 ) {
     private sealed interface Act {
+        data class PinTop(val on: Boolean) : Act
+
+        data class MoveTop(val by: Int) : Act
+
         data object Rename : Act
 
         data object UndoRename : Act
@@ -43,8 +51,13 @@ class AppActs(
         data object Info : Act
     }
 
-    fun held(app: AppEntry, bounds: Rect?, renamed: (String) -> Unit): Boolean {
+    fun held(app: AppEntry, bounds: Rect?, fromTop: Boolean, renamed: (String) -> Unit): Boolean {
+        val top = apps.top()
+        val at = top.indexOf(app.key)
         val rows = listOfNotNull<Pair<String, Act>>(
+            if (at < 0) PIN_TOP_WORD to Act.PinTop(true) else UNPIN_TOP to Act.PinTop(false),
+            (MOVE_UP to Act.MoveTop(-1)).takeIf { fromTop && at > 0 },
+            (MOVE_DOWN to Act.MoveTop(1)).takeIf { fromTop && at >= 0 && at < top.size - 1 },
             RENAME to Act.Rename,
             (UNDO_RENAME to Act.UndoRename).takeIf { app.name != app.label },
             PICK_ICON to Act.PickIcon,
@@ -64,6 +77,14 @@ class AppActs(
     }
 
     private fun act(app: AppEntry, bounds: Rect?, a: Act, renamed: (String) -> Unit): Boolean = when (a) {
+        is Act.PinTop -> {
+            apps.pinTop(app, a.on)
+            true
+        }
+        is Act.MoveTop -> {
+            apps.moveTop(app, a.by)
+            true
+        }
         Act.Rename -> {
             lateinit var ask: TypedAsk
             ask = TypedAsk(RENAME, app.name, true, "", "", 0, 1, NAME_MAX, { t -> NAME_NOT_ALLOWED.takeIf { typedName(t).isEmpty() } }, { t -> if (t != ask.shown) rename(app, typedName(t), renamed) })

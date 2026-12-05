@@ -51,7 +51,7 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
     var iconPx = am.launcherLargeIconSize
     val icons = IconCache(File(context.cacheDir, "icons"), Art.get(context), { iconPx }, render = ::render)
     private val unkept = ConcurrentHashMap<String, Bitmap>()
-    val rows: StateFlow<List<AppRow>> = model.rows
+    val list: StateFlow<AppList> = model.list
 
     internal val callback = object : LauncherApps.Callback() {
         override fun onPackageAdded(packageName: String, user: UserHandle) {
@@ -119,7 +119,31 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
         }
     }
 
-    fun find(key: String): AppEntry? = rows.value.firstOrNull { it.app.key == key }?.app
+    fun find(key: String): AppEntry? = list.value.rows.firstOrNull { it.app.key == key }?.app
+
+    fun top(): List<String> = list.value.top.map { it.app.key }
+
+    fun pinTop(app: AppEntry, on: Boolean) {
+        prefs.update(PIN_TOP) { v ->
+            val l = appList(v)
+            appText(if (!on) l - app.key else if (app.key in l) l else l + app.key)
+        }
+    }
+
+    fun moveTop(app: AppEntry, by: Int) {
+        val shown = top()
+        val at = shown.indexOf(app.key)
+        val to = shown.getOrNull(at + by)
+        if (at < 0 || to == null) return
+        prefs.update(PIN_TOP) { v ->
+            val l = appList(v).toMutableList()
+            val i = l.indexOf(app.key)
+            val j = l.indexOf(to)
+            if (i < 0 || j < 0) return@update v
+            l[i] = l[j].also { l[j] = l[i] }
+            appText(l)
+        }
+    }
 
     fun rename(app: AppEntry, name: String) {
         prefs.write(mapOf(APP_NAME + app.key to name.takeIf { it != app.label }))
@@ -153,15 +177,20 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
     }
 
     private fun forget(gone: (String) -> Boolean) {
-        val change = HashMap<String, String?>()
-        for (k in prefs.values.value.keys) {
-            val p = APP_KEYED.firstOrNull { k.startsWith(it) } ?: continue
-            val key = k.substring(p.length)
-            if (!gone(key)) continue
-            change[k] = null
-            if (p == APP_ICON) dropIcon(key)
+        val icons = ArrayList<String>()
+        prefs.update { v ->
+            val change = HashMap<String, String?>()
+            for (k in v.keys) {
+                val p = APP_KEYED.firstOrNull { k.startsWith(it) } ?: continue
+                val key = k.substring(p.length)
+                if (!gone(key)) continue
+                change[k] = null
+                if (p == APP_ICON) icons += key
+            }
+            for (k in APP_LISTS) if (appList(v[k]).any(gone)) change[k] = appText(appList(v[k]).filterNot(gone))
+            change
         }
-        if (change.isNotEmpty()) prefs.write(change)
+        icons.forEach(::dropIcon)
     }
 
     private fun serials(): List<Long> = users.userProfiles.map { users.getSerialNumberForUser(it) }.distinct()

@@ -7,12 +7,18 @@ import net.seilent.funekit.core.Section
 
 const val APP_NAME = "appName."
 const val APP_ICON = "appIcon."
+const val PIN_TOP = "pinTop"
 
 val APP_KEYED = listOf(APP_NAME, APP_ICON)
+val APP_LISTS = listOf(PIN_TOP)
 
 fun appKey(user: Long, pkg: String, cls: String): String = "$user.$pkg/$cls"
 
-fun appMarks(values: Map<String, String>): Map<String, String> = values.filterKeys { k -> APP_KEYED.any { k.startsWith(it) } }
+fun appMarks(values: Map<String, String>): Map<String, String> = values.filterKeys { k -> k in APP_LISTS || APP_KEYED.any { k.startsWith(it) } }
+
+fun appList(value: String?): List<String> = value?.split(' ')?.filter { it.isNotEmpty() }?.distinct().orEmpty()
+
+fun appText(l: List<String>): String? = l.joinToString(" ").ifEmpty { null }
 
 data class AppEntry(val pkg: String, val cls: String, val user: Long, val label: String, val version: Long, val updated: Long, val installed: Long = 0, val name: String = label, val icon: Long = 0) {
     val key: String get() = appKey(user, pkg, cls)
@@ -20,10 +26,12 @@ data class AppEntry(val pkg: String, val cls: String, val user: Long, val label:
 
 data class AppRow(val app: AppEntry, val letter: Int)
 
+data class AppList(val rows: List<AppRow>, val top: List<AppRow>)
+
 class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, private var marks: Map<String, String> = emptyMap()) {
     private var apps: List<AppEntry> = emptyList()
-    private val state = MutableStateFlow<List<AppRow>>(emptyList())
-    val rows: StateFlow<List<AppRow>> = state.asStateFlow()
+    private val state = MutableStateFlow(AppList(emptyList(), emptyList()))
+    val list: StateFlow<AppList> = state.asStateFlow()
 
     fun shown(m: Map<String, String> = marks): List<AppEntry> = apps.map { shown(it, m) }
 
@@ -57,7 +65,9 @@ class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, 
     }
 
     private fun publish() {
-        state.value = sorted(shown())
+        val rows = sorted(shown())
+        val by = rows.associateBy { it.app.key }
+        state.value = AppList(rows, appList(marks[PIN_TOP]).mapNotNull { by[it] })
     }
 
     companion object {
