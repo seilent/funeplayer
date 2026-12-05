@@ -35,6 +35,8 @@ class Prefs(
 
     val values: StateFlow<Map<String, String>> = state.asStateFlow()
 
+    val unread: Boolean get() = readFailed
+
     val lyricsMode: Boolean get() = values.value[LYRICS_MODE] == ON
 
     fun setLyricsMode(on: Boolean): Job = write(mapOf(LYRICS_MODE to if (on) ON else null))

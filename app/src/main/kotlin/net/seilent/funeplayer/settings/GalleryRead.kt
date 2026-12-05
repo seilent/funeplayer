@@ -1,6 +1,7 @@
 package net.seilent.funeplayer.settings
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.ExifInterface
 import android.net.Uri
 import net.seilent.funekit.artist.ArtistArt
@@ -9,8 +10,10 @@ import net.seilent.funekit.artist.Rect
 import net.seilent.funeplayer.engine.BitmapCodec
 import net.seilent.funeplayer.wire.Wire
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicLong
 
 object GalleryRead {
@@ -20,7 +23,14 @@ object GalleryRead {
         data object NotImage : Staged
     }
 
+    sealed interface Icon {
+        class Ok(val bmp: Bitmap) : Icon
+
+        data object NotImage : Icon
+    }
+
     val MAX_SIDE = maxOf(ArtistArt.PICK_W, ArtistArt.PICK_H) * 4
+    private const val ICON_BYTES = 16 shl 20
     private const val READ = "gallery read:"
     private val seq = AtomicLong(System.currentTimeMillis())
 
@@ -46,6 +56,40 @@ object GalleryRead {
             log("$READ $e")
             null
         }
+    }
+
+    fun icon(context: Context, uri: Uri, side: Int, log: (String) -> Unit): Icon? {
+        val src = try {
+            context.contentResolver.openInputStream(uri)?.use { capped(it, ICON_BYTES) }
+        } catch (e: IOException) {
+            log("$READ $e")
+            null
+        } catch (e: SecurityException) {
+            log("$READ $e")
+            null
+        } ?: return null
+        if (src.size > ICON_BYTES) return Icon.NotImage
+        val codec = BitmapCodec(log)
+        val size = codec.bounds(src) ?: return Icon.NotImage
+        val bound = minOf(MAX_SIDE.toLong(), 2L * side * maxOf(size.w, size.h) / minOf(size.w, size.h)).toInt()
+        val b = codec.uprightBitmap(src, bound, orientation(src)) ?: return Icon.NotImage
+        val s = minOf(b.width, b.height)
+        val square = Bitmap.createBitmap(b, (b.width - s) / 2, (b.height - s) / 2, s, s)
+        val out = Bitmap.createScaledBitmap(square, side, side, true)
+        if (square !== b && square !== out) square.recycle()
+        if (b !== out) b.recycle()
+        return Icon.Ok(out)
+    }
+
+    private fun capped(input: InputStream, cap: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (out.size() <= cap) {
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     fun jpeg(src: ByteArray, log: (String) -> Unit): ByteArray? {

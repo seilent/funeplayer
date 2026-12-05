@@ -67,6 +67,8 @@ class BitmapCodec(private val log: (String) -> Unit = {}) : Codec {
         return BitmapPicture(turned, log)
     }
 
+    fun uprightBitmap(bytes: ByteArray, maxSide: Int, orientation: Int): Bitmap? = (upright(bytes, maxSide, orientation) as? BitmapPicture)?.bmp
+
     fun faced(bytes: ByteArray, maxSide: Int, face: (() -> Pair<Double, Double>?) -> Pair<Double, Double>? = { it() }): Pair<Bitmap, Pair<Double, Double>?>? {
         val p = decode(bytes, maxSide) as? BitmapPicture ?: return null
         return p.bmp to face { p.face() }

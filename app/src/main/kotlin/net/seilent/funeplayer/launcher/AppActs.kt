@@ -1,6 +1,10 @@
 package net.seilent.funeplayer.launcher
 
 import android.graphics.Rect
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import net.seilent.funekit.artist.PickLink
 import net.seilent.funekit.kit.MenuForm
 import net.seilent.funekit.kit.motion.Overlay
 import net.seilent.funekit.screens.host.NAME_MAX
@@ -8,9 +12,12 @@ import net.seilent.funekit.screens.host.TypedAsk
 import net.seilent.funekit.screens.music.overlay.INFO
 import net.seilent.funekit.screens.music.overlay.NAME_NOT_ALLOWED
 import net.seilent.funekit.screens.settings.SettingSheet
+import net.seilent.funeplayer.settings.GalleryRead
 
 private const val RENAME = "rename app"
 private const val UNDO_RENAME = "undo rename"
+private const val PICK_ICON = "pick icon"
+private const val UNDO_ICON = "undo icon"
 
 private fun typedName(t: String): String = t.lines().joinToString(" ").trim()
 
@@ -18,12 +25,20 @@ class AppActs(
     private val apps: Apps,
     private val open: (SettingSheet, (Int) -> Boolean) -> Overlay?,
     private val typed: (TypedAsk) -> Boolean,
+    private val pickIcon: (AppEntry) -> Boolean,
+    private val readIcon: suspend (Uri) -> GalleryRead.Icon?,
+    private val toast: (String, String) -> Unit,
+    private val run: (suspend () -> Unit) -> Unit,
     private val log: (String) -> Unit = {},
 ) {
     private sealed interface Act {
         data object Rename : Act
 
         data object UndoRename : Act
+
+        data object PickIcon : Act
+
+        data object UndoIcon : Act
 
         data object Info : Act
     }
@@ -32,10 +47,20 @@ class AppActs(
         val rows = listOfNotNull<Pair<String, Act>>(
             RENAME to Act.Rename,
             (UNDO_RENAME to Act.UndoRename).takeIf { app.name != app.label },
+            PICK_ICON to Act.PickIcon,
+            (UNDO_ICON to Act.UndoIcon).takeIf { app.icon != 0L },
             INFO to Act.Info,
         )
         val sheet = SettingSheet(MenuForm.Sheet, app.name, rows.map { it.first }, mixedTitle = true)
         return open(sheet) { i -> rows.getOrNull(i)?.let { act(app, bounds, it.second, renamed) } ?: true } != null
+    }
+
+    fun iconPicked(key: String, uri: Uri) = run {
+        when (val r = readIcon(uri)) {
+            is GalleryRead.Icon.Ok -> if (!withContext(Dispatchers.IO) { apps.setIcon(key, r.bmp) }) log("app icon: $key not kept")
+            GalleryRead.Icon.NotImage -> toast(PickLink.NOT_IMAGE, apps.find(key)?.name.orEmpty())
+            null -> Unit
+        }
     }
 
     private fun act(app: AppEntry, bounds: Rect?, a: Act, renamed: (String) -> Unit): Boolean = when (a) {
@@ -46,6 +71,14 @@ class AppActs(
         }
         Act.UndoRename -> {
             rename(app, app.label, renamed)
+            true
+        }
+        Act.PickIcon -> {
+            if (!pickIcon(app)) log("pick icon: no picker")
+            true
+        }
+        Act.UndoIcon -> {
+            run { withContext(Dispatchers.IO) { apps.clearIcon(app) } }
             true
         }
         Act.Info -> {

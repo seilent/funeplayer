@@ -42,7 +42,7 @@ class IconCache(
                 return null
             }
             if (keep) {
-                if (disk == null) write(f, b)
+                if (disk == null) png(f, b)
                 memory.put(ArtKey.Icon(key), b)
             }
             return b
@@ -85,10 +85,7 @@ class IconCache(
         }
     }
 
-    fun key(app: AppEntry, px: Int = size()): String {
-        val h = MessageDigest.getInstance("SHA-1").digest("${id(app)}\n$px\n${token()}\n$FORM".toByteArray())
-        return "${prefix(app.user, app.pkg)}${h.joinToString("") { "%02x".format(it) }}.png"
-    }
+    fun key(app: AppEntry, px: Int = size()): String = "${prefix(app.user, app.pkg)}${sha1("${id(app)}\n$px\n${token()}\n$FORM")}.png"
 
     private fun drop(prefix: String, gone: (String) -> Boolean) {
         memory.keys().filter { it is ArtKey.Icon && it.key.startsWith(prefix) && gone(it.key) }.forEach { memory.remove(it) }
@@ -99,27 +96,35 @@ class IconCache(
 
     private fun prefix(user: Long, pkg: String) = "$user/$pkg/"
 
-    private fun id(app: AppEntry) = "${app.cls}\n${app.version}\n${app.updated}"
-
-    private fun write(f: File, b: Bitmap) {
-        val parent = f.parentFile ?: return
-        parent.mkdirs()
-        val tmp = try {
-            File.createTempFile(f.nameWithoutExtension, ".tmp", parent)
-        } catch (e: IOException) {
-            return
-        }
-        try {
-            tmp.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            if (!tmp.renameTo(f)) tmp.delete()
-        } catch (e: IOException) {
-            tmp.delete()
-        }
-    }
+    private fun id(app: AppEntry) = "${app.cls}\n${app.version}\n${app.updated}" + if (app.icon == 0L) "" else "\n${app.icon}"
 
     companion object {
         private const val MISSES = 256
         private const val FORM = "square"
+
+        fun sha1(text: String): String = MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+
+        fun png(f: File, b: Bitmap, sync: Boolean = false): Boolean {
+            val parent = f.parentFile ?: return false
+            parent.mkdirs()
+            val tmp = try {
+                File.createTempFile(f.nameWithoutExtension, ".tmp", parent)
+            } catch (e: IOException) {
+                return false
+            }
+            try {
+                val made = tmp.outputStream().use {
+                    val ok = b.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    if (sync) it.fd.sync()
+                    ok
+                }
+                if (made && tmp.renameTo(f)) return true
+                tmp.delete()
+            } catch (e: IOException) {
+                tmp.delete()
+            }
+            return false
+        }
 
         fun systemToken(config: Configuration = Resources.getSystem().configuration): Int {
             val c = Configuration(config)

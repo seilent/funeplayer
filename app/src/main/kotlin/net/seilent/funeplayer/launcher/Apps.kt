@@ -11,6 +11,7 @@ import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -22,6 +23,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.UserHandle
 import android.os.UserManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -32,7 +34,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import net.seilent.funekit.kit.art.Art
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
+
+private const val TAG = "fp-apps"
+private const val ICONS = "appicons"
 
 class Apps internal constructor(private val context: Context, handler: Handler) {
     private val launcher = context.getSystemService(LauncherApps::class.java)
@@ -44,6 +50,7 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
     @Volatile
     var iconPx = am.launcherLargeIconSize
     val icons = IconCache(File(context.cacheDir, "icons"), Art.get(context), { iconPx }, render = ::render)
+    private val unkept = ConcurrentHashMap<String, Bitmap>()
     val rows: StateFlow<List<AppRow>> = model.rows
 
     internal val callback = object : LauncherApps.Callback() {
@@ -85,7 +92,7 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
         for (a in RELOAD) filter.addAction(a)
         ContextCompat.registerReceiver(context, receiver, filter, null, handler, ContextCompat.RECEIVER_NOT_EXPORTED)
         handler.post { reload() }
-        marks.launch { prefs.values.map(::appMarks).distinctUntilChanged().collect { model.mark(it) } }
+        marks.launch { prefs.values.map(::appMarks).distinctUntilChanged().collect { marked(it) } }
     }
 
     fun launch(app: AppEntry, bounds: Rect?, opts: Bundle?): Boolean {
@@ -112,15 +119,47 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
         }
     }
 
+    fun find(key: String): AppEntry? = rows.value.firstOrNull { it.app.key == key }?.app
+
     fun rename(app: AppEntry, name: String) {
         prefs.write(mapOf(APP_NAME + app.key to name.takeIf { it != app.label }))
+    }
+
+    @Synchronized
+    fun setIcon(key: String, b: Bitmap): Boolean {
+        if (prefs.unread) unkept[key] = b else if (!IconCache.png(iconFile(key), b, true)) return false
+        prefs.write(mapOf(APP_ICON + key to System.currentTimeMillis().toString()))
+        return true
+    }
+
+    fun clearIcon(app: AppEntry) {
+        prefs.write(mapOf(APP_ICON + app.key to null))
+        dropIcon(app.key)
+    }
+
+    @Synchronized
+    private fun dropIcon(key: String) {
+        unkept.remove(key)
+        if (!prefs.unread) iconFile(key).delete()
+    }
+
+    private fun iconFile(key: String): File = File(File(context.filesDir, ICONS), "${IconCache.sha1(key)}.png")
+
+    private fun marked(next: Map<String, String>) {
+        val was = model.shown().associate { it.key to it.icon }
+        val now = model.shown(next)
+        for ((u, p) in now.filter { was[it.key] != it.icon }.map { it.user to it.pkg }.distinct()) icons.prune(u, p, now.filter { it.user == u && it.pkg == p })
+        model.mark(next)
     }
 
     private fun forget(gone: (String) -> Boolean) {
         val change = HashMap<String, String?>()
         for (k in prefs.values.value.keys) {
             val p = APP_KEYED.firstOrNull { k.startsWith(it) } ?: continue
-            if (gone(k.substring(p.length))) change[k] = null
+            val key = k.substring(p.length)
+            if (!gone(key)) continue
+            change[k] = null
+            if (p == APP_ICON) dropIcon(key)
         }
         if (change.isNotEmpty()) prefs.write(change)
     }
@@ -130,7 +169,7 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
     private fun reload() {
         val serials = serials()
         model.load(serials)
-        icons.sweep(model.rows.value.map { it.app }, serials)
+        icons.sweep(model.shown(), serials)
     }
 
     private fun refresh(user: UserHandle, pkgs: List<String>) {
@@ -171,16 +210,27 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
 
     private fun render(app: AppEntry, size: Int): Bitmap? {
         val user = users.getUserForSerialNumber(app.user) ?: return null
-        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(ComponentName(app.pkg, app.cls))
-        val icon = try {
-            launcher.resolveActivity(main, user)?.getIcon(am.launcherLargeIconDensity)
-        } catch (e: SecurityException) {
-            null
-        } ?: return null
+        val icon = (if (app.icon == 0L) launcherIcon(app, user) else picked(app)) ?: return null
         val b = square(icon, size).apply { density = Bitmap.DENSITY_NONE }
         val d = BitmapDrawable(context.resources, b)
         val badged = context.packageManager.getUserBadgedIcon(d, user)
         return if (badged === d) b else square(badged, size)
+    }
+
+    private fun launcherIcon(app: AppEntry, user: UserHandle): Drawable? {
+        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(ComponentName(app.pkg, app.cls))
+        return try {
+            launcher.resolveActivity(main, user)?.getIcon(am.launcherLargeIconDensity)
+        } catch (e: SecurityException) {
+            null
+        }
+    }
+
+    private fun picked(app: AppEntry): Drawable? {
+        val f = iconFile(app.key)
+        val b = unkept[app.key] ?: BitmapFactory.decodeFile(f.path)
+        if (b == null) Log.w(TAG, "app icon: ${f.name} not read")
+        return b?.let { BitmapDrawable(context.resources, it) }
     }
 
     companion object {

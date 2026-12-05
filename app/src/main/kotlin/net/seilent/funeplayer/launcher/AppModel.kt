@@ -6,14 +6,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import net.seilent.funekit.core.Section
 
 const val APP_NAME = "appName."
+const val APP_ICON = "appIcon."
 
-val APP_KEYED = listOf(APP_NAME)
+val APP_KEYED = listOf(APP_NAME, APP_ICON)
 
 fun appKey(user: Long, pkg: String, cls: String): String = "$user.$pkg/$cls"
 
 fun appMarks(values: Map<String, String>): Map<String, String> = values.filterKeys { k -> APP_KEYED.any { k.startsWith(it) } }
 
-data class AppEntry(val pkg: String, val cls: String, val user: Long, val label: String, val version: Long, val updated: Long, val installed: Long = 0, val name: String = label) {
+data class AppEntry(val pkg: String, val cls: String, val user: Long, val label: String, val version: Long, val updated: Long, val installed: Long = 0, val name: String = label, val icon: Long = 0) {
     val key: String get() = appKey(user, pkg, cls)
 }
 
@@ -24,6 +25,8 @@ class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, 
     private val state = MutableStateFlow<List<AppRow>>(emptyList())
     val rows: StateFlow<List<AppRow>> = state.asStateFlow()
 
+    fun shown(m: Map<String, String> = marks): List<AppEntry> = apps.map { shown(it, m) }
+
     fun load(users: List<Long>) {
         apps = users.flatMap { query(it, null) }
         publish()
@@ -33,7 +36,7 @@ class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, 
         val fresh = pkgs.flatMap { query(user, it) }
         apps = replace(apps, user, pkgs, fresh)
         publish()
-        return fresh.map(::shown)
+        return fresh.map { shown(it, marks) }
     }
 
     fun drop(user: Long, pkgs: Collection<String>) {
@@ -47,10 +50,14 @@ class AppModel(private val query: (user: Long, pkg: String?) -> List<AppEntry>, 
         publish()
     }
 
-    private fun shown(a: AppEntry): AppEntry = marks[APP_NAME + a.key]?.let { a.copy(name = it) } ?: a
+    private fun shown(a: AppEntry, m: Map<String, String>): AppEntry {
+        val name = m[APP_NAME + a.key]
+        val icon = m[APP_ICON + a.key]?.toLongOrNull() ?: 0L
+        return if (name == null && icon == 0L) a else a.copy(name = name ?: a.label, icon = icon)
+    }
 
     private fun publish() {
-        state.value = sorted(apps.map(::shown))
+        state.value = sorted(shown())
     }
 
     companion object {

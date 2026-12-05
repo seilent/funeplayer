@@ -1,6 +1,7 @@
 package net.seilent.funeplayer.launcher.ui
 
 import android.app.ActivityOptions
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -167,6 +168,7 @@ import net.seilent.funeplayer.launcher.Apps
 import net.seilent.funeplayer.launcher.AudioVolume
 import net.seilent.funeplayer.launcher.Prefs
 import net.seilent.funeplayer.madeUp
+import net.seilent.funeplayer.settings.GalleryRead
 import net.seilent.funeplayer.settings.PlayerRows
 import net.seilent.funeplayer.settings.SettingsActs
 import net.seilent.funeplayer.settings.UsbAsker
@@ -256,6 +258,8 @@ private const val PARAMETRIC = " ParametricEQ.txt"
 private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
 private const val STREAM_DEVICES_CHANGED = "android.media.STREAM_DEVICES_CHANGED_ACTION"
 private const val STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+private const val ICON_PX = 432
+private val ICON_TYPES = arrayOf("image/*")
 
 private val noSound = MutableStateFlow<Sound?>(null)
 
@@ -778,7 +782,36 @@ internal fun LauncherPages(
         eqSave.launch(name)
     }
     val hosts = remember { arrayOfNulls<MusicHost<Screen>>(1) }
-    val appActs = remember(apps) { apps?.let { a -> AppActs(a, { sh, pick -> hosts[0]?.openSheet(sh, pick) }, { hosts[0]?.typed(it) != null }, ::launcherLog) } }
+    var iconFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val iconActs = remember { arrayOfNulls<AppActs>(1) }
+    val iconPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val key = iconFor
+        iconFor = null
+        if (uri != null && key != null) iconActs[0]?.iconPicked(key, uri)
+    }
+    val appActs = remember(apps) {
+        apps?.let { a ->
+            AppActs(
+                a,
+                { sh, pick -> hosts[0]?.openSheet(sh, pick) },
+                { hosts[0]?.typed(it) != null },
+                { app ->
+                    iconFor = app.key
+                    try {
+                        iconPick.launch(ICON_TYPES)
+                        true
+                    } catch (e: ActivityNotFoundException) {
+                        iconFor = null
+                        false
+                    }
+                },
+                { uri -> withContext(Dispatchers.IO) { GalleryRead.icon(context, uri, ICON_PX, ::launcherLog) } },
+                { t, n -> toast.show(now(), t, n) },
+                { b -> scope.launch(FailFast) { b() } },
+                ::launcherLog,
+            )
+        }.also { iconActs[0] = it }
+    }
     val eqPage = remember {
         val rows = EngineEq(false, { musicSource?.eq }, eqView, eqRun, {
             eqAsker = false
