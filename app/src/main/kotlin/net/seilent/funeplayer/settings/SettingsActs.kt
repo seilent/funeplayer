@@ -816,7 +816,14 @@ class SettingsActs(
 
     fun set(key: SettingKey, word: String): Boolean {
         if (key in SOURCE_KEYS) return source(key, word)
+        if (key == SettingKey.Balance) return balance(word.toIntOrNull() ?: return false)
         if (key == SettingKey.Output) pickOutput(outputOf(word) ?: return false) else pick(key, pickOf(key, word) ?: return false)
+        return true
+    }
+
+    private fun balance(b: Int): Boolean {
+        val st = settings() ?: return false
+        offer("balance") { st.update(st.sound.value.copy(balance = b)) }
         return true
     }
 

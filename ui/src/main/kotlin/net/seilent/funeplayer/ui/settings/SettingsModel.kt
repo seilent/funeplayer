@@ -18,6 +18,7 @@ import net.seilent.funekit.api.engine.EqView
 import net.seilent.funekit.api.engine.Format
 import net.seilent.funekit.api.engine.Output
 import net.seilent.funekit.api.engine.Outputs
+import net.seilent.funekit.api.engine.Priority
 import net.seilent.funekit.api.engine.ReplayGain
 import net.seilent.funekit.api.engine.Sound
 import net.seilent.funekit.api.engine.Tube
@@ -36,6 +37,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 const val OUTPUT = "output"
 const val EFFECTS = "effects"
@@ -103,6 +105,8 @@ private const val HTTPS = "https://"
 private const val MIN = "min"
 private const val SLEEP = "sleep timer"
 private const val PLAYLIST = "playlist"
+private const val LAST = "last"
+private const val CENTER = "center"
 private const val LOADING = "loading"
 private const val BITS16 = 16
 private const val BITS24 = 24
@@ -126,6 +130,7 @@ private val CROSSFEEDS = listOf(Crossfeed.Off to OFF, Crossfeed.Default to "defa
 private val TUBES = listOf(Tube.Off to OFF, Tube.Low to "low", Tube.Mid to "mid", Tube.High to "high")
 private val GAINS = listOf(ReplayGain.Off to OFF, ReplayGain.Track to "track", ReplayGain.Album to "album")
 private val OUTPUTS = listOf(Output.System to "android", Output.BitPerfect to "bit perfect", Output.Usb to "usb direct")
+private val PRIORITIES = listOf(Priority.Newest to "newest", Priority.Usb to "usb dac", Priority.Bluetooth to "bluetooth")
 private val MADE_UP = listOf(MADE_OFF, MADE_MAIN, MADE_HUGE)
 private val DOP_WORDS = listOf("dop", "pcm")
 private val FETCH_WORDS = listOf(OFF, ON)
@@ -152,6 +157,21 @@ fun tokenSteps(list: String): List<Int> = list.split(',').map { p -> p.trim().ta
 val crossfadeSteps: List<Int> get() = tokenSteps(Tok.settings_crossfadeSteps)
 
 val sleepSteps: List<Int> get() = tokenSteps(Tok.settings_sleepSteps)
+
+val volumeSteps: List<Int> get() = tokenSteps(Tok.settings_volumeSteps)
+
+val maxVolumeSteps: List<Int> get() = tokenSteps(Tok.settings_maxVolumeSteps)
+
+val powerOnSteps: List<Int> get() = tokenSteps(Tok.settings_powerOnSteps)
+
+val balanceLimit: Int get() = (Tok.settings_balanceMax / Tok.settings_balanceStep).roundToInt()
+
+fun balanceText(b: Int): String {
+    if (b == 0) return CENTER
+    val db = abs(b) * Tok.settings_balanceStep
+    val n = if (db.toInt().toFloat() == db) db.toInt().toString() else db.toString()
+    return (if (b < 0) "l " else "r ") + n + " db"
+}
 
 fun sleepLeftMs(at: Long?, nowNanos: Long): Long = PlayerState(sleepAtNanos = at).sleepLeftMs(nowNanos)
 
@@ -224,6 +244,11 @@ data class SettingsInfo(
 enum class SettingKey {
     Output,
     UsbDac,
+    Priority,
+    VolumeStep,
+    MaxVolume,
+    PowerOnVolume,
+    Balance,
     DsdOutput,
     SampleRate,
     Correction,
@@ -449,7 +474,7 @@ fun rescanValue(info: SettingsInfo): String = when {
     else -> songsLabel(info.songs)
 }
 
-private val INSTANT_KEYS = setOf(SettingKey.DsdOutput, SettingKey.Crossfeed, SettingKey.Tube, SettingKey.Width, SettingKey.ReplayGain, SettingKey.PlayThrough, SettingKey.Background)
+private val INSTANT_KEYS = setOf(SettingKey.Priority, SettingKey.MaxVolume, SettingKey.DsdOutput, SettingKey.Crossfeed, SettingKey.Tube, SettingKey.Width, SettingKey.ReplayGain, SettingKey.PlayThrough, SettingKey.Background)
 
 private fun choice(key: SettingKey, title: String, words: List<String>, at: Int, value: String = words.getOrElse(at) { "" }, sub: String? = null): SettingRow =
     SettingRow(key.name, title, value, SettingKind.Choice, sub, words, words, at = at, focus = max(0, at), instant = key in INSTANT_KEYS)
@@ -469,6 +494,27 @@ fun outputRow(info: SettingsInfo, sound: Sound): SettingRow {
 fun usbDacSub(info: SettingsInfo): String? {
     val notes = listOfNotNull(info.outputs.usbWhy, MIC_OFF_NOTE.takeIf { info.micOff })
     return notes.takeIf { it.isNotEmpty() }?.joinToString(", ")
+}
+
+private fun stepWord(n: Int): String = "$n%"
+
+private fun powerWord(n: Int): String = if (n <= 0) LAST else n.toString()
+
+fun volumeStepRow(sound: Sound): SettingRow {
+    val words = volumeSteps.map(::stepWord)
+    val i = volumeSteps.indexOf(sound.volumeStep)
+    return SettingRow(SettingKey.VolumeStep.name, "volume step", stepWord(sound.volumeStep), SettingKind.Steps, null, words, words, at = i, focus = max(0, i))
+}
+
+fun powerOnRow(sound: Sound): SettingRow {
+    val words = powerOnSteps.map(::powerWord)
+    val i = powerOnSteps.indexOf(sound.powerOnVolume)
+    return SettingRow(SettingKey.PowerOnVolume.name, "power on volume", powerWord(sound.powerOnVolume), SettingKind.Steps, null, words, words, at = i, focus = max(0, i))
+}
+
+fun balanceRow(sound: Sound): SettingRow {
+    val lim = balanceLimit
+    return SettingRow(SettingKey.Balance.name, "balance", balanceText(sound.balance), SettingKind.Range, min = -lim, max = lim, step = 1, level = sound.balance)
 }
 
 fun crossfadeRow(sound: Sound): SettingRow {
@@ -513,6 +559,11 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
     val output = listOfNotNull(
         sound?.let { outputRow(info, it) },
         if (info.usbAsk) SettingRow(SettingKey.UsbDac.name, "usb dac", outputs.dac ?: NONE, SettingKind.Action, usbDacSub(info)) else null,
+        sound?.takeIf { info.usbAsk && info.offered.usb }?.let { choice(SettingKey.Priority, "priority", PRIORITIES, it.priority, "usb dac or bluetooth when both connect") },
+        sound?.let(::volumeStepRow),
+        sound?.let { choice(SettingKey.MaxVolume, "max volume", maxVolumeSteps.map { s -> s.toString() }, maxVolumeSteps.indexOf(it.maxVolume), it.maxVolume.toString()) },
+        sound?.let(::powerOnRow),
+        sound?.let(::balanceRow),
         outputs.dop?.let { choice(SettingKey.DsdOutput, "dsd output", DOP_WORDS, if (it) 0 else 1, sub = "DoP skips EQ, crossfeed, tube, width") },
         SettingRow(SettingKey.SampleRate.name, "sample rate", if (info.noOutput) NO_OUTPUT else info.output?.let { "auto ${it.rate}" } ?: "auto"),
     )
@@ -610,6 +661,10 @@ fun Sound.withPick(key: SettingKey, i: Int): Sound? = when (key) {
     SettingKey.ReplayGain -> GAINS.getOrNull(i)?.let { copy(replayGain = it.first) }
     SettingKey.Width -> WIDTHS.getOrNull(i)?.let { copy(width = it) }
     SettingKey.XFade -> crossfadeSteps.reversed().getOrNull(i)?.let { copy(crossfadeMs = TimeUnit.SECONDS.toMillis(it.toLong()).toInt()) }
+    SettingKey.Priority -> PRIORITIES.getOrNull(i)?.let { copy(priority = it.first) }
+    SettingKey.VolumeStep -> volumeSteps.reversed().getOrNull(i)?.let { copy(volumeStep = it) }
+    SettingKey.MaxVolume -> maxVolumeSteps.getOrNull(i)?.let { copy(maxVolume = it) }
+    SettingKey.PowerOnVolume -> powerOnSteps.reversed().getOrNull(i)?.let { copy(powerOnVolume = it) }
     else -> null
 }
 
@@ -625,6 +680,10 @@ fun pickOf(key: SettingKey, word: String): Int? = when (key) {
     SettingKey.ReplayGain -> GAINS.indexOfFirst { it.second == word }
     SettingKey.Width -> WIDTHS.map(::widthWord).indexOf(word)
     SettingKey.XFade -> crossfadeSteps.reversed().map { offOr(it, "s") }.indexOf(word)
+    SettingKey.Priority -> PRIORITIES.indexOfFirst { it.second == word }
+    SettingKey.VolumeStep -> volumeSteps.reversed().map(::stepWord).indexOf(word)
+    SettingKey.MaxVolume -> maxVolumeSteps.map { it.toString() }.indexOf(word)
+    SettingKey.PowerOnVolume -> powerOnSteps.reversed().map(::powerWord).indexOf(word)
     SettingKey.MadeUp -> MADE_UP.indexOf(word)
     SettingKey.DsdOutput -> DOP_WORDS.indexOf(word)
     SettingKey.LyricsOnline, SettingKey.ArtistPhoto, SettingKey.BatteryPercent, SettingKey.StatusVolume, SettingKey.Quickplay, SettingKey.ScreenLock, SettingKey.SaverLyricsScene, SettingKey.SaverBlur, SettingKey.OnWhilePlaying, SettingKey.NavBar, SettingKey.Gestures -> FETCH_WORDS.indexOf(word)
