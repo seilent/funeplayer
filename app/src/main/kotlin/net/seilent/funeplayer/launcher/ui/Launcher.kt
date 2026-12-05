@@ -1386,6 +1386,7 @@ internal fun LauncherPages(
                     frozen = d.frozen,
                     leavesLit = { stack.moving },
                     onHold = { r, b -> r.app?.let { app -> appActs?.held(app, b, r.top) { name -> ds.state.follow = drawerKey(r) to name } } == true },
+                    onArm = { r -> r.app?.let { appActs?.armed(it) } },
                 )
             }
         }

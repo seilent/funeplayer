@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -34,13 +35,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import net.seilent.funekit.kit.art.Art
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
 private const val TAG = "fp-apps"
 private const val ICONS = "appicons"
 
-class Apps internal constructor(private val context: Context, handler: Handler) {
+class AppShortcut(val id: String, val label: String)
+
+class Apps internal constructor(private val context: Context, private val handler: Handler) {
     private val launcher = context.getSystemService(LauncherApps::class.java)
     private val users = context.getSystemService(UserManager::class.java)
     private val am = context.getSystemService(ActivityManager::class.java)
@@ -202,6 +206,41 @@ class Apps internal constructor(private val context: Context, handler: Handler) 
     }
 
     private fun serials(): List<Long> = users.userProfiles.map { users.getSerialNumberForUser(it) }.distinct()
+
+    fun shortcutsLater(app: AppEntry): CompletableFuture<List<AppShortcut>> {
+        val f = CompletableFuture<List<AppShortcut>>()
+        handler.post { f.complete(shortcuts(app)) }
+        return f
+    }
+
+    private fun shortcuts(app: AppEntry): List<AppShortcut> {
+        val user = users.getUserForSerialNumber(app.user) ?: return emptyList()
+        val q = LauncherApps.ShortcutQuery().setPackage(app.pkg).setActivity(ComponentName(app.pkg, app.cls))
+            .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST)
+        val found = try {
+            if (!launcher.hasShortcutHostPermission()) return emptyList()
+            launcher.getShortcuts(q, user).orEmpty()
+        } catch (e: IllegalStateException) {
+            return emptyList()
+        } catch (e: SecurityException) {
+            return emptyList()
+        }
+        return found.sortedWith(compareBy<ShortcutInfo>({ !it.isDeclaredInManifest }, { it.rank })).mapNotNull { s -> s.shortLabel?.toString()?.let { AppShortcut(s.id, it) } }
+    }
+
+    fun startShortcut(app: AppEntry, id: String, bounds: Rect?): Boolean {
+        val user = users.getUserForSerialNumber(app.user) ?: return false
+        return try {
+            launcher.startShortcut(app.pkg, id, bounds, null, user)
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        } catch (e: IllegalStateException) {
+            false
+        } catch (e: SecurityException) {
+            false
+        }
+    }
 
     private fun reload() {
         val serials = serials()

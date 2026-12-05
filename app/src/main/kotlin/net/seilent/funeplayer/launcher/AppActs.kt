@@ -15,6 +15,7 @@ import net.seilent.funekit.screens.music.overlay.MOVE_UP
 import net.seilent.funekit.screens.music.overlay.NAME_NOT_ALLOWED
 import net.seilent.funekit.screens.settings.SettingSheet
 import net.seilent.funeplayer.settings.GalleryRead
+import java.util.concurrent.CompletableFuture
 
 private const val PIN_TOP_WORD = "pin to top"
 private const val UNPIN_TOP = "unpin from top"
@@ -52,12 +53,20 @@ class AppActs(
         data object Hide : Act
 
         data object Info : Act
+
+        data class Shortcut(val id: String) : Act
+    }
+
+    private var pending: Pair<String, CompletableFuture<List<AppShortcut>>>? = null
+
+    fun armed(app: AppEntry) {
+        pending = app.key to apps.shortcutsLater(app)
     }
 
     fun held(app: AppEntry, bounds: Rect?, fromTop: Boolean, renamed: (String) -> Unit): Boolean {
         val top = apps.top()
         val at = top.indexOf(app.key)
-        val rows = listOfNotNull<Pair<String, Act>>(
+        val acts = listOfNotNull<Pair<String, Act>>(
             if (at < 0) PIN_TOP_WORD to Act.PinTop(true) else UNPIN_TOP to Act.PinTop(false),
             (MOVE_UP to Act.MoveTop(-1)).takeIf { fromTop && at > 0 },
             (MOVE_DOWN to Act.MoveTop(1)).takeIf { fromTop && at >= 0 && at < top.size - 1 },
@@ -68,8 +77,21 @@ class AppActs(
             HIDE to Act.Hide,
             INFO to Act.Info,
         )
-        val sheet = SettingSheet(MenuForm.Sheet, app.name, rows.map { it.first }, mixedTitle = true)
-        return open(sheet) { i -> rows.getOrNull(i)?.let { act(app, bounds, it.second, renamed) } ?: true } != null
+        val cuts: List<AppShortcut>? = pending?.takeIf { it.first == app.key }?.second?.getNow(null)
+        pending = null
+        val rows = acts + shortcutRows(cuts)
+        return open(sheetOf(app, rows), pick(app, bounds, rows, renamed)) != null
+    }
+
+    private fun shortcutRows(cuts: List<AppShortcut>?): List<Pair<String, Act>> = cuts.orEmpty().map { it.label to Act.Shortcut(it.id) }
+
+    private fun sheetOf(app: AppEntry, rows: List<Pair<String, Act>>): SettingSheet {
+        val mixed = rows.map { it.second is Act.Shortcut }.takeIf { true in it }.orEmpty()
+        return SettingSheet(MenuForm.Sheet, app.name, rows.map { it.first }, mixed = mixed, mixedTitle = true)
+    }
+
+    private fun pick(app: AppEntry, bounds: Rect?, rows: List<Pair<String, Act>>, renamed: (String) -> Unit): (Int) -> Boolean = { i ->
+        rows.getOrNull(i)?.let { act(app, bounds, it.second, renamed) } ?: true
     }
 
     fun iconPicked(key: String, uri: Uri) = run {
@@ -112,6 +134,10 @@ class AppActs(
         }
         Act.Info -> {
             if (!apps.info(app, bounds)) log("app info: ${app.pkg} not opened")
+            true
+        }
+        is Act.Shortcut -> {
+            if (!apps.startShortcut(app, a.id, bounds)) log("app shortcut: ${app.pkg} not opened")
             true
         }
     }

@@ -279,6 +279,7 @@ fun DrawerLayer(
     frozen: Boolean = !visible,
     leavesLit: () -> Boolean = { false },
     onHold: (DrawerRow, Rect?) -> Boolean = { _, _ -> false },
+    onArm: (DrawerRow) -> Unit = {},
 ) {
     val s = d.s
     val g = d.geo
@@ -290,6 +291,7 @@ fun DrawerLayer(
             Tap(
                 onPress = {
                     d.down(i, rows.size, r.app != null, now())
+                    if (r.app != null) onArm(r)
                     poke()
                 },
                 onCancel = {
