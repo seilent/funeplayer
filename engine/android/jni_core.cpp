@@ -146,11 +146,12 @@ public:
                   get(scale_, "scale", "(IJJI)[B") &&
                   get(photo_card_, "photoCard", "(IJJIIIIZ)[B") &&
                   get(photo_fetched_, "photoFetched", "(Ljava/lang/String;II)[B") &&
-                  get(usb_probe_, "usbProbe", "()[B") && get(usb_hold_, "usbHold", "([Ljava/lang/String;)[B") &&
+                  get(usb_probe_, "usbProbe", "(Ljava/lang/String;)[B") &&
+                  get(usb_hold_, "usbHold", "(Ljava/lang/String;[Ljava/lang/String;)[B") &&
                   get(usb_release_, "usbRelease", "(Ljava/lang/String;)I") &&
                   get(usb_closed_, "usbClosed", "(Ljava/lang/String;)V") &&
                   get(usb_leaked_, "usbLeaked", "(Ljava/lang/String;)V") &&
-                  get(usb_reattach_, "usbReattach", "()Ljava/lang/String;");
+                  get(usb_reattach_, "usbReattach", "()[B");
         env->DeleteLocalRef(c);
         return ok;
     }
@@ -408,11 +409,16 @@ public:
         return fp::PhotoRes(res);
     }
 
-    std::vector<uint8_t> usb_answer(bool hold, const std::vector<std::string>& refused = {})
+    std::vector<uint8_t> usb_answer(bool hold, const std::string& use, const std::vector<std::string>& refused = {})
     {
         JNIEnv* env = enter();
         if (!env)
             return {};
+        jstring u = env->NewStringUTF(use.c_str());
+        if (!u) {
+            env->ExceptionClear();
+            return {};
+        }
         jbyteArray a = nullptr;
         if (hold) {
             jclass sc = env->FindClass("java/lang/String");
@@ -421,6 +427,7 @@ public:
                 env->DeleteLocalRef(sc);
             if (!names) {
                 env->ExceptionClear();
+                env->DeleteLocalRef(u);
                 return {};
             }
             for (size_t i = 0; i < refused.size(); i++) {
@@ -432,11 +439,12 @@ public:
                 env->SetObjectArrayElement(names, jsize(i), s);
                 env->DeleteLocalRef(s);
             }
-            a = static_cast<jbyteArray>(env->CallObjectMethod(host_, usb_hold_, names));
+            a = static_cast<jbyteArray>(env->CallObjectMethod(host_, usb_hold_, u, names));
             env->DeleteLocalRef(names);
         } else {
-            a = static_cast<jbyteArray>(env->CallObjectMethod(host_, usb_probe_));
+            a = static_cast<jbyteArray>(env->CallObjectMethod(host_, usb_probe_, u));
         }
+        env->DeleteLocalRef(u);
         if (cleared(env) || !a)
             return {};
         std::vector<uint8_t> b = bytes_in(env, a);
@@ -478,17 +486,24 @@ public:
         return cleared(env) ? -1 : out;
     }
 
-    std::string usb_reattach()
+    std::string usb_reattach(int32_t& id)
     {
+        id = -1;
         JNIEnv* env = enter();
         if (!env)
             return {};
-        auto s = static_cast<jstring>(env->CallObjectMethod(host_, usb_reattach_));
-        if (cleared(env) || !s)
+        auto a = static_cast<jbyteArray>(env->CallObjectMethod(host_, usb_reattach_));
+        if (cleared(env) || !a)
             return {};
-        std::string out = text_in(env, s);
-        env->DeleteLocalRef(s);
-        return out;
+        std::vector<uint8_t> b = bytes_in(env, a);
+        env->DeleteLocalRef(a);
+        fp::w::Reader in(b.data(), b.size());
+        std::string name = in.str();
+        int32_t out = in.i32();
+        if (!in.done())
+            return {};
+        id = out;
+        return name;
     }
 
 private:
@@ -637,14 +652,14 @@ class JniDac : public fp::DacHost {
 public:
     explicit JniDac(Upcalls& up) : up_(up) {}
 
-    void probe(fp::DacProbe& out) override
+    void probe(const std::string& name, fp::DacProbe& out) override
     {
-        if (!fp::decode_probe(up_.usb_answer(false), out))
+        if (!fp::decode_probe(up_.usb_answer(false, name), out))
             out = fp::DacProbe{fp::kDacError};
     }
-    void hold(fp::DacGrant& out, const std::vector<std::string>& refused) override
+    void hold(const std::string& name, fp::DacGrant& out, const std::vector<std::string>& refused) override
     {
-        if (fp::decode_grant(up_.usb_answer(true, refused), out))
+        if (fp::decode_grant(up_.usb_answer(true, name, refused), out))
             return;
         if (!out.name.empty() && out.why.empty())
             up_.usb_name(true, out.name);
@@ -653,7 +668,7 @@ public:
     int32_t release(const std::string& name) override { return up_.usb_name(false, name); }
     void closed(const std::string& name) override { up_.usb_name(true, name); }
     void leaked(const std::string& name) override { up_.usb_leaked(name); }
-    std::string reattach() override { return up_.usb_reattach(); }
+    std::string reattach(int32_t& out) override { return up_.usb_reattach(out); }
 
 private:
     Upcalls& up_;
@@ -912,9 +927,24 @@ void core_usb_gone(JNIEnv* env, jclass, jlong handle, jstring name)
     bound(handle)->core->usb_gone(text_in(env, name));
 }
 
-void core_usb_attached(JNIEnv*, jclass, jlong handle)
+void core_usb_attached(JNIEnv* env, jclass, jlong handle, jstring name)
 {
-    bound(handle)->core->usb_attached();
+    bound(handle)->core->usb_attached(text_in(env, name));
+}
+
+void core_usb_granted(JNIEnv* env, jclass, jlong handle, jstring name, jboolean take)
+{
+    bound(handle)->core->usb_granted(text_in(env, name), take == JNI_TRUE);
+}
+
+void core_sinks(JNIEnv* env, jclass, jlong handle, jboolean bt, jint bt_id, jstring bt_addr, jboolean wired)
+{
+    fp::Sinks s;
+    s.bt = bt == JNI_TRUE;
+    s.bt_id = bt_id;
+    s.bt_addr = text_in(env, bt_addr);
+    s.wired = wired == JNI_TRUE;
+    bound(handle)->core->sinks(s);
 }
 
 jboolean core_release_dac(JNIEnv*, jclass, jlong handle, jlong wait_ms)
@@ -965,7 +995,9 @@ const JNINativeMethod kMethods[] = {
     {"added", "(J)V", reinterpret_cast<void*>(core_added)},
     {"clearPreference", "(J)V", reinterpret_cast<void*>(core_clear_preference)},
     {"usbGone", "(JLjava/lang/String;)V", reinterpret_cast<void*>(core_usb_gone)},
-    {"usbAttached", "(J)V", reinterpret_cast<void*>(core_usb_attached)},
+    {"usbAttached", "(JLjava/lang/String;)V", reinterpret_cast<void*>(core_usb_attached)},
+    {"usbGranted", "(JLjava/lang/String;Z)V", reinterpret_cast<void*>(core_usb_granted)},
+    {"sinks", "(JZILjava/lang/String;Z)V", reinterpret_cast<void*>(core_sinks)},
     {"releaseDac", "(JJ)Z", reinterpret_cast<void*>(core_release_dac)},
     {"offers", "(JIJ)Z", reinterpret_cast<void*>(core_offers)},
     {"ejected", "(J[I)V", reinterpret_cast<void*>(core_ejected)},

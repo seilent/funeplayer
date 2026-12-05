@@ -210,6 +210,8 @@ class Features(
 
     override fun releaseDac() = inner.releaseDac()
 
+    override fun usbGranted(name: String) = inner.usbGranted(name)
+
     override fun state(): PlayerState = inner.state()
 
     override fun items(): List<Item> =

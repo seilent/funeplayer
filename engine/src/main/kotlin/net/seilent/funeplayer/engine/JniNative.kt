@@ -8,6 +8,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.Process
@@ -43,6 +44,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
     private val cut = ThreadLocal<CancellationSignal?>()
     private val handle: Long
     private val dac: UsbDac
+    private val audio: AudioManager
     private val perfect: BitPerfect
     private var usbOut = false
     private var playing = false
@@ -57,20 +59,26 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         System.loadLibrary(LIBRARY)
         val dir = File(context.filesDir, CORE)
         val tree = SafTree(context, context.filesDir)
-        val audio = context.getSystemService(AudioManager::class.java)
+        audio = context.getSystemService(AudioManager::class.java)
         perfect = BitPerfect(AndroidMixers(audio), gates.bitPerfect) { Log.i(LOG, it) }
         dac = UsbDac(AndroidUsbPort(context), AndroidWake(context), gates.usbDirect) { Log.i(LOG, it) }
         dac.start()
         handle = JniCore.open(dir.path, context.cacheDir.path, TREE, leaseMs, Host(tree, perfect, dac, cut) { id, w, h, c -> onFetched(id, w, h, c) }, gates.mask())
         check(handle != 0L) { "native core did not start" }
-        dac.onAttached = {
-            JniCore.usbAttached(handle)
+        dac.onAttached = { name, granted ->
+            JniCore.usbAttached(handle, name)
+            if (granted) JniCore.usbGranted(handle, name, true)
             onUsb()
         }
         dac.onGone = {
             JniCore.usbGone(handle, it)
             onUsb()
         }
+        for (name in dac.names()) {
+            JniCore.usbAttached(handle, name)
+            if (dac.granted(name)) JniCore.usbGranted(handle, name, false)
+        }
+        sinks()
         AndroidUsbPort.register(context, dac)
         stopping(WAKE).scheduleWithFixedDelay({ dac.refresh() }, UsbDac.REFRESH_MS, UsbDac.REFRESH_MS, TimeUnit.MILLISECONDS)
         audio.registerAudioDeviceCallback(Added(), null)
@@ -113,6 +121,17 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
     override fun releaseDac() {
         JniCore.releaseDac(handle, RELEASE_WAIT_MS)
         dac.stop()
+    }
+
+    override fun usbGranted(name: String) {
+        if (dac.granted(name)) JniCore.usbGranted(handle, name, true)
+    }
+
+    private fun sinks() {
+        val outs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val bt = outs.filter { it.type in BLUETOOTH }.maxByOrNull { it.id }
+        val addr = if (bt != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) bt.address else ""
+        JniCore.sinks(handle, bt != null, bt?.id ?: -1, addr, outs.any { it.type in WIRED })
     }
 
     fun pushOffers(mask: Int): Boolean = JniCore.offers(handle, mask, OFFERS_WAIT_MS)
@@ -170,13 +189,18 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             if (first) {
                 first = false
+                sinks()
                 return
             }
             if (addedDevices.orEmpty().any { it.isSink }) JniCore.added(handle)
+            sinks()
             onUsb()
         }
 
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = onUsb()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            sinks()
+            onUsb()
+        }
     }
 
     private inner class Media(private val tree: SafTree) : BroadcastReceiver() {
@@ -280,9 +304,9 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
             raw(shot.bytes)
         }
 
-        override fun usbProbe(): ByteArray = JniCodec.dacBytes(dac.probe())
+        override fun usbProbe(name: String): ByteArray = JniCodec.dacBytes(dac.probe(name))
 
-        override fun usbHold(refused: Array<String>): ByteArray = JniCodec.dacBytes(dac.hold(refused.toList()))
+        override fun usbHold(name: String, refused: Array<String>): ByteArray = JniCodec.dacBytes(dac.hold(name, refused.toList()))
 
         override fun usbRelease(name: String): Int = dac.release(name)
 
@@ -290,7 +314,11 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
         override fun usbLeaked(name: String) = dac.leaked(name)
 
-        override fun usbReattach(): String = dac.reattach()
+        override fun usbReattach(): ByteArray = JniCodec.encode {
+            val (name, id) = dac.reattach()
+            text(name)
+            int(id)
+        }
 
         private fun docs(l: SafList): ByteArray = JniCodec.encode {
             int(l.err.ordinal)
@@ -315,6 +343,13 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         private const val WAKE = "fp-wake"
         private const val RELEASE_WAIT_MS = 2_500L
         private const val OFFERS_WAIT_MS = 2_500L
+        private val BLUETOOTH = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_BLE_BROADCAST,
+        )
+        private val WIRED = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_LINE_ANALOG)
     }
 }
 
@@ -351,9 +386,9 @@ interface JniHost {
 
     fun photoFetched(id: String, w: Int, h: Int): ByteArray
 
-    fun usbProbe(): ByteArray
+    fun usbProbe(name: String): ByteArray
 
-    fun usbHold(refused: Array<String>): ByteArray
+    fun usbHold(name: String, refused: Array<String>): ByteArray
 
     fun usbRelease(name: String): Int
 
@@ -361,7 +396,7 @@ interface JniHost {
 
     fun usbLeaked(name: String)
 
-    fun usbReattach(): String
+    fun usbReattach(): ByteArray
 }
 
 object JniCore {
@@ -399,7 +434,13 @@ object JniCore {
     external fun usbGone(handle: Long, name: String)
 
     @JvmStatic
-    external fun usbAttached(handle: Long)
+    external fun usbAttached(handle: Long, name: String)
+
+    @JvmStatic
+    external fun usbGranted(handle: Long, name: String, take: Boolean)
+
+    @JvmStatic
+    external fun sinks(handle: Long, bt: Boolean, btId: Int, btAddr: String, wired: Boolean)
 
     @JvmStatic
     external fun releaseDac(handle: Long, waitMs: Long): Boolean

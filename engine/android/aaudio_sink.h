@@ -22,6 +22,7 @@ struct StreamConfig {
     uint32_t rate = 0;
     uint32_t channels = 2;
     Enc enc = Enc::I16;
+    int32_t device = 0;
 };
 
 class StreamClock {
@@ -88,6 +89,7 @@ public:
     void set_dsp(bool on) { dsp_ = on; }
     void set_reroute(bool on) { reroute_ = on; }
     void set_gain(int index) { gain_index_ = index; }
+    void set_device(int32_t id) { device_ = id; }
     void set_taps(Tap* in, Tap* out)
     {
         in_tap_ = in;
@@ -171,6 +173,7 @@ private:
     std::atomic<bool> copy_ramp_{false}, dsp_{false}, reroute_{false};
     std::atomic<int> route_enc_{-1};
     std::atomic<int> gain_index_{kUnityIndex};
+    std::atomic<int32_t> device_{0};
     std::atomic<uint32_t> shown_rate_{0};
     std::atomic<bool> shown_resampled_{false};
     std::atomic<const char*> error_{""};

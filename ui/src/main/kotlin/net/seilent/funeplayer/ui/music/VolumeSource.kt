@@ -2,7 +2,6 @@ package net.seilent.funeplayer.ui.music
 
 import android.media.AudioManager
 import net.seilent.funekit.api.Settings
-import net.seilent.funekit.api.engine.Output
 import net.seilent.funekit.screens.host.VolumeLevel
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -18,7 +17,7 @@ interface StreamVolume {
 
 class VolumeSource(private val settings: Settings?, private val stream: StreamVolume) : VolumeLevel {
     val owned: Boolean
-        get() = settings?.sound?.value?.let { it.output == Output.Usb && it.volumePct != null } == true
+        get() = settings?.sound?.value?.volumePct != null
 
     override fun percent(): Int {
         if (owned) return settings?.sound?.value?.volumePct ?: 0

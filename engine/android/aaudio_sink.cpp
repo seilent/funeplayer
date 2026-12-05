@@ -277,6 +277,7 @@ Enc AAudioSink::choose(const fa::PcmFormat& in) const
 bool AAudioSink::ceiling(uint32_t& found)
 {
     StreamConfig c;
+    c.device = device_.load();
     int32_t dev = -1;
     found = 0;
     for (uint32_t i = fa::kStdRateCount; i-- > 0;) {
@@ -420,6 +421,7 @@ bool AAudioSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::Sin
     c.channels = channels;
     c.rate = in.rate;
     c.enc = choose(in);
+    c.device = device_.load();
     if (!launch(c, up))
         return no_answer();
     uint32_t ceil = 0;

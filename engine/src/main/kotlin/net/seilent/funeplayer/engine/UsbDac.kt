@@ -74,7 +74,7 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val off
     private val held = ConcurrentHashMap<String, Held>()
 
     @Volatile
-    var onAttached: () -> Unit = {}
+    var onAttached: (String, Boolean) -> Unit = { _, _ -> }
 
     @Volatile
     var onGone: (String) -> Unit = {}
@@ -93,7 +93,7 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val off
             attached.removeAll { it.name == dev.name }
             attached += dev
         }
-        onAttached()
+        onAttached(dev.name, port.hasPermission(dev.name))
     }
 
     fun detach(name: String) {
@@ -103,19 +103,23 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val off
 
     fun names(): List<String> = synchronized(lock) { attached.map { it.name } }
 
+    fun granted(name: String): Boolean = synchronized(lock) { attached.any { it.name == name } } && port.hasPermission(name)
+
     private fun newest(): UsbDev? = synchronized(lock) { attached.lastOrNull() }
+
+    private fun named(name: String): UsbDev? = if (name.isEmpty()) newest() else synchronized(lock) { attached.firstOrNull { it.name == name } }
 
     fun view(): UsbView {
         val dev = newest() ?: return UsbView()
         return UsbView(true, dev.productName, port.hasPermission(dev.name))
     }
 
-    fun probe(): DacAnswer {
+    fun probe(name: String): DacAnswer {
         if (!offered()) {
             log("usb probe refused, $NOT_OFFERED")
             return DacAnswer(NOT_OFFERED)
         }
-        val dev = newest() ?: return DacAnswer(NO_DAC)
+        val dev = named(name) ?: return DacAnswer(NO_DAC)
         if (!port.hasPermission(dev.name)) return DacAnswer(NO_PERMISSION, dev.name)
         val c = port.open(dev.name) ?: return DacAnswer(NO_DAC, dev.name)
         try {
@@ -126,12 +130,12 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val off
         }
     }
 
-    fun hold(refused: List<String> = emptyList()): DacAnswer {
+    fun hold(name: String, refused: List<String> = emptyList()): DacAnswer {
         if (!offered()) {
             log("usb hold refused, $NOT_OFFERED")
             return DacAnswer(NOT_OFFERED)
         }
-        val dev = newest() ?: return DacAnswer(NO_DAC)
+        val dev = named(name) ?: return DacAnswer(NO_DAC)
         if (dev.name in refused || held.containsKey(dev.name)) return DacAnswer(DAC_ERROR, dev.name)
         if (!port.hasPermission(dev.name)) return DacAnswer(NO_PERMISSION, dev.name)
         UsbClaim.on = true
@@ -198,9 +202,9 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val off
         UsbClaim.on = live()
     }
 
-    fun reattach(): String {
+    fun reattach(): Pair<String, Int> {
         val devs = synchronized(lock) { attached.toList() }
-        var back = ""
+        var back: UsbDev? = null
         for (dev in devs) {
             if (!port.hasPermission(dev.name)) continue
             val ac = dev.ifaces.firstOrNull { it.cls == UsbConstants.USB_CLASS_AUDIO && it.subclass == SUBCLASS_CONTROL } ?: continue
@@ -208,11 +212,11 @@ class UsbDac(private val port: UsbPort, private val power: Wake, private val off
             if (c.claim(ac.number, false)) {
                 c.release(ac.number)
                 log("usb ${dev.name} had no driver, handed back")
-                if (back.isEmpty()) back = dev.name
+                if (back == null) back = dev
             }
             c.close()
         }
-        return back
+        return back?.let { it.name to port.outputOf(it.productName) } ?: ("" to -1)
     }
 
     fun session(playing: Boolean, usb: Boolean) {

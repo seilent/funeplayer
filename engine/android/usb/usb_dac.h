@@ -59,12 +59,12 @@ bool decode_grant(const std::vector<uint8_t>& b, DacGrant& out);
 class DacHost {
 public:
     virtual ~DacHost() = default;
-    virtual void probe(DacProbe& out) = 0;
-    virtual void hold(DacGrant& out, const std::vector<std::string>& refused) = 0;
+    virtual void probe(const std::string& name, DacProbe& out) = 0;
+    virtual void hold(const std::string& name, DacGrant& out, const std::vector<std::string>& refused) = 0;
     virtual int32_t release(const std::string& name) = 0;
     virtual void closed(const std::string& name) = 0;
     virtual void leaked(const std::string& name) = 0;
-    virtual std::string reattach() = 0;
+    virtual std::string reattach(int32_t& out) = 0;
 };
 
 struct UsbConfig {
@@ -150,6 +150,7 @@ public:
     DacSlot& operator=(const DacSlot&) = delete;
 
     bool usable() const { return cfg_.host && cfg_.wrap; }
+    void use(const std::string& name);
     void probe();
     uint64_t hold();
     void release();
@@ -216,6 +217,7 @@ private:
     int64_t busy_since_ = -1;
     int64_t hold_start_ms_ = -1;
     std::string name_;
+    std::string use_;
     std::vector<std::string> refused_;
     std::unique_ptr<DacHold> hold_;
     std::vector<std::unique_ptr<DacHold>> leaked_;

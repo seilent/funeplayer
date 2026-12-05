@@ -37,6 +37,10 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".UsbGranted"
+            android:exported="false"
+            android:process=":player" />
         <provider
             android:name=".LibraryProvider"
             android:authorities="${applicationId}.library"

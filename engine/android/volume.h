@@ -49,10 +49,13 @@ public:
     void attach(const Dac& d, const FeatureUnit& unit);
     void detach() { attached_ = false; }
     void set_ducked(bool on) { ducked_ = on; }
+    void stream(int level);
+    void end_stream() { stream_ = false; }
+    bool streaming() const { return stream_ && route_ == Route::System; }
     bool attached() const { return attached_; }
     const Dac& dac() const { return dac_; }
     bool set_volume(int index);
-    bool owned() const { return route_ == Route::Usb && attached_; }
+    bool owned() const { return (route_ == Route::Usb && attached_) || streaming(); }
     int volume() const;
     int app_index() const;
     int unit_index() const;
@@ -71,6 +74,8 @@ private:
     FeatureUnit unit_;
     bool attached_ = false;
     bool ducked_ = false;
+    bool stream_ = false;
+    int stream_level_ = 255;
     std::vector<DacRecord> levels_;
 };
 

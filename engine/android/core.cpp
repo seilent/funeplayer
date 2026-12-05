@@ -936,6 +936,7 @@ bool Core::start()
     if (!shelf_.start(&persist_))
         return false;
     load_sound();
+    newest_ = sound_.output == w::Output::Usb ? Newest::Usb : Newest::None;
     w::Output route = routed();
     set_route(route);
     route_dirty_ = false;
@@ -1049,10 +1050,47 @@ void Core::note(DacNote n)
     wake();
 }
 
-void Core::usb_attached()
+void Core::fact(Fact f)
 {
-    if (gate_.want() == Route::Usb)
-        slot_.probe();
+    {
+        std::lock_guard<std::mutex> l(cmd_mu_);
+        facts_q_.push_back(std::move(f));
+    }
+    wake();
+}
+
+void Core::usb_attached(const std::string& name)
+{
+    Fact f;
+    f.kind = Fact::Attach;
+    f.name = name;
+    fact(std::move(f));
+}
+
+void Core::usb_granted(const std::string& name, bool take)
+{
+    Fact f;
+    f.kind = Fact::Grant;
+    f.name = name;
+    f.take = take;
+    fact(std::move(f));
+}
+
+void Core::sinks(const Sinks& s)
+{
+    Fact f;
+    f.kind = Fact::Outs;
+    f.outs = s;
+    fact(std::move(f));
+}
+
+void Core::usb_gone(const std::string& name)
+{
+    Fact f;
+    f.kind = Fact::Gone;
+    f.name = name;
+    fact(std::move(f));
+    slot_.gone(name);
 }
 
 void Core::choose_dop(bool on)
@@ -1162,6 +1200,7 @@ void Core::ctl_main()
         }
         drain_vols();
         drain_dacs();
+        drain_facts();
         if (c_.before_cmds)
             c_.before_cmds();
         drain_cmds();
@@ -1223,18 +1262,240 @@ void Core::drain_offers()
         seq = offers_posted_;
     }
     w::Output was = routed();
+    bool usb = offered(w::Output::Usb);
     offers_ = m;
     if (routed() != was) {
         echo_ = was;
         echo_until_ = now_ms() + kRerouteTagMs;
         set_route(routed());
     }
+    if (usb != offered(w::Output::Usb))
+        prioritize("", true);
     sync();
     {
         std::lock_guard<std::mutex> l(cmd_mu_);
         offers_applied_ = seq;
     }
     offers_cv_.notify_all();
+}
+
+void Core::drain_facts()
+{
+    std::deque<Fact> facts;
+    {
+        std::lock_guard<std::mutex> l(cmd_mu_);
+        facts.swap(facts_q_);
+    }
+    for (const Fact& f : facts) {
+        on_fact(f);
+        sync();
+    }
+}
+
+void Core::on_fact(const Fact& f)
+{
+    auto has = [](const std::vector<std::string>& v, const std::string& n) {
+        return std::find(v.begin(), v.end(), n) != v.end();
+    };
+    switch (f.kind) {
+    case Fact::Attach:
+        if (!has(dacs_, f.name))
+            dacs_.push_back(f.name);
+        taken_.erase(std::remove(taken_.begin(), taken_.end(), f.name), taken_.end());
+        if (gate_.want() == Route::Usb && (use_name_.empty() || use_name_ == f.name))
+            slot_.probe();
+        prioritize("", false);
+        break;
+    case Fact::Grant:
+        if (!has(dacs_, f.name))
+            break;
+        grant(f.name);
+        if (!f.take || has(taken_, f.name))
+            break;
+        taken_.push_back(f.name);
+        newest_ = Newest::Usb;
+        prioritize(f.name, true);
+        break;
+    case Fact::Outs: {
+        bool changed = f.outs.bt != outs_.bt || f.outs.bt_id != outs_.bt_id || f.outs.wired != outs_.wired;
+        if (facts_ && f.outs.bt && (!outs_.bt || f.outs.bt_id > outs_.bt_id))
+            newest_ = Newest::Bt;
+        else if (facts_ && f.outs.wired && !outs_.wired)
+            newest_ = Newest::Wired;
+        outs_ = f.outs;
+        if (!facts_) {
+            facts_ = true;
+            if (sound_.output == w::Output::Usb && dacs_.empty())
+                flip(w::Output::System, false);
+            if (back_)
+                arm_back();
+            prioritize("", false);
+        } else if (changed) {
+            bool lost = bt_out_ >= 0 && (!f.outs.bt || f.outs.bt_id < bt_out_);
+            if (lost && session_.status() == fa::Session::Status::Playing) {
+                session_.pause();
+                refeed_ = true;
+                gone_ = true;
+                seq_++;
+            }
+            prioritize("", true);
+        }
+        break;
+    }
+    case Fact::Gone:
+        dac_gone(f.name);
+        break;
+    }
+}
+
+void Core::dac_gone(const std::string& name)
+{
+    if (std::find(dacs_.begin(), dacs_.end(), name) == dacs_.end())
+        return;
+    for (std::vector<std::string>* v : {&dacs_, &granted_, &taken_})
+        v->erase(std::remove(v->begin(), v->end(), name), v->end());
+    if (use_name_ == name)
+        use_dac("");
+    prioritize("", false);
+}
+
+bool Core::usb_wanted() const
+{
+    if (granted_.empty())
+        return false;
+    switch (sound_.priority) {
+    case w::Priority::Usb:
+        return true;
+    case w::Priority::Bluetooth:
+        return !outs_.bt;
+    case w::Priority::Newest:
+        return newest_ == Newest::Usb || (!outs_.bt && !outs_.wired);
+    }
+    return false;
+}
+
+bool Core::bt_wins() const
+{
+    if (!outs_.bt)
+        return false;
+    return sound_.priority == w::Priority::Bluetooth ||
+           (sound_.priority == w::Priority::Newest && newest_ == Newest::Bt);
+}
+
+void Core::prioritize(const std::string& take, bool outputs)
+{
+    if (!facts_)
+        return;
+    if (!offered(w::Output::Usb)) {
+        if (aim_stream(-1) && routed() != w::Output::Usb)
+            eng_.reroute();
+        return;
+    }
+    bool usb = usb_wanted();
+    if (outputs && usb && sound_.output != w::Output::Usb) {
+        std::string name = take;
+        if (name.empty()) {
+            for (const std::string& d : dacs_)
+                if (std::find(granted_.begin(), granted_.end(), d) != granted_.end())
+                    name = d;
+            if (std::find(granted_.begin(), granted_.end(), use_name_) != granted_.end())
+                name = use_name_;
+        }
+        enter_usb(name);
+        return;
+    }
+    bool bt = bt_wins() && (bt_out_ >= 0 || !dacs_.empty());
+    bool moved = aim_stream(bt ? outs_.bt_id : -1);
+    if (outputs && !usb && sound_.output == w::Output::Usb && !granted_.empty()) {
+        flip(w::Output::System, false);
+        return;
+    }
+    if (moved && routed() != w::Output::Usb)
+        eng_.reroute();
+}
+
+void Core::flip(w::Output o, bool check)
+{
+    w::Output was = routed();
+    sound_.output = o;
+    save_sound();
+    if (routed() == was)
+        return;
+    echo_ = was;
+    echo_until_ = now_ms() + kRerouteTagMs;
+    set_route(routed(), check);
+}
+
+void Core::enter_usb(const std::string& name)
+{
+    use_dac(name);
+    bool playing = session_.status() == fa::Session::Status::Playing;
+    if (playing) {
+        session_.pause();
+        refeed_ = true;
+    }
+    flip(w::Output::Usb, false);
+    if (playing)
+        resume();
+}
+
+void Core::use_dac(const std::string& name)
+{
+    use_name_ = name;
+    slot_.use(name);
+}
+
+void Core::grant(const std::string& name)
+{
+    if (std::find(dacs_.begin(), dacs_.end(), name) != dacs_.end() &&
+        std::find(granted_.begin(), granted_.end(), name) == granted_.end())
+        granted_.push_back(name);
+}
+
+bool Core::aim_stream(int32_t id)
+{
+    if (id == bt_out_)
+        return false;
+    bt_out_ = id;
+    bt_out_addr_ = id >= 0 ? outs_.bt_addr : std::string();
+    if (id < 0) {
+        volume_.end_stream();
+    } else {
+        auto it = bt_levels_.find(bt_out_addr_);
+        int level = it != bt_levels_.end() ? it->second : kUnityIndex;
+        volume_.stream(level);
+        bt_levels_[bt_out_addr_] = level;
+        gate_.end_check();
+        check_name_.clear();
+    }
+    place();
+    return true;
+}
+
+void Core::place()
+{
+    bool on = volume_.streaming();
+    primary_.set_device(on ? bt_out_ : 0);
+    primary_.set_gain(on ? volume_.volume() : kUnityIndex);
+}
+
+void Core::apply_level()
+{
+    if (volume_.streaming()) {
+        primary_.set_gain(volume_.volume());
+        bt_levels_[bt_out_addr_] = volume_.volume();
+    } else if (volume_.owned()) {
+        usb_.set_level(volume_.volume());
+    }
+}
+
+void Core::arm_back()
+{
+    back_ = false;
+    if (gate_.want() == Route::Usb || leaving_ || outs_.bt || outs_.wired || back_out_ < 0)
+        return;
+    check_name_ = back_name_;
+    gate_.check_device(back_out_);
 }
 
 bool Core::deferred(const w::Call& c)
@@ -1386,7 +1647,7 @@ void Core::current(const Dac& d, const std::string& name)
     volume_.attach(d, unit);
     current_ = d;
     has_current_ = true;
-    if (volume_.owned())
+    if (volume_.owned() && !volume_.streaming())
         usb_.set_level(volume_.volume());
 }
 
@@ -1407,6 +1668,9 @@ void Core::on_dac(const DacNote& n)
             r.dop_rates = n.dop_rates;
         probed_ = n.dac;
         probed_name_ = n.name;
+        grant(n.name);
+        if (use_name_.empty() && routed() == w::Output::Usb)
+            use_dac(n.name);
         has_probed_ = true;
         if (slot_.state() == DacState::None)
             current(n.dac, n.name);
@@ -1422,6 +1686,8 @@ void Core::on_dac(const DacNote& n)
         held_dac_ = n.dac;
         held_name_ = n.name;
         has_held_ = true;
+        grant(n.name);
+        use_dac(n.name);
         current(n.dac, n.name);
         save_sound();
         idle_posted_ = false;
@@ -1452,6 +1718,7 @@ void Core::on_dac(const DacNote& n)
             current(probed_, probed_name_);
         break;
     case DacNote::Gone:
+        dac_gone(n.name);
         dac_why_ = {};
         if (!check_name_.empty() && n.name == check_name_) {
             gate_.end_check();
@@ -1473,10 +1740,12 @@ void Core::on_dac(const DacNote& n)
         }
         break;
     case DacNote::Reattached:
-        if (gate_.want() != Route::Usb && !leaving_) {
-            check_name_ = n.name;
-            gate_.check_device(-1);
-        }
+        fd::log_info("funeplayer: usb %s handed back, output %d\n", n.name.c_str(), int(n.out));
+        back_ = true;
+        back_name_ = n.name;
+        back_out_ = n.out;
+        if (facts_)
+            arm_back();
         break;
     }
     apply_dop();
@@ -2532,7 +2801,7 @@ w::Reply Core::volume(int index)
     if (!volume_.owned())
         return w::Reply::done();
     volume_.set_volume(std::clamp(index, 0, kVolumeMax));
-    usb_.set_level(volume_.volume());
+    apply_level();
     save_sound();
     apply_dop();
     return w::Reply::done();
@@ -2589,6 +2858,11 @@ w::Reply Core::update(const w::Sound& s)
     else if (routed() == w::Output::Usb && !has_probed_)
         slot_.probe();
     save_sound();
+    if (sound_.priority != was.priority) {
+        if (sound_.priority == w::Priority::Newest && routed() == w::Output::Usb)
+            newest_ = Newest::Usb;
+        prioritize("", true);
+    }
     return w::Reply::done();
 }
 
@@ -2610,7 +2884,7 @@ w::Output Core::shown() const
     return bit_perfect_ ? w::Output::BitPerfect : w::Output::System;
 }
 
-void Core::set_route(w::Output o)
+void Core::set_route(w::Output o, bool check)
 {
     Route r = Route(uint8_t(o));
     bit_perfect_ = false;
@@ -2622,6 +2896,7 @@ void Core::set_route(w::Output o)
     if (r == Route::Usb) {
         gate_.end_check();
         check_name_.clear();
+        aim_stream(-1);
         if (leaving_) {
             back = leave_resume_;
             leave_resume_ = false;
@@ -2641,8 +2916,10 @@ void Core::set_route(w::Output o)
             }
             if (!leaving_) {
                 leave_at_ = now_ms() + kHoldWaitMs + kTeardownMs + kLeaveSettleMs;
-                check_name_ = has_held_ ? held_name_ : slot_.device_name();
-                gate_.check_device(-1);
+                if (check) {
+                    check_name_ = has_held_ ? held_name_ : slot_.device_name();
+                    gate_.check_device(-1);
+                }
             }
             leaving_ = true;
             leave_resume_ = leave_resume_ || playing;
@@ -2651,6 +2928,7 @@ void Core::set_route(w::Output o)
         slot_.release();
     }
     volume_.set_route(r);
+    place();
     primary_.set_copy_ramp(r == Route::BitPerfect);
     gate_.set_route(r);
     route_.use_alt(r == Route::Usb);

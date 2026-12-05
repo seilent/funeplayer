@@ -244,8 +244,7 @@ class EnginePlayer(
     override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> = future(Call.StepVolume(-1))
 
     private fun remote(sound: Sound?): Pair<Int, Int>? {
-        if (sound == null || sound.output != Output.Usb) return null
-        val pct = sound.volumePct ?: return null
+        val pct = sound?.volumePct ?: return null
         val step = sound.volumeStepPct?.takeIf { it > 0 } ?: return null
         return pct to step
     }

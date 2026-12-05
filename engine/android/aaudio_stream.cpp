@@ -48,6 +48,8 @@ public:
         if (AAudio_createStreamBuilder(&b) != AAUDIO_OK || !b)
             return false;
         AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
+        if (c.device > 0)
+            AAudioStreamBuilder_setDeviceId(b, c.device);
         AAudioStreamBuilder_setSampleRate(b, int32_t(c.rate));
         AAudioStreamBuilder_setChannelCount(b, int32_t(c.channels));
         AAudioStreamBuilder_setFormat(b, format_of(c.enc));

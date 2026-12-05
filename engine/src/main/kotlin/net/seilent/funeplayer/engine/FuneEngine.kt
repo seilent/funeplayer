@@ -169,6 +169,8 @@ class FuneEngine(
 
     fun releaseDac() = native.releaseDac()
 
+    fun usbGranted(name: String) = native.usbGranted(name)
+
     fun query(generation: Long, query: Query): Answer {
         val n = when (query) {
             is Query.Rows -> local(query.listing, generation)

@@ -308,6 +308,12 @@ void DacSlot::failed(uint64_t id, const char* why)
     hold_why_ = why;
 }
 
+void DacSlot::use(const std::string& name)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    use_ = name;
+}
+
 void DacSlot::probe()
 {
     std::unique_lock<std::mutex> l(mu_);
@@ -575,7 +581,7 @@ void DacSlot::run_next()
     case Job::Reattach: {
         DacNote n;
         n.kind = DacNote::Reattached;
-        n.name = cfg_.host->reattach();
+        n.name = cfg_.host->reattach(n.out);
         if (!n.name.empty())
             note_(n);
         break;
@@ -592,7 +598,12 @@ void DacSlot::run_next()
 void DacSlot::do_probe()
 {
     DacProbe p;
-    cfg_.host->probe(p);
+    std::string use;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        use = use_;
+    }
+    cfg_.host->probe(use, p);
     DacNote n;
     n.kind = DacNote::Probed;
     if (!p.why.empty()) {
@@ -723,6 +734,7 @@ bool DacSlot::read_unit(DacHold& h)
 void DacSlot::do_hold(uint64_t id)
 {
     std::vector<std::string> skip;
+    std::string use;
     {
         std::lock_guard<std::mutex> l(mu_);
         if (state_ != DacState::None) {
@@ -737,6 +749,7 @@ void DacSlot::do_hold(uint64_t id)
             return;
         }
         skip = refused_;
+        use = use_;
         state_ = DacState::Holding;
         hold_id_ = id;
         hold_start_ms_ = now_ms_();
@@ -744,7 +757,7 @@ void DacSlot::do_hold(uint64_t id)
     }
     signal();
     DacGrant g;
-    cfg_.host->hold(g, skip);
+    cfg_.host->hold(use, g, skip);
     if (!g.why.empty()) {
         {
             std::lock_guard<std::mutex> l(mu_);

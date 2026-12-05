@@ -45,11 +45,20 @@ void VolumeOwner::attach(const Dac& d, const FeatureUnit& unit)
     l = clamp(l);
 }
 
+void VolumeOwner::stream(int level)
+{
+    stream_ = true;
+    stream_level_ = std::clamp(level, 0, kUnityIndex);
+}
+
 bool VolumeOwner::set_volume(int index)
 {
     if (!owned())
         return false;
-    level_of(dac_) = clamp(index);
+    if (streaming())
+        stream_level_ = std::clamp(index, 0, kUnityIndex);
+    else
+        level_of(dac_) = clamp(index);
     return true;
 }
 
@@ -57,6 +66,8 @@ int VolumeOwner::volume() const
 {
     if (!owned())
         return -1;
+    if (streaming())
+        return stream_level_;
     const DacRecord* r = find(dac_);
     return r ? r->level : kNewDacLevel;
 }

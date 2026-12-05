@@ -64,6 +64,13 @@ struct RouteReq {
     fa::PcmFormat fmt;
 };
 
+struct Sinks {
+    bool bt = false;
+    int32_t bt_id = -1;
+    std::string bt_addr;
+    bool wired = false;
+};
+
 class CoreHost {
 public:
     virtual ~CoreHost() = default;
@@ -259,8 +266,10 @@ public:
         router_.added();
     }
     void clear_preference() { router_.clear(); }
-    void usb_gone(const std::string& name) { slot_.gone(name); }
-    void usb_attached();
+    void usb_gone(const std::string& name);
+    void usb_attached(const std::string& name);
+    void usb_granted(const std::string& name, bool take);
+    void sinks(const Sinks& s);
     void choose_dop(bool on);
     bool release_dac(int64_t wait_ms);
     void offers(uint8_t outputs);
@@ -299,12 +308,34 @@ private:
     struct Dop {
         bool on;
     };
+    struct Fact {
+        enum Kind : uint8_t { Attach, Grant, Outs, Gone } kind = Attach;
+        std::string name;
+        bool take = false;
+        Sinks outs;
+    };
+    enum class Newest : uint8_t { None, Usb, Bt, Wired };
 
     void ctl_main();
     void drain_cmds();
     void drain_vols();
     void drain_dacs();
     void drain_offers();
+    void drain_facts();
+    void on_fact(const Fact& f);
+    void fact(Fact f);
+    void prioritize(const std::string& take, bool outputs);
+    bool usb_wanted() const;
+    bool bt_wins() const;
+    void flip(w::Output o, bool check);
+    void enter_usb(const std::string& name);
+    void use_dac(const std::string& name);
+    void grant(const std::string& name);
+    void dac_gone(const std::string& name);
+    bool aim_stream(int32_t id);
+    void place();
+    void apply_level();
+    void arm_back();
     void drain_eq();
     void drain_dels();
     void del_viewed();
@@ -362,7 +393,7 @@ private:
     void reply_eq();
     w::Reply delete_tracks(const w::Call& c, int64_t id, bool& owed);
     int32_t reply_deleted(const DelBatch& b);
-    void set_route(w::Output o);
+    void set_route(w::Output o, bool check = true);
     bool offered(w::Output o) const;
     w::Output routed() const;
     w::Output shown() const;
@@ -438,6 +469,7 @@ private:
     std::deque<Vol> vols_;
     std::deque<DacNote> notes_;
     std::deque<Dop> dops_;
+    std::deque<Fact> facts_q_;
     std::vector<uint32_t> held_roots_;
     bool held_ = false;
     uint8_t offers_next_ = kOffersAll;
@@ -498,6 +530,17 @@ private:
     bool leave_resume_ = false;
     int64_t leave_at_ = -1;
     std::string check_name_;
+    std::vector<std::string> dacs_, granted_, taken_;
+    std::string use_name_;
+    Sinks outs_;
+    bool facts_ = false;
+    Newest newest_ = Newest::None;
+    int32_t bt_out_ = -1;
+    std::string bt_out_addr_;
+    std::map<std::string, int> bt_levels_;
+    bool back_ = false;
+    std::string back_name_;
+    int32_t back_out_ = -1;
     w::Opt<std::string> dac_why_;
     std::atomic<uint32_t> sound_saves_{0};
     w::PlayPrefs play_;
