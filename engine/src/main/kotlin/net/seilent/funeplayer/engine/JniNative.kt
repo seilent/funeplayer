@@ -143,8 +143,8 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
     fun lyricDel(track: Long): Boolean = JniCore.lyricDel(handle, track) == LRC_OK
 
-    override fun photoArtists(generation: Long, track: Long?, text: String?): PhotoArtists {
-        val bytes = JniCore.photoArtists(handle, generation, track ?: 0, if (track == null) text.orEmpty().toByteArray(Charsets.UTF_8) else null) ?: throw Expired(generation)
+    override fun photoArtists(generation: Long, track: Long): PhotoArtists {
+        val bytes = JniCore.photoArtists(handle, generation, track, null) ?: throw Expired(generation)
         return JniCodec.photoArtistsOf(bytes)
     }
 

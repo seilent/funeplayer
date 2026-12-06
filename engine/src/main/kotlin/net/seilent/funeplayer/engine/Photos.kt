@@ -495,7 +495,7 @@ class Photos(
         val s = o.shown.getOrNull(c.n) ?: return false
         val offer = s.offer
         val a = art
-        val (k, k2) = ArtPicks.keys(c.name, c.mbid, c.library)
+        val (k, k2) = ArtPicks.keys(c.name, c.mbid, true)
         val mbid = if (offer.kind == ArtPicks.ARTIST) offer.mbid else Names.mbid(c.mbid)
         val p = ArtPicks.Pick(k, k2, c.name.trim(), offer.kind, offer.source, offer.url, offer.id, offer.src?.let { ArtCache.sha256(it) }.orEmpty(), offer.credit, mbid, clock())
         val point = c.window?.let { w -> Crop.point(s.w, s.h, Rect(w.x, w.y, w.w, w.h), s.faceY?.toDouble()) }

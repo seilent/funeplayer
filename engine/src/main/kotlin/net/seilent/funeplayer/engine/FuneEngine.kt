@@ -177,10 +177,9 @@ class FuneEngine(
             is Query.Sections -> local(query.listing, generation)
             is Query.Jump -> local(query.listing, generation)
             is Query.IndexOf -> local(query.listing, generation)
-            is Query.Info, is Query.Ids, is Query.ArtOf, is Query.Photo, is Query.DeleteOffer, is Query.Deleting -> local(null, generation)
-            is Query.Pinned, is Query.Favorite, is Query.Offset, is Query.LyricText, is Query.PhotoOf, is Query.Credits, Query.ArtLists, Query.ArtUsage,
+            is Query.Info, is Query.Ids, is Query.ArtOf, is Query.Photo, is Query.DeleteOffer, is Query.Deleting, is Query.PickFor -> local(null, generation)
+            is Query.Pinned, is Query.Favorite, is Query.Offset, is Query.LyricText, is Query.Credits, Query.ArtLists, Query.ArtUsage,
             is Query.Browse -> current
-            is Query.PickFor -> if (query.track != null) local(null, generation) else current
         }
         val a = try {
             native.query(n, query)

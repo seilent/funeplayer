@@ -30,7 +30,7 @@ import kotlin.coroutines.CoroutineContext
 
 data class BackdropInputs(val photos: Photos?, val player: StateFlow<PlayerState>?, val w: Int, val h: Int, val safe: Boolean)
 
-private data class Want(val photos: Photos, val ask: Photos.Ask, val w: Int, val h: Int, val revision: Long)
+private data class Want(val photos: Photos, val track: Long, val w: Int, val h: Int, val revision: Long)
 
 private class Drawn(val ref: PhotoRef, val w: Int, val h: Int, val picture: NpPicture)
 
@@ -39,19 +39,19 @@ private sealed interface Wanted {
 
     data object Pending : Wanted
 
-    data class Read(val ask: Photos.Ask, val photo: Boolean) : Wanted
+    data class Read(val track: Long, val photo: Boolean) : Wanted
 }
 
 class ArtistPhoto(
     val picture: StateFlow<NpPicture?>,
     private val shown: () -> PhotoRef?,
-    private val asked: () -> Photos.Ask? = { null },
+    private val asked: () -> Long? = { null },
     private val wants: (Long?) -> Boolean,
     private val drawn: (NpPicture) -> Boolean = { true },
 ) {
     fun ref(): PhotoRef? = shown()
 
-    fun ask(): Photos.Ask? = asked()
+    fun track(): Long? = asked()
 
     fun current(p: NpPicture): Boolean = drawn(p)
 
@@ -77,7 +77,7 @@ fun artistBackdrop(
             last = null
             return null
         }
-        val w = s.track?.let { Want(photos, Photos.Ask.Track(it), i.w, i.h, revision) }
+        val w = s.track?.let { Want(photos, it, i.w, i.h, revision) }
         last = w
         return w
     }
@@ -89,11 +89,11 @@ fun artistBackdrop(
             wanted = Wanted.None
             return null
         }
-        if ((wanted as? Wanted.Read)?.ask != w.ask) wanted = Wanted.Pending
+        if ((wanted as? Wanted.Read)?.track != w.track) wanted = Wanted.Pending
         try {
-            val ref = w.photos.ref(w.ask)
+            val ref = w.photos.ref(w.track)
             read = ref
-            wanted = Wanted.Read(w.ask, ref != null)
+            wanted = Wanted.Read(w.track, ref != null)
             if (ref == null) {
                 shown = null
                 return null
@@ -120,7 +120,7 @@ fun artistBackdrop(
         } catch (e: Exception) {
             log("photo: $e")
             shown = null
-            if ((wanted as? Wanted.Read)?.ask != w.ask) wanted = Wanted.Read(w.ask, false)
+            if ((wanted as? Wanted.Read)?.track != w.track) wanted = Wanted.Read(w.track, false)
             return null
         }
     }
@@ -140,10 +140,10 @@ fun artistBackdrop(
     fun wants(track: Long?): Boolean = track != null && when (val v = wanted) {
         Wanted.None -> false
         Wanted.Pending -> true
-        is Wanted.Read -> v.photo || v.ask != Photos.Ask.Track(track)
+        is Wanted.Read -> v.photo || v.track != track
     }
 
-    return ArtistPhoto(shownPicture, { shown?.ref }, { last?.ask }, ::wants) { p ->
+    return ArtistPhoto(shownPicture, { shown?.ref }, { last?.track }, ::wants) { p ->
         val r = read
         r != null && (drawnAs(shown, p, r) || drawnAs(prev, p, r))
     }

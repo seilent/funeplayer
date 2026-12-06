@@ -170,7 +170,7 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
             is Query.Favorite -> Answer.Flag(fake.favorites.has(query.track))
             is Query.Offset -> Answer.Number(fake.lyrics.offsetMs(query.track))
             is Query.LyricText -> Answer.Text(fake.lyrics.lyrics(query.track))
-            is Query.Photo, is Query.PhotoOf -> Answer.Photo(null)
+            is Query.Photo -> Answer.Photo(null)
             is Query.Credits -> Answer.Credits(0, 0, emptyList())
             Query.ArtLists -> Answer.ArtLists(emptyList(), emptyList())
             Query.ArtUsage -> Answer.ArtUsage(ArtUse(0, 0), emptyMap())

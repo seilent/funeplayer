@@ -11,18 +11,12 @@ import net.seilent.funeplayer.wire.PickWindow
 import net.seilent.funeplayer.wire.Reply
 
 interface Photos {
-    sealed interface Ask {
-        data class Track(val id: Long) : Ask
-
-        data class Artist(val name: String) : Ask
-    }
-
     val on: StateFlow<Boolean>
     val revision: StateFlow<Long>
     val art: StateFlow<ArtView>
     val browsing: StateFlow<Item.BrowseState>
 
-    suspend fun ref(ask: Ask): PhotoRef?
+    suspend fun ref(track: Long): PhotoRef?
 
     suspend fun bytes(ref: PhotoRef, w: Int, h: Int): ByteArray?
 
@@ -44,7 +38,7 @@ interface Photos {
 
     suspend fun usage(): Answer.ArtUsage
 
-    suspend fun pickFor(ask: Ask): Answer.PickFor
+    suspend fun pickFor(track: Long): Answer.PickFor
 
     suspend fun browse(name: String, mbid: String?, px: Int, query: String): Long
 
@@ -62,7 +56,7 @@ interface Photos {
 
     suspend fun stop(id: Long)
 
-    suspend fun pick(offer: Long, n: Int, window: PickWindow?, name: String, mbid: String?, library: Boolean)
+    suspend fun pick(offer: Long, n: Int, window: PickWindow?, name: String, mbid: String?)
 
     suspend fun undoPick(row: ArtRow)
 

@@ -60,7 +60,7 @@ interface Native {
     fun items(): List<Item>
     fun query(generation: Long, query: Query): Answer
     fun art(generation: Long, ref: ArtRef, maxSide: Int): ArtFile?
-    fun photoArtists(generation: Long, track: Long?, text: String?): PhotoArtists? = null
+    fun photoArtists(generation: Long, track: Long): PhotoArtists? = null
     fun pickPreview(tile: Boolean, id: Long, n: Int): ByteArray? = null
     fun photo(generation: Long, id: String, crc: Long, w: Int, h: Int, signal: CancellationSignal?): ArtFile? = null
     fun photoKept(id: String, crc: Long, w: Int, h: Int): ArtFile? = null

@@ -792,7 +792,6 @@ fun Parcel.writeCall(c: Call) {
             writeNullable(c.window) { writeWindow(it) }
             writeString(c.name)
             writeString(c.mbid)
-            writeFlag(c.library)
         }
         is Call.ArtUndoPick -> {
             writeInt(78)
@@ -927,7 +926,7 @@ fun Parcel.readCall(): Call = when (val tag = readInt()) {
     74 -> Call.ArtBrowse(text(), readString(), readInt(), text())
     75 -> Call.ArtOffer(readLong(), readInt(), readString(), readString(), text())
     76 -> Call.ArtStop(readLong())
-    77 -> Call.ArtPick(readLong(), readInt(), readNullable { readWindow() }, text(), readString(), readFlag())
+    77 -> Call.ArtPick(readLong(), readInt(), readNullable { readWindow() }, text(), readString())
     78 -> Call.ArtUndoPick(text(), readLong())
     79 -> Call.ArtTryAgain(text(), readLong())
     80 -> Call.Request(readTracks(), readInt(), readFlag())
@@ -1223,10 +1222,6 @@ fun Parcel.writeQuery(q: Query) {
             writeInt(11)
             writeLong(q.track)
         }
-        is Query.PhotoOf -> {
-            writeInt(12)
-            writeString(q.artist)
-        }
         is Query.Credits -> {
             writeInt(13)
             writeInt(q.offset)
@@ -1245,8 +1240,7 @@ fun Parcel.writeQuery(q: Query) {
         }
         is Query.PickFor -> {
             writeInt(18)
-            writeNullable(q.track) { writeLong(it) }
-            writeString(q.artist)
+            writeLong(q.track)
         }
         is Query.Deleting -> {
             writeInt(19)
@@ -1269,13 +1263,12 @@ fun Parcel.readQuery(): Query = when (val tag = readInt()) {
     9 -> Query.Offset(readLong())
     10 -> Query.LyricText(readLong())
     11 -> Query.Photo(readLong())
-    12 -> Query.PhotoOf(text())
     13 -> Query.Credits(readInt(), readInt())
     14 -> Query.DeleteOffer(readLong())
     15 -> Query.ArtLists
     16 -> Query.ArtUsage
     17 -> Query.Browse(readLong(), readInt())
-    18 -> Query.PickFor(readNullable { readLong() }, readString())
+    18 -> Query.PickFor(readLong())
     19 -> Query.Deleting(readKind(), readLong())
     else -> throw IllegalArgumentException("query $tag")
 }

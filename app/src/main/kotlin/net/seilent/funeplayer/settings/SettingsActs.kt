@@ -384,7 +384,7 @@ class SettingsActs(
     private var live: Pair<Overlay, Live>? = null
     private var listsOwed = false
     private var heldRef: PhotoRef? = null
-    private var heldAsk: Photos.Ask? = null
+    private var heldTrack: Long? = null
     private var heldTitle = ""
     private var targets: List<ArtTarget> = emptyList()
     private var target: ArtTarget? = null
@@ -625,19 +625,19 @@ class SettingsActs(
         }
     }
 
-    fun held(ref: PhotoRef?, ask: Photos.Ask? = null, tagged: String = ""): Boolean {
+    fun held(ref: PhotoRef?, track: Long? = null, tagged: String = ""): Boolean {
         val p = photos()
-        heldAsk = ask
+        heldTrack = track
         heldTitle = tagged.trim()
         if (ref != null && ref.crc != 0L && ref.name.isNotBlank()) {
             heldRef = ref
-            show(photoSheet(ref.name, ref.source, ref.credit, !ref.card, ref.wrong, p != null && ask != null, ref.picked))
+            show(photoSheet(ref.name, ref.source, ref.credit, !ref.card, ref.wrong, p != null && track != null, ref.picked))
             return true
         }
         heldRef = null
-        if (p == null || ask == null || heldTitle.isEmpty() || heldTitle.lowercase() in PLACEHOLDERS) return false
+        if (p == null || track == null || heldTitle.isEmpty() || heldTitle.lowercase() in PLACEHOLDERS) return false
         feature("pick image") {
-            targets = artists(p, ask)
+            targets = artists(p, track)
             if (targets.isNotEmpty()) show(noPhotoSheet(heldTitle))
         }
         return true
@@ -659,18 +659,18 @@ class SettingsActs(
 
     fun link(t: ArtTarget, text: String, browse: Boolean) = resolving(t, browse) { p -> p.link(text, t.name) }
 
-    private suspend fun artists(p: Photos, ask: Photos.Ask): List<ArtTarget> {
-        val a = p.pickFor(ask)
-        return a.names.mapIndexed { i, n -> ArtTarget(n, a.mbids.getOrNull(i)?.ifEmpty { null }, ask is Photos.Ask.Track) }
+    private suspend fun artists(p: Photos, track: Long): List<ArtTarget> {
+        val a = p.pickFor(track)
+        return a.names.mapIndexed { i, n -> ArtTarget(n, a.mbids.getOrNull(i)?.ifEmpty { null }) }
     }
 
     private fun pickImage() {
         val p = photos() ?: return
-        val ask = heldAsk ?: return
+        val track = heldTrack ?: return
         val ref = heldRef
         if (ref != null) {
             feature("pick image") {
-                pickFor(artists(p, ask).firstOrNull { Names.fold(it.name) == Names.fold(ref.name) } ?: ArtTarget(ref.name, null, ask is Photos.Ask.Track))
+                pickFor(artists(p, track).firstOrNull { Names.fold(it.name) == Names.fold(ref.name) } ?: ArtTarget(ref.name, null))
             }
             return
         }

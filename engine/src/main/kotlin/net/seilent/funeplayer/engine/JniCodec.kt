@@ -777,7 +777,6 @@ object JniCodec {
                 nullable(c.window) { window(it) }
                 text(c.name)
                 nullableText(c.mbid)
-                flag(c.library)
             }
             is Call.ArtUndoPick -> {
                 int(78)
@@ -935,7 +934,7 @@ object JniCodec {
         74 -> Call.ArtBrowse(text(), nullableText(), int(), text())
         75 -> Call.ArtOffer(long(), int(), nullableText(), nullableText(), text())
         76 -> Call.ArtStop(long())
-        77 -> Call.ArtPick(long(), int(), nullable { window() }, text(), nullableText(), flag())
+        77 -> Call.ArtPick(long(), int(), nullable { window() }, text(), nullableText())
         78 -> Call.ArtUndoPick(text(), long())
         79 -> Call.ArtTryAgain(text(), long())
         80 -> Call.Request(tracks(), int(), flag())
@@ -1201,7 +1200,7 @@ object JniCodec {
                 int(q.kind.ordinal)
                 long(q.id)
             }
-            is Query.Photo, is Query.PhotoOf, is Query.Credits, Query.ArtLists, Query.ArtUsage, is Query.Browse, is Query.PickFor -> throw IllegalArgumentException("query $q")
+            is Query.Photo, is Query.Credits, Query.ArtLists, Query.ArtUsage, is Query.Browse, is Query.PickFor -> throw IllegalArgumentException("query $q")
         }
     }
 

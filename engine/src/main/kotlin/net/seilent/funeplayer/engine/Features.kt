@@ -219,8 +219,7 @@ class Features(
             listOfNotNull(photos?.state())
 
     override fun query(generation: Long, query: Query): Answer = when (query) {
-        is Query.Photo -> Answer.Photo(photoRef(generation, query.track, null))
-        is Query.PhotoOf -> Answer.Photo(photoRef(generation, null, query.artist))
+        is Query.Photo -> Answer.Photo(photoRef(generation, query.track))
         is Query.Credits -> credits(query.offset, query.count)
         Query.ArtLists -> photos?.lists() ?: Answer.ArtLists(emptyList(), emptyList())
         Query.ArtUsage -> photos?.usage() ?: Answer.ArtUsage(ArtUse(0, 0), emptyMap())
@@ -258,9 +257,9 @@ class Features(
         }
     }
 
-    private fun photoRef(generation: Long, track: Long?, text: String?): PhotoRef? {
+    private fun photoRef(generation: Long, track: Long): PhotoRef? {
         if (!photoOn) return null
-        val found = inner.photoArtists(generation, track, text) ?: return null
+        val found = inner.photoArtists(generation, track) ?: return null
         for (s in found.stores) log("photo store r${s.root}: ${s.word}")
         for (a in found.artists) if (a.skipped.isNotEmpty()) log("photo card ${hex(a.key)} source skipped: ${a.skipped}")
         val p = photos
@@ -284,7 +283,7 @@ class Features(
     }
 
     private fun pickFor(generation: Long, q: Query.PickFor): Answer.PickFor {
-        val found = inner.photoArtists(generation, q.track, q.artist) ?: return Answer.PickFor(emptyList(), emptyList())
+        val found = inner.photoArtists(generation, q.track) ?: return Answer.PickFor(emptyList(), emptyList())
         val named = found.artists.filter { it.name.isNotBlank() && it.name.trim().lowercase() !in Photos.PLACEHOLDERS }
         return Answer.PickFor(named.map { it.name }, named.map { it.mbid })
     }

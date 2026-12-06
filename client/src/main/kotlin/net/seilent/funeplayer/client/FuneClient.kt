@@ -799,13 +799,7 @@ class FuneClient(
 
         override val browsing: StateFlow<Item.BrowseState> = _browse.asStateFlow()
 
-        override suspend fun ref(ask: Photos.Ask): PhotoRef? = expiring {
-            val q = when (ask) {
-                is Photos.Ask.Track -> Query.Photo(ask.id)
-                is Photos.Ask.Artist -> Query.PhotoOf(ask.name)
-            }
-            (live(q) as Answer.Photo).ref
-        }
+        override suspend fun ref(track: Long): PhotoRef? = expiring { (live(Query.Photo(track)) as Answer.Photo).ref }
 
         override suspend fun bytes(ref: PhotoRef, w: Int, h: Int): ByteArray? {
             var g = _generation.value
@@ -845,13 +839,7 @@ class FuneClient(
 
         override suspend fun usage(): Answer.ArtUsage = expiring { live(Query.ArtUsage) as Answer.ArtUsage }
 
-        override suspend fun pickFor(ask: Photos.Ask): Answer.PickFor = expiring {
-            val q = when (ask) {
-                is Photos.Ask.Track -> Query.PickFor(ask.id, null)
-                is Photos.Ask.Artist -> Query.PickFor(null, ask.name)
-            }
-            live(q) as Answer.PickFor
-        }
+        override suspend fun pickFor(track: Long): Answer.PickFor = expiring { live(Query.PickFor(track)) as Answer.PickFor }
 
         override suspend fun browse(name: String, mbid: String?, px: Int, query: String): Long = number(Call.ArtBrowse(name, mbid, px, query))
 
@@ -869,8 +857,8 @@ class FuneClient(
 
         override suspend fun stop(id: Long) = done(Call.ArtStop(id))
 
-        override suspend fun pick(offer: Long, n: Int, window: PickWindow?, name: String, mbid: String?, library: Boolean) =
-            done(Call.ArtPick(offer, n, window, name, mbid, library))
+        override suspend fun pick(offer: Long, n: Int, window: PickWindow?, name: String, mbid: String?) =
+            done(Call.ArtPick(offer, n, window, name, mbid))
 
         override suspend fun undoPick(row: ArtRow) = done(Call.ArtUndoPick(row.key, row.at))
 

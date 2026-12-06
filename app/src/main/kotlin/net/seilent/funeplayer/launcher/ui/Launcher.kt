@@ -960,7 +960,7 @@ internal fun LauncherPages(
 
         override fun backdropWanted(track: Long?): Boolean = artistPhoto.wanted(track)
 
-        override fun npArtHold(): Boolean = sheetActs[0]?.held(artistPhoto.ref(), artistPhoto.ask(), np.shown.artist) == true
+        override fun npArtHold(): Boolean = sheetActs[0]?.held(artistPhoto.ref(), artistPhoto.track(), np.shown.artist) == true
 
         override fun npKeyArt(): List<NpKeyVerb> = sheetActs[0]?.keyArt(artistPhoto.ref()).orEmpty()
 
@@ -1157,7 +1157,7 @@ internal fun LauncherPages(
             photoSource?.let { ph ->
                 scope.launch(FailFast) {
                     try {
-                        ph.pick(p.offer, n, w?.let { PickWindow(it.left, it.top, it.width, it.height) }, p.target.name, p.target.mbid, p.target.library)
+                        ph.pick(p.offer, n, w?.let { PickWindow(it.left, it.top, it.width, it.height) }, p.target.name, p.target.mbid)
                     } catch (e: Disconnected) {
                         launcherLog("pick: ${e.message}")
                     } catch (e: Refused) {

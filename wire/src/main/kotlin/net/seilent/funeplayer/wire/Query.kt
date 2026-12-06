@@ -20,13 +20,12 @@ sealed interface Query {
     data class Offset(val track: Long) : Query
     data class LyricText(val track: Long) : Query
     data class Photo(val track: Long) : Query
-    data class PhotoOf(val artist: String) : Query
     data class Credits(val offset: Int, val count: Int) : Query
     data class DeleteOffer(val album: Long) : Query
     data object ArtLists : Query
     data object ArtUsage : Query
     data class Browse(val session: Long, val from: Int) : Query
-    data class PickFor(val track: Long?, val artist: String?) : Query
+    data class PickFor(val track: Long) : Query
     data class Deleting(val kind: Kind, val id: Long) : Query
 }
 

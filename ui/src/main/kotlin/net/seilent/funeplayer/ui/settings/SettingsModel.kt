@@ -195,7 +195,7 @@ data class SettingsBlock(val name: String, val line: String, val key: String, va
 
 data class SettingsPick(val name: String, val line: String, val key: String, val at: Long, val kind: String, val broken: Boolean)
 
-data class ArtTarget(val name: String, val mbid: String?, val library: Boolean)
+data class ArtTarget(val name: String, val mbid: String?)
 
 data class SettingsApp(val key: String, val name: String)
 

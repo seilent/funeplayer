@@ -91,7 +91,7 @@ sealed interface Call {
             const val OFFER = 0L
         }
     }
-    data class ArtPick(val offer: Long, val n: Int, val window: PickWindow?, val name: String, val mbid: String?, val library: Boolean) : Call
+    data class ArtPick(val offer: Long, val n: Int, val window: PickWindow?, val name: String, val mbid: String?) : Call
     data class ArtUndoPick(val key: String, val at: Long) : Call
     data class ArtTryAgain(val key: String, val at: Long) : Call
     data class Request(val tracks: TrackSet, val index: Int, val shuffle: Boolean) : Call
