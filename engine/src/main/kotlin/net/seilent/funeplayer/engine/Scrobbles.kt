@@ -254,7 +254,7 @@ class Scrobbles(
     companion object {
         const val PREFS = "scrobble"
         const val SIGN_IN_AGAIN = "sign in again"
-        const val OFFLINE = "offline"
+        const val OFFLINE = "no network"
         const val INVALID = "invalid"
         private const val API_KEY = "apiKey"
         private const val SECRET = "secret"
