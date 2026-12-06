@@ -181,13 +181,7 @@ class Scrobbles(
         .appendQueryParameter("api_key", pair.key).appendQueryParameter("token", token).build().toString()
 
     private fun expired(service: String) {
-        val a = accounts()
-        if (service == Accounts.LAST_FM) {
-            store(a.copy(lastFmSession = "", apiKey = "", secret = ""))
-            lastFmError = NOT_SIGNED_IN
-        } else {
-            store(a.copy(token = ""))
-        }
+        signOut(if (service == Accounts.LAST_FM) ScrobbleService.LastFm else ScrobbleService.ListenBrainz)
         log("scrobble $service credentials refused")
     }
 
@@ -254,7 +248,6 @@ class Scrobbles(
 
     companion object {
         const val PREFS = "scrobble"
-        const val NOT_SIGNED_IN = "not signed in"
         const val INVALID = "invalid"
         private const val API_KEY = "apiKey"
         private const val SECRET = "secret"
