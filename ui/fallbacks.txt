@@ -46,3 +46,4 @@ FB-stream-cap pending MAX VOLUME on the phone's output stops funeplayer's contro
 FB-bt-open pending when Bluetooth wins while a usb dac is plugged in, funeplayer sends its own music to the Bluetooth device by name, and the phone's keys and panel move only funeplayer's own volume for it, no higher than the headset's own volume in Android
 FB-dream-poll pending the screen saver reads the keyguard once a second until the lock lands
 FB-dream-due pending a music stop from 500 ms before to 1000 ms after the lock is due counts as a stop at the lock
+FB-dop-duck pending with DoP on, a dsd track over usb direct dips through the dac's own volume, about 14 dB in its steps and no lower than its lowest step, over at most 300 ms; Android has no DoP output to duck and funeOS plays no other app's sounds
