@@ -66,6 +66,7 @@ import net.seilent.funeplayer.launcher.ui.noPhone
 import net.seilent.funeplayer.launcher.ui.offAfter
 import net.seilent.funeplayer.launcher.ui.pageScaleKey
 import net.seilent.funeplayer.launcher.ui.rowOn
+import net.seilent.funeplayer.ui.settings.AppOffers
 import net.seilent.funeplayer.ui.settings.Look
 
 private const val TAG = "fp-dream"
@@ -278,8 +279,19 @@ class SaverDream : DreamService() {
         finish()
     }
 
+    private fun withheld() {
+        if (done) return
+        dreamLog("dream: saver not offered")
+        handler.removeCallbacksAndMessages(token)
+        end()
+    }
+
     @Composable
     private fun Dream() {
+        val on = AppOffers.offered.saver
+        LaunchedEffect(on) {
+            if (!on) withheld()
+        }
         val view = LocalView.current
         val config = LocalConfiguration.current
         val density = LocalDensity.current
