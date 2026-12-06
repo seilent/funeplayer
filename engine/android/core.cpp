@@ -1513,7 +1513,7 @@ void Core::prioritize(const std::string& take, bool outputs)
         eng_.reroute();
 }
 
-void Core::flip(w::Output o, bool check)
+void Core::flip(w::Output o, bool check, bool resuming)
 {
     w::Output was = routed();
     sound_.output = o;
@@ -1522,7 +1522,7 @@ void Core::flip(w::Output o, bool check)
         return;
     echo_ = was;
     echo_until_ = now_ms() + kRerouteTagMs;
-    set_route(routed(), check);
+    set_route(routed(), check, resuming);
 }
 
 void Core::enter_usb(const std::string& name, bool plug)
@@ -1539,7 +1539,7 @@ void Core::enter_usb(const std::string& name, bool plug)
         refeed_ = true;
     }
     log_output(sound_.output, w::Output::Usb, plug ? "take" : "rule");
-    flip(w::Output::Usb, false);
+    flip(w::Output::Usb, false, playing);
     if (playing)
         resume();
 }
@@ -3063,7 +3063,7 @@ w::Output Core::shown() const
     return bit_perfect_ ? w::Output::BitPerfect : w::Output::System;
 }
 
-void Core::set_route(w::Output o, bool check)
+void Core::set_route(w::Output o, bool check, bool resuming)
 {
     Route r = Route(uint8_t(o));
     bit_perfect_ = false;
@@ -3121,7 +3121,7 @@ void Core::set_route(w::Output o, bool check)
         eng_.reroute();
     if (back)
         resume();
-    if (session_.status() == fa::Session::Status::Playing) {
+    if (session_.status() == fa::Session::Status::Playing || resuming) {
         route_dirty_ = true;
         return;
     }

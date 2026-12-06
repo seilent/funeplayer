@@ -342,7 +342,7 @@ private:
     void prioritize(const std::string& take, bool outputs);
     bool usb_wanted() const;
     bool bt_wins() const;
-    void flip(w::Output o, bool check);
+    void flip(w::Output o, bool check, bool resuming = false);
     void enter_usb(const std::string& name, bool plug);
     int level_cap() const;
     void use_dac(const std::string& name);
@@ -410,7 +410,7 @@ private:
     void reply_eq();
     w::Reply delete_tracks(const w::Call& c, int64_t id, bool& owed);
     int32_t reply_deleted(const DelBatch& b);
-    void set_route(w::Output o, bool check = true);
+    void set_route(w::Output o, bool check = true, bool resuming = false);
     bool offered(w::Output o) const;
     w::Output routed() const;
     w::Output shown() const;
