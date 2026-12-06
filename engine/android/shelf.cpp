@@ -1119,13 +1119,27 @@ uint8_t View::section(const Ent& e) const
 
 bool View::tracks(const w::Listing& l, std::vector<uint32_t>& out) const
 {
+    const fd::Snapshot& s = *snap_;
     std::vector<Ent> ents;
     out.clear();
     if (!fixed(l, ents))
         return false;
     for (const Ent& e : ents)
-        if (e.kind == w::Kind::Song)
+        switch (e.kind) {
+        case w::Kind::Song:
             out.push_back(e.at);
+            break;
+        case w::Kind::Artist:
+            for (uint32_t k = 0; k < s.artist(e.at).count; k++)
+                out.push_back(s.artist_track(s.artist(e.at).first + k));
+            break;
+        case w::Kind::Album:
+            for (uint32_t k = 0; k < s.album(e.at).count; k++)
+                out.push_back(s.album_track(s.album(e.at).first + k));
+            break;
+        default:
+            break;
+        }
     return true;
 }
 
@@ -2752,19 +2766,29 @@ uint8_t Shelf::section_at(const View& v, const Listed& l, size_t i) const
     return letter_of(l.rows[i].title, l.rows[i].kind == w::Kind::Artist);
 }
 
-bool Shelf::listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32_t>& out,
-                           std::shared_ptr<const View>& at)
+ListingTracks Shelf::listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32_t>& out,
+                                    std::shared_ptr<const View>& at)
 {
     out.clear();
     if (!l.live()) {
         if (!fixed_view(gen, at))
-            return false;
+            return ListingTracks::Expired;
+        if (l.tag == w::Listing::Genres || l.tag == w::Listing::NewAlbums)
+            return ListingTracks::Refused;
         w::Listing f = l;
         if (f.tag == w::Listing::Folder)
             f.tag = w::Listing::FolderTracks;
+        if (f.tag == w::Listing::ArtistAlbums)
+            f.tag = w::Listing::ArtistTracks;
+        if (f.tag == w::Listing::Search && !f.has_kind) {
+            f.has_kind = true;
+            f.kind = w::Kind::Song;
+        }
         at->tracks(f, out);
-        return true;
+        return ListingTracks::Ok;
     }
+    if (l.tag == w::Listing::Playlists)
+        return ListingTracks::Refused;
     at = current();
     std::shared_ptr<const Live> s;
     {
@@ -2778,7 +2802,7 @@ bool Shelf::listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32
         if (t != fd::kNone)
             out.push_back(t);
     }
-    return true;
+    return ListingTracks::Ok;
 }
 
 ThroughList Shelf::through_list(const w::Listing& l, std::vector<uint32_t>& out, std::shared_ptr<const View>& at)

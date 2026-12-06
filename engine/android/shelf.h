@@ -176,6 +176,7 @@ struct QueueRows {
 
 enum class Scaled { Copy, Fits, Undecodable, Failed };
 enum class ThroughList { Ready, Wait, Gone };
+enum class ListingTracks { Ok, Expired, Refused };
 enum class PhotoRes : int32_t { Ok, Undecodable, Refused, Io, Torn, Cut, Error, Stale, None };
 constexpr int64_t kSrcMaxBytes = 4 << 20;
 
@@ -290,7 +291,8 @@ public:
     bool list_waiting() const { return !list_waits_.empty() || !list_failed_.empty(); }
     void plays(int64_t log, int64_t after, w::Plays& out) const;
 
-    bool listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32_t>& out, std::shared_ptr<const View>& at);
+    ListingTracks listing_tracks(uint32_t gen, const w::Listing& l, std::vector<uint32_t>& out,
+                                 std::shared_ptr<const View>& at);
     ThroughList through_list(const w::Listing& l, std::vector<uint32_t>& out, std::shared_ptr<const View>& at);
     bool answer(uint32_t gen, const w::Query& q, w::Answer& out);
     bool art(uint32_t gen, const w::ArtRef& ref, int max_side, ArtFd& out);

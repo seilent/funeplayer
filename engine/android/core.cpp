@@ -63,6 +63,11 @@ bool card_rel(const std::string& rel)
     return !rel.empty() && rel[0] != '/' && rel[0] != '.' && rel.find("/.") == std::string::npos;
 }
 
+w::Reply unlisted(ListingTracks t, int64_t gen)
+{
+    return t == ListingTracks::Refused ? w::Reply::failed(w::Fault::Refused, "") : w::Reply::expired(gen);
+}
+
 uint32_t target_tracks(const View& v, w::Kind kind, int64_t id, std::vector<uint32_t>& out)
 {
     const fd::Snapshot& s = v.snap();
@@ -3186,6 +3191,7 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         return w::Reply::failed(w::Fault::Busy, kLoading);
     std::shared_ptr<const View> v;
     std::vector<uint32_t> rows;
+    ListingTracks got;
     switch (c.tag) {
     case w::Call::Play: {
         v = shelf_.current();
@@ -3205,13 +3211,15 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         return play_tracks(rows, v, index, c.pos_ms, {}, false);
     }
     case w::Call::PlayListing:
-        if (!shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v))
-            return w::Reply::expired(c.generation);
+        got = shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v);
+        if (got != ListingTracks::Ok)
+            return unlisted(got, c.generation);
         return play_tracks(rows, v, c.index, c.pos_ms, c.listing, c.shuffle);
     case w::Call::Request:
         if (c.listed) {
-            if (!shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v))
-                return w::Reply::expired(c.generation);
+            got = shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v);
+            if (got != ListingTracks::Ok)
+                return unlisted(got, c.generation);
             return request_tracks(rows, v, c.index, c.listing, c.shuffle);
         }
         v = shelf_.current();
@@ -3284,8 +3292,9 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         return add_tracks(rows, v, c.tag == w::Call::PlayNext, {});
     case w::Call::EnqueueListing:
     case w::Call::PlayNextListing:
-        if (!shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v))
-            return w::Reply::expired(c.generation);
+        got = shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v);
+        if (got != ListingTracks::Ok)
+            return unlisted(got, c.generation);
         return add_tracks(rows, v, c.tag == w::Call::PlayNextListing, c.listing);
     case w::Call::Move:
         return move(c.from, c.to, c.revision);
@@ -3356,8 +3365,9 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
     case w::Call::PlaylistAdd:
     case w::Call::FavoritesAdd: {
         std::vector<uint64_t> ids;
-        if (!track_set(c, ids))
-            return w::Reply::expired(c.generation);
+        got = track_set(c, ids);
+        if (got != ListingTracks::Ok)
+            return unlisted(got, c.generation);
         if (c.tag == w::Call::CreatePlaylist)
             return shelf_.create_list(ids);
         if (c.tag == w::Call::FavoritesAdd)
@@ -3515,13 +3525,14 @@ w::Reply Core::delete_tracks(const w::Call& c, int64_t id, bool& owed)
     return w::Reply::done();
 }
 
-bool Core::track_set(const w::Call& c, std::vector<uint64_t>& ids)
+ListingTracks Core::track_set(const w::Call& c, std::vector<uint64_t>& ids)
 {
     std::shared_ptr<const View> v;
     std::vector<uint32_t> rows;
     if (c.listed) {
-        if (!shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v))
-            return false;
+        ListingTracks got = shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v);
+        if (got != ListingTracks::Ok)
+            return got;
     } else {
         v = shelf_.current();
         for (int64_t id : c.ids)
@@ -3530,7 +3541,7 @@ bool Core::track_set(const w::Call& c, std::vector<uint64_t>& ids)
     for (uint32_t t : rows)
         if (t != fd::kNone)
             ids.push_back(v->track_id(t));
-    return true;
+    return ListingTracks::Ok;
 }
 
 void Core::restore(w::ResumeMode mode)

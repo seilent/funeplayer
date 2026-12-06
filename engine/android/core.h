@@ -372,7 +372,7 @@ private:
     void tick(int64_t now_ms);
     int64_t due(int64_t now_ms) const;
     w::Reply run(const w::Call& c, int64_t id, bool& owed);
-    bool track_set(const w::Call& c, std::vector<uint64_t>& ids);
+    ListingTracks track_set(const w::Call& c, std::vector<uint64_t>& ids);
     struct Build {
         int64_t id = 0;
         std::vector<Pick> picks;
