@@ -42,6 +42,7 @@ public:
     void abort();
     void set_level(int index);
     void set_balance(int half_db);
+    void set_duck(bool on);
     void set_dsp(bool on) { dsp_ = on; }
     void set_taps(Tap* in, Tap* out)
     {
@@ -55,6 +56,7 @@ public:
     int nice_before() const { return nice_before_; }
     uint32_t transfers() const { return uint32_t(outs_.size()); }
     bool holding() const { return mode_.load() == Mode::Hold; }
+    uint32_t ahead_ms() const { return ahead_ms_.load(); }
 
 private:
     struct Entered {
@@ -78,6 +80,7 @@ private:
     void balance_line(int app, int left, int right) const;
     int16_t unit_value(int index) const;
     void unit_send(DacHold& h, int index);
+    void restore_unit();
     void mute_send(DacHold& h, bool on);
     void prefill(UsbXfer& x);
     bool submit_all();
@@ -140,6 +143,7 @@ private:
     std::atomic<const char*> error_{""};
     std::atomic<uint32_t> shown_rate_{0};
     std::atomic<bool> shown_resampled_{false};
+    std::atomic<uint32_t> ahead_ms_{0};
 
     std::mutex pmu_;
     int64_t handed_ = 0, submitted_ = 0, sent_wire_ = 0, completed_ = 0, old_wire_ = 0;
@@ -157,6 +161,7 @@ private:
     int level_ = kNewDacLevel;
     int bal_ = 0;
     int sent_bal_ = 0;
+    bool duck_ = false, unit_dop_ = false;
     UnitRange unit_;
     bool unit_live_ = false;
     Glide uglide_;

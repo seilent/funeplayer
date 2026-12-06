@@ -346,28 +346,19 @@ class EnginePlayer(
     }
 
     private fun routed() {
-        val u = engine.sound.value?.output == Output.Usb
-        if (u != usb) {
-            usb = u
-            if (request != null && !ducked && !transient) {
-                val r = focusRequest()
-                if (audio.requestAudioFocus(r) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) request = r else lose()
-            }
-        }
-        duck()
+        usb = engine.sound.value?.output == Output.Usb
         invalidateState()
     }
 
     private fun duck() {
-        val on = ducked && (usb || engineDucked)
-        if (on == engineDucked) return
-        engineDucked = on
-        engine.duck(on)
+        if (ducked == engineDucked) return
+        engineDucked = ducked
+        engine.duck(ducked)
     }
 
     private fun focusRequest(): AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(PlatformAttributes.Builder().setUsage(PlatformAttributes.USAGE_MEDIA).setContentType(PlatformAttributes.CONTENT_TYPE_MUSIC).build())
-        .setWillPauseWhenDucked(usb)
+        .setWillPauseWhenDucked(true)
         .setOnAudioFocusChangeListener(this, handler)
         .build()
 

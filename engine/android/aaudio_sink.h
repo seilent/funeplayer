@@ -89,6 +89,7 @@ public:
     void set_dsp(bool on) { dsp_ = on; }
     void set_reroute(bool on) { reroute_ = on; }
     void set_gain(int index) { gain_index_ = index; }
+    void set_duck(bool on) { duck_ = on; }
     void set_device(int32_t id) { device_ = id; }
     void set_balance(int left, int right, bool shown);
     bool named() const { return device_.load() > 0; }
@@ -106,6 +107,7 @@ public:
     uint32_t buffer_frames() const { return buffer_; }
     uint32_t held_frames() const { return held_; }
     uint32_t latency_frames() const { return latency_now_; }
+    uint32_t ahead_ms() const { return ahead_ms_.load(); }
     const char* error() const { return error_.load(); }
 
 private:
@@ -175,6 +177,8 @@ private:
     std::atomic<bool> copy_ramp_{false}, dsp_{false}, reroute_{false};
     std::atomic<int> route_enc_{-1};
     std::atomic<int> gain_index_{kUnityIndex};
+    std::atomic<bool> duck_{false};
+    std::atomic<uint32_t> ahead_ms_{0};
     std::atomic<int32_t> device_{0};
     std::atomic<int> bal_left_{0}, bal_right_{0};
     std::atomic<bool> live_{false};

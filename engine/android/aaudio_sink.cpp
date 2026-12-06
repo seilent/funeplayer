@@ -365,6 +365,7 @@ void AAudioSink::restart()
     if (pending_)
         buffer_ = stream_->set_buffer(pending_);
     pending_ = 0;
+    gain_.duck(duck_ && !copy_);
     gain_.restart();
 }
 
@@ -482,7 +483,7 @@ bool AAudioSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::Sin
     measured_ = l != latency_.end();
     latency_now_ = measured_ ? l->second : 0;
     buffer_ = stream_->set_buffer(measured_ ? budget(latency_now_) : kBursts * burst_);
-    gain_.setup(c.rate, gain_index_);
+    gain_.setup(c.rate, gain_index_, duck_ && !copy_);
     int app = kUnityIndex - gain_index_.load();
     log_balance(bal_left_, bal_right_, -1, -1, app + bal_left_, app + bal_right_);
     restart();
@@ -643,6 +644,7 @@ bool AAudioSink::emit(const uint8_t* p, uint32_t frames, uint32_t fade)
         const uint8_t* src = p + size_t(done) * frame_bytes_;
         const uint8_t* out = src;
         gain_.aim(gain_index_);
+        gain_.duck(duck_ && !copy_);
         gain_.offsets(bal_left_, bal_right_);
         if (fade || !gain_.unity() || !enc_copies(cfg_.enc)) {
             memcpy(work_.data(), src, size_t(m) * frame_bytes_);
@@ -709,6 +711,10 @@ int AAudioSink::write(const void* data, uint32_t frames)
     uint32_t took = ok ? frames : used > back && stalled() ? used - back : 0;
     handed_ += took;
     measure();
+    if (stream_) {
+        int64_t queued = std::max<int64_t>(0, stream_->written() - stream_->read());
+        ahead_ms_ = uint32_t(frames_ns(queued, cfg_.rate) * 1000 / kSecNs);
+    }
     if (ok)
         return int(frames);
     return took ? int(took) : -1;
@@ -795,6 +801,7 @@ void AAudioSink::drain()
     if (started_ && !stalled())
         control(&OutStream::stop);
     drained_ = true;
+    ahead_ms_ = 0;
 }
 
 void AAudioSink::publish()
@@ -819,6 +826,7 @@ void AAudioSink::shut()
     open_ = false;
     live_ = false;
     started_ = false;
+    ahead_ms_ = 0;
 }
 
 void AAudioSink::halt()

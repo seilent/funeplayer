@@ -2023,8 +2023,14 @@ void Core::tick(int64_t now)
     if (no_output_ && eng_.first_word() != out_first_)
         no_output_ = false;
     int duck = duck_want_.exchange(-1);
-    if (duck >= 0 && ducked_ != (duck == 1))
+    if (duck >= 0 && ducked_ != (duck == 1)) {
         ducked_ = duck == 1;
+        primary_.set_duck(ducked_);
+        usb_.set_duck(ducked_);
+        w::Output o = shown();
+        fd::log_info("funeplayer: duck %s, %s, %u ms queued\n", ducked_ ? "on" : "off", output_word(o),
+                     o == w::Output::Usb ? usb_.ahead_ms() : primary_.ahead_ms());
+    }
     if (shelf_.poll_scan()) {
         w::Event e;
         e.tag = w::Event::Scanned;

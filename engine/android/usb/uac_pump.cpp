@@ -146,7 +146,7 @@ void UsbRing::open(fa::OutFormat f, uint32_t channels, uint32_t rate, uint32_t c
     mark_ = kMarkEven;
     buf_.assign(size_t(cap_) * frame_, 0);
     idle_.assign(channels_, 0);
-    gain_.setup(rate, index);
+    gain_.setup(rate, index, duck_);
 }
 
 uint32_t UsbRing::room()
@@ -209,6 +209,13 @@ void UsbRing::aim(int index)
 {
     std::lock_guard<std::mutex> l(mu_);
     gain_.aim(index);
+}
+
+void UsbRing::duck(bool on)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    duck_ = on;
+    gain_.duck(on);
 }
 
 void UsbRing::offsets(int left, int right)

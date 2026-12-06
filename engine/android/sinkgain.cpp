@@ -74,14 +74,22 @@ bool Glide::tick()
     return true;
 }
 
-void Gain::setup(uint32_t rate, int index)
+void Gain::setup(uint32_t rate, int index, bool duck)
 {
     glide_.reset(index);
     from_ = glide_.at();
     tick_ = std::max<uint32_t>(1, uint32_t(uint64_t(rate) * kSinkTickMs / 1000));
     ramp_ = std::max<uint32_t>(1, uint32_t(uint64_t(rate) * kSinkRampMs / 1000));
+    duck_len_ = std::max<uint32_t>(1, uint32_t(uint64_t(rate) * kDuckMs / 1000));
+    duck_ = duck;
     tick_at_ = 0;
+    restart();
+}
+
+void Gain::restart()
+{
     ramp_at_ = 0;
+    duck_at_ = duck_ ? duck_len_ : 0;
 }
 
 void Gain::aim(int index)
@@ -105,7 +113,17 @@ void Gain::offsets(int left, int right)
 bool Gain::unity() const
 {
     return ramp_at_ >= ramp_ && from_ == kUnityIndex && glide_.at() == kUnityIndex && glide_.settled() &&
-           side_[0] == kUnityQ29 && side_[1] == kUnityQ29;
+           side_[0] == kUnityQ29 && side_[1] == kUnityQ29 && !duck_ && !duck_at_;
+}
+
+int64_t Gain::duck_gain() const
+{
+    if (duck_at_ == duck_len_)
+        return kDuckQ29;
+    int64_t t = (int64_t(duck_at_) << 29) / duck_len_;
+    int64_t t2 = t * t >> 29;
+    int64_t t3 = t2 * t >> 29;
+    return kUnityQ29 - ((kUnityQ29 - kDuckQ29) * (3 * t2 - 2 * t3) >> 29);
 }
 
 int64_t Gain::frame_gain()
@@ -124,6 +142,12 @@ int64_t Gain::frame_gain()
     }
     if (ramp_at_ < ramp_)
         g = g * int64_t(ramp_at_++) / int64_t(ramp_);
+    if (duck_at_)
+        g = scaled(g, duck_gain());
+    if (duck_ && duck_at_ < duck_len_)
+        duck_at_++;
+    else if (!duck_ && duck_at_)
+        duck_at_--;
     return g;
 }
 

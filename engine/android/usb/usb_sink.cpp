@@ -154,9 +154,20 @@ void UsbSink::set_balance(int half_db)
     ring_.offsets(left, right);
 }
 
+void UsbSink::set_duck(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(lmu_);
+        duck_ = on;
+    }
+    ring_.duck(on);
+}
+
 int UsbSink::unit_index() const
 {
     int floor = unit_.present ? std::max(0, uac::index_of(unit_.min)) : 0;
+    if (duck_ && unit_dop_ && level_ > 0)
+        return std::max(level_ - kDuckIndex, std::max(1, floor));
     return std::max(level_, floor);
 }
 
@@ -226,6 +237,7 @@ bool UsbSink::fail(const char* why, const DacSlot::Use& use, bool alt_set)
     error_ = why;
     refused_ = track_word(why);
     if (alt_set && hold_.load() && hold_.load()->io_ok.load() && strcmp(why, kNoDac) != 0) {
+        restore_unit();
         hold_.load()->io->set_alt(plan_.iface, 0);
         if (plan_.feedback == UacFeedback::Implicit)
             hold_.load()->io->set_alt(plan_.feedback_iface, 0);
@@ -358,6 +370,18 @@ void UsbSink::unit_send(DacHold& h, int index)
         mute_send(h, false);
     sent_index_ = index;
     sent_bal_ = bal_;
+}
+
+void UsbSink::restore_unit()
+{
+    std::lock_guard<std::mutex> l(lmu_);
+    bool dop = unit_dop_;
+    unit_dop_ = false;
+    int idx = unit_index();
+    if (sent_index_ < 0 || sent_index_ == idx || !(unit_live_ || dop))
+        return;
+    uglide_.reset(idx);
+    unit_send(*hold_.load(), idx);
 }
 
 bool UsbSink::set_unit(DacHold& h)
@@ -979,6 +1003,11 @@ bool UsbSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkRe
     }
     DacHold& h = *e.use.hold;
     hold_ = &h;
+    {
+        std::lock_guard<std::mutex> l(lmu_);
+        sent_index_ = -1;
+        unit_dop_ = false;
+    }
     gen_ = e.use.gen;
     stream_++;
     errno = 0;
@@ -1018,6 +1047,10 @@ bool UsbSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkRe
         if (tries >= kRefineTries)
             return fail("rate refined away", e.use, alt_set);
         rates.erase(std::remove(rates.begin(), rates.end(), plan_.rate), rates.end());
+    }
+    {
+        std::lock_guard<std::mutex> l(lmu_);
+        unit_dop_ = dop;
     }
     if (!set_unit(h))
         return fail(kNoDac, e.use, alt_set);
@@ -1234,10 +1267,13 @@ int UsbSink::write(const void* data, uint32_t frames)
     bool ok = stage_.active() ? stage_.run(p, frames, fmt_, put, this, &used) : push(p, frames);
     uint32_t back = stage_.active() ? uint32_t(uint64_t(left_) * num_ / den_) : left_;
     uint32_t took = ok ? frames : used > back && lost_.load() ? used - back : 0;
+    int64_t flying = 0;
     {
         std::lock_guard<std::mutex> l(pmu_);
         handed_ += took;
+        flying = std::max<int64_t>(0, sent_wire_ - completed_);
     }
+    ahead_ms_ = plan_.rate ? uint32_t((ring_.level() + flying) * 1000 / plan_.rate) : 0;
     if (ok)
         return int(frames);
     return took ? int(took) : -1;
@@ -1358,6 +1394,7 @@ void UsbSink::drain()
     }
     quiet(kSlackMs);
     if (!lost_.load() && hold_.load()->io_ok.load()) {
+        restore_unit();
         hold_.load()->io->set_alt(plan_.iface, 0);
         if (plan_.feedback == UacFeedback::Implicit)
             hold_.load()->io->set_alt(plan_.feedback_iface, 0);
@@ -1366,6 +1403,7 @@ void UsbSink::drain()
     restore_nice();
     draining_ = false;
     drained_ = true;
+    ahead_ms_ = 0;
 }
 
 void UsbSink::close()
@@ -1379,6 +1417,7 @@ void UsbSink::close()
             if (!lost_.load() && !abort_.load())
                 fade_window(*hold_.load());
             if (!lost_.load() && hold_.load()->io_ok.load()) {
+                restore_unit();
                 hold_.load()->io->set_alt(plan_.iface, 0);
                 if (plan_.feedback == UacFeedback::Implicit)
                     hold_.load()->io->set_alt(plan_.feedback_iface, 0);
@@ -1403,6 +1442,7 @@ void UsbSink::close()
     mode_ = Mode::Off;
     open_ = false;
     hold_ = nullptr;
+    ahead_ms_ = 0;
     stage_.reset();
     stage_.off();
     shown_resampled_ = false;

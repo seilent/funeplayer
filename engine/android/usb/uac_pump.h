@@ -135,6 +135,7 @@ public:
     void flush();
     void skip(uint64_t frames);
     void aim(int index);
+    void duck(bool on);
     void offsets(int left, int right);
     uint32_t wire_bytes() const { return channels_ * enc_bytes(enc_); }
 
@@ -147,7 +148,7 @@ private:
     fa::OutFormat format_ = fa::OutFormat::S16;
     Enc enc_ = Enc::I16;
     uint32_t channels_ = 2, frame_ = 4, cap_ = 0, head_ = 0, count_ = 0;
-    bool dop_ = false;
+    bool dop_ = false, duck_ = false;
     uint8_t mark_ = 0x05;
     std::vector<uint8_t> buf_;
     std::vector<int32_t> idle_;
