@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.SystemClock
@@ -31,6 +32,8 @@ private const val WARNED = "dop warned "
 private const val DENIED = "denied "
 private const val ASK_MS = 60_000L
 private const val STREAMING = 2
+private const val FEEDBACK = 1
+private const val IMPLICIT = 2
 
 data class DacInfo(val name: String, val vendor: Int, val product: Int, val productName: String?, val records: Boolean, val permission: Boolean) {
     val id: String get() = "%04x:%04x".format(vendor, product)
@@ -57,6 +60,14 @@ private fun streams(d: UsbDevice, dir: Int): Boolean = (0 until d.interfaceCount
         (0 until i.endpointCount).map { i.getEndpoint(it) }.any { it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC && it.direction == dir }
 }
 
+private fun usage(e: UsbEndpoint): Int = e.attributes shr 4 and 3
+
+private fun captures(d: UsbDevice): Boolean = (0 until d.interfaceCount).map { d.getInterface(it) }.any { i ->
+    val iso = (0 until i.endpointCount).map { i.getEndpoint(it) }.filter { it.type == UsbConstants.USB_ENDPOINT_XFER_ISOC }
+    val data = iso.firstOrNull { it.direction == UsbConstants.USB_DIR_OUT && usage(it) != FEEDBACK && usage(it) != IMPLICIT } ?: iso.firstOrNull { usage(it) != FEEDBACK }
+    i.interfaceClass == UsbConstants.USB_CLASS_AUDIO && i.interfaceSubclass == STREAMING && data?.direction == UsbConstants.USB_DIR_IN
+}
+
 fun deviceOf(intent: Intent): UsbDevice? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
@@ -71,7 +82,7 @@ class AndroidUsbAsker(private val context: Context) : UsbAsker {
     private fun devices(): List<UsbDevice> = manager?.deviceList?.values.orEmpty().filter { streams(it, UsbConstants.USB_DIR_OUT) }
 
     override fun dacs(): List<DacInfo> = devices().map { d ->
-        DacInfo(d.deviceName, d.vendorId, d.productId, d.productName, streams(d, UsbConstants.USB_DIR_IN), manager?.hasPermission(d) == true)
+        DacInfo(d.deviceName, d.vendorId, d.productId, d.productName, captures(d), manager?.hasPermission(d) == true)
     }
 
     override fun usb(name: String) {
