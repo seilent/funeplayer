@@ -2,12 +2,11 @@ package net.seilent.funeplayer.engine
 
 import net.seilent.funekit.artist.Lrclib
 import net.seilent.funekit.artist.LyricSources
-import net.seilent.funekit.artist.LyricStore
 
 interface SecondLyrics {
     val version: Int
 
-    fun get(q: Lrclib.Query, store: LyricStore): Lrclib.Found?
+    fun get(q: Lrclib.Query): Lrclib.Found?
 
     fun sweep(): Boolean
 

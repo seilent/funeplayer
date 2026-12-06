@@ -7,7 +7,6 @@ import net.seilent.funekit.artist.J
 import net.seilent.funekit.artist.Lrclib
 import net.seilent.funekit.artist.LyricNames
 import net.seilent.funekit.artist.LyricSources
-import net.seilent.funekit.artist.LyricStore
 import net.seilent.funekit.artist.LyricsFileException
 import net.seilent.funekit.artist.Names
 import net.seilent.funekit.artist.RateLimiter
@@ -96,43 +95,43 @@ class NetEase(
     private val api = Api(http, agent, RateLimiter(INTERVAL_MS, mono), sleep, tries = TRIES, jitter = { random.nextDouble() * JITTER })
 
     @Synchronized
-    fun get(q: Lrclib.Query, store: LyricStore = files): Lrclib.Found? {
+    fun get(q: Lrclib.Query): Lrclib.Found? {
         if (!enabled()) return null
         val d = q.durationMs ?: return null
         val hit = "${q.key}.ne.lrc"
         val txt = "${q.key}.ne.txt"
         val miss = "${q.key}.ne.miss"
-        store.read(hit)?.let { h ->
+        files.read(hit)?.let { h ->
             val t = cached(h)
-            if (t != null && !rejected(store, q.key, t)) return Lrclib.Found(t, true, LyricSources.NETEASE)
-            store.delete(hit)
+            if (t != null && !rejected(q.key, t)) return Lrclib.Found(t, true, LyricSources.NETEASE)
+            files.delete(hit)
         }
-        store.read(miss)?.let { m ->
+        files.read(miss)?.let { m ->
             val lines = m.lines()
             if (lines.getOrNull(1) == RULE && lines.getOrNull(2) == NAMES && clock() - (lines[0].trim().toLongOrNull() ?: 0) in 0 until Lrclib.MISS_MS) {
-                val t = store.read(txt) ?: return null
+                val t = files.read(txt) ?: return null
                 val plain = cached(t)
-                if (plain != null && !rejected(store, q.key, plain)) return Lrclib.Found(plain, false, LyricSources.NETEASE)
+                if (plain != null && !rejected(q.key, plain)) return Lrclib.Found(plain, false, LyricSources.NETEASE)
                 if (plain != null) {
-                    store.delete(txt)
-                    store.delete(miss)
+                    files.delete(txt)
+                    files.delete(miss)
                 }
             }
         }
         val found = lookup(q, d)
         when {
             found == null -> {
-                store.delete(txt)
-                store.save(miss, "${clock()}\n$RULE\n$NAMES")
+                files.delete(txt)
+                files.save(miss, "${clock()}\n$RULE\n$NAMES")
             }
             found.synced -> {
-                store.save(hit, "$RULE\n${found.text}")
-                store.delete(txt)
-                store.delete(miss)
+                files.save(hit, "$RULE\n${found.text}")
+                files.delete(txt)
+                files.delete(miss)
             }
             else -> {
-                store.save(txt, "$RULE\n${found.text}")
-                store.save(miss, "${clock()}\n$RULE\n$NAMES")
+                files.save(txt, "$RULE\n${found.text}")
+                files.save(miss, "${clock()}\n$RULE\n$NAMES")
             }
         }
         return found
@@ -140,9 +139,9 @@ class NetEase(
 
     private fun cached(text: String): String? = if (text.startsWith("$RULE\n")) text.substring(RULE.length + 1) else null
 
-    private fun rejected(store: LyricStore, key: String, text: String): Boolean {
+    private fun rejected(key: String, text: String): Boolean {
         val v = NeMix.check(text) as? NeMix.Verdict.Reject ?: return false
-        store.save("$key.ne.bad", "${clock()}\n${v.reason}")
+        files.save("$key.ne.bad", "${clock()}\n${v.reason}")
         log("nemix bad $key ${v.reason}")
         return true
     }
@@ -158,7 +157,7 @@ class NetEase(
                 val nl = text.indexOf('\n')
                 if (nl < 0 || !ruled(text.substring(0, nl))) continue
                 val key = name.substring(0, name.length - ".ne.lrc".length)
-                if (!rejected(files, key, text.substring(nl + 1))) continue
+                if (!rejected(key, text.substring(nl + 1))) continue
                 files.delete(name)
                 if (name.endsWith(".ne.txt")) files.delete("$key.ne.miss")
                 bad++

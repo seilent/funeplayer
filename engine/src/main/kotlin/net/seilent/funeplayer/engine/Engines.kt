@@ -13,7 +13,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import net.seilent.funekit.artist.AppPair
 import net.seilent.funekit.artist.ArtExtension
 import net.seilent.funekit.artist.Clock
-import net.seilent.funekit.artist.FileStore
 import net.seilent.funekit.artist.Http
 import net.seilent.funekit.artist.Lrclib
 import net.seilent.funekit.artist.LyricSources
@@ -99,7 +98,6 @@ object Engines {
         }
         val netease = offer?.invoke(dir, http, PlayerHost.agent(version).userAgent, { choice?.now?.netease == true }, log)
         val sources = { choice?.now ?: LyricSources() }
-        val files = FileStore(dir)
         val lyricsExec = stopping("fp-lyrics")
         if (netease != null && prefs.getInt(NEMIX, 0) < netease.version) {
             lyricsExec.execute { if (netease.sweep()) prefs.edit().putInt(NEMIX, netease.version).apply() }
@@ -120,7 +118,7 @@ object Engines {
         val f = Features(
             jni, jni::plays, scrobbles, { Scrobbles.stored(scrobblePrefs, pair) }, jni::lyricPut, jni::lyricDel, { prefs.getBoolean(FETCH, FETCH_DEFAULT) },
             { prefs.edit().putBoolean(FETCH, it).commit() },
-            { PlayerLyrics.ask(it, sources(), { q -> lrclib.get(q) }, netease?.let { n -> { q: Lrclib.Query -> n.get(q, files) } }, breakers::open, breakers::result, log) },
+            { PlayerLyrics.ask(it, sources(), { q -> lrclib.get(q) }, netease?.let { n -> { q: Lrclib.Query -> n.get(q) } }, breakers::open, breakers::result, log) },
             breakers,
             stopping("fp-scrobble"), lyricsExec, { SystemClock.uptimeMillis() }, { System.currentTimeMillis() }, log, jni,
             { photoPrefs.getBoolean(ARTIST_PHOTO, true) }, { photoPrefs.edit().putBoolean(ARTIST_PHOTO, it).apply() }, photos, choice, netease, gates.now,

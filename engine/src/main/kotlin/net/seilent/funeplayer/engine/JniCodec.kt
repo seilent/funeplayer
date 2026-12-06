@@ -1067,7 +1067,6 @@ object JniCodec {
                 int(9)
                 flag(i.fetch)
                 long(i.revision)
-                long(i.online)
                 int(i.sources.size)
                 for ((id, on) in i.sources) {
                     text(id)
@@ -1148,7 +1147,7 @@ object JniCodec {
         5 -> Item.PlaylistsRevision(long())
         6 -> Item.SoundState(sound())
         8 -> Item.ScrobbleState(ScrobbleView(flag(), text(), flag(), text(), int(), text(), text(), flag(), flag()))
-        9 -> Item.LyricsState(flag(), long(), long(), List(int()) { text() to flag() })
+        9 -> Item.LyricsState(flag(), long(), List(int()) { text() to flag() })
         10 -> Item.DacState(flag(), nullable { flag() }, nullableText())
         11 -> Item.OutputsState(outputs())
         12 -> eqView().let { Item.EqState(it, eqView(it.presets)) }

@@ -1058,7 +1058,6 @@ fun Parcel.writeItem(i: Item) {
             writeInt(9)
             writeFlag(i.fetch)
             writeLong(i.revision)
-            writeLong(i.online)
             writeInt(i.sources.size)
             for ((id, on) in i.sources) {
                 writeString(id)
@@ -1154,7 +1153,7 @@ fun Parcel.readItem(): Item = when (val tag = readInt()) {
     5 -> Item.PlaylistsRevision(readLong())
     6 -> Item.SoundState(readSound())
     8 -> Item.ScrobbleState(readScrobble())
-    9 -> Item.LyricsState(readFlag(), readLong(), readLong(), List(readInt()) { text() to readFlag() })
+    9 -> Item.LyricsState(readFlag(), readLong(), List(readInt()) { text() to readFlag() })
     10 -> Item.DacState(readFlag(), readNullable { readFlag() }, readString())
     11 -> Item.OutputsState(readOutputs())
     12 -> readEqView().let { Item.EqState(it, readEqView(it.presets)) }

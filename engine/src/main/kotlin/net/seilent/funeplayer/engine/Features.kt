@@ -91,7 +91,6 @@ class Features(
     private var photoOn = photoAtStart()
 
     private val photoRev = AtomicLong()
-    private val onlineCount = AtomicLong()
     private val lane = Semaphore(1)
 
     init {
@@ -377,7 +376,6 @@ class Features(
             changed()
         }
         breakers.network()
-        onlineCount.incrementAndGet()
         lyrics.retry()
         photos?.retry()
     }
@@ -485,7 +483,7 @@ class Features(
     }
 
     private fun lyricsItem() =
-        Item.LyricsState(lyrics.fetch, lyrics.revision, onlineCount.get(), choice?.now?.let { s -> s.order.map { it to s.on(it) } }.orEmpty())
+        Item.LyricsState(lyrics.fetch, lyrics.revision, choice?.now?.let { s -> s.order.map { it to s.on(it) } }.orEmpty())
 
     private fun drain() {
         if (now() < retryAt) return later(retryAt - now())
