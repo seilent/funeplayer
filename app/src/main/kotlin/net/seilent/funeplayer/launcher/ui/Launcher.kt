@@ -1342,7 +1342,7 @@ internal fun LauncherPages(
             pan = if (npOn) {
                 musicHost.npPan
             } else {
-                pivotTop?.let { (m, c) -> pivotPan(m, c, { page.ppu }, now) { stack.phase == Phase.Rest && stack.overlay == null && a.gesture.edge == Gesture.Edge.None } }
+                pivotTop?.let { (m, c) -> pivotPan(m, c, now) { stack.phase == Phase.Rest && stack.overlay == null && a.gesture.edge == Gesture.Edge.None } }
             },
             onSwipe = { s, e ->
                 if ((e == Gesture.Edge.Left && s == Swipe.Right) || (e == Gesture.Edge.Right && s == Swipe.Left)) {
