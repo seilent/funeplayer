@@ -1301,6 +1301,11 @@ void Core::drain_cmds()
     for (Cmd& c : cmds) {
         w::Reply r;
         bool owed = false;
+        w::Call::Tag t = c.call.tag;
+        if (t == w::Call::Play || t == w::Call::PlayListing || t == w::Call::PlayAt || t == w::Call::Resume ||
+            t == w::Call::Toggle || t == w::Call::Stop || t == w::Call::Next || t == w::Call::Prev ||
+            t == w::Call::Seek || (t == w::Call::Pause && session_.status() == fa::Session::Status::Playing))
+            replug_.playing = false;
         try {
             if (leaving_ && deferred(c.call))
                 r = w::Reply::done();
@@ -2910,10 +2915,13 @@ w::Reply Core::remove(int32_t index, int64_t revision)
     if (index < 0 || uint32_t(index) >= q_.count())
         return w::Reply::done();
     uint32_t row = q_.row_at(uint32_t(index));
+    bool cur = uint32_t(index) == q_.current_slot();
     if (!q_.remove_slot(uint32_t(index)))
         return w::Reply::done();
     if (row < row_ids_.size())
         row_ids_.erase(row_ids_.begin() + long(row));
+    if (cur)
+        replug_.playing = false;
     moved_ = true;
     fed(requeue_feeds(), [&]() { session_.requeue(); });
     seq_++;
@@ -2993,6 +3001,8 @@ w::Reply Core::update(const w::Sound& s)
     sound_ = s;
     if (s.output == report || (echo_.on && s.output == echo_.v))
         sound_.output = was.output;
+    if (sound_.output != was.output)
+        replug_.playing = false;
     sound_.volume = {};
     sound_.volume_pct = {};
     sound_.volume_step_pct = {};
@@ -3510,9 +3520,12 @@ w::Reply Core::delete_tracks(const w::Call& c, int64_t id, bool& owed)
         uint32_t row = q_.row_at(i);
         const std::string& at = q_.path(row);
         bool gone = std::any_of(b.paths.begin(), b.paths.end(), [&](const DelPath& p) { return p.path == at; });
+        bool cur = i == q_.current_slot();
         if (gone && q_.remove_slot(i)) {
             if (row < row_ids_.size())
                 row_ids_.erase(row_ids_.begin() + long(row));
+            if (cur)
+                replug_.playing = false;
             hit = true;
         }
     }
