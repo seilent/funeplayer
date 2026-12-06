@@ -1041,6 +1041,7 @@ internal fun LauncherPages(
                 musicHost.dropped(top, at)
                 thumbAtSwap(top, at, drawerNow?.drawer, poke)
             },
+            landed = movePaint::landed,
             isNp = musicHost::isNp,
             gate = inputGate,
             albumOf = musicHost::albumOf,
@@ -1064,7 +1065,6 @@ internal fun LauncherPages(
         onSettingsChromes(musicHost.settingsChromes)
         musicHost.applied()
     }
-    LaunchedEffect(stack.turn) { if (stack.turn == null) movePaint.landed() }
     LaunchedEffect(musicSource, musicHost) {
         val roots = musicSource?.library?.roots ?: return@LaunchedEffect
         var was = roots.value
