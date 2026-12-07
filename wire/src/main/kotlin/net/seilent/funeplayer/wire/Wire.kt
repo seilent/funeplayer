@@ -3,7 +3,6 @@ package net.seilent.funeplayer.wire
 import android.net.Uri
 import android.os.Parcel
 import net.seilent.funekit.api.ArtRef
-import net.seilent.funekit.api.Listing
 
 object Wire {
     const val SERVICE = "net.seilent.funeplayer.engine.FuneService"
@@ -121,9 +120,3 @@ object Wire {
 data class PhotoAsk(val id: String, val crc: Long, val w: Int, val h: Int)
 
 data class PickAsk(val tile: Boolean, val id: Long, val n: Int)
-
-val Listing.live: Boolean
-    get() = when (this) {
-        Listing.Queue, Listing.Pins, Listing.History, Listing.Favorites, Listing.Playlists, is Listing.PlaylistTracks -> true
-        else -> false
-    }

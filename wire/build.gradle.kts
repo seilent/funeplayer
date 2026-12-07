@@ -21,5 +21,6 @@ android {
 }
 
 dependencies {
+    api(project(":codec"))
     api("net.seilent.funekit:api")
 }

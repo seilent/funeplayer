@@ -23,5 +23,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "funeplayer"
+include(":codec")
 include(":state", ":ui", ":artist", ":wire", ":engine", ":client", ":app", ":baselineprofile", ":netease", ":youtube")
 includeBuild("kit")
