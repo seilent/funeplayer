@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
+import net.seilent.funekit.core.ArtBound
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -87,18 +88,17 @@ object ArtScale {
         companion object {
             fun of(w: Int, h: Int, mime: String?, interlaced: Boolean, progressive: Boolean, length: Long, side: Int, shorter: Boolean): ArtRead {
                 val m = measure(w, h, shorter)
-                var today = 1
-                while (m / (today shl 1) >= side) today = today shl 1
-                val detail = if (mime == JPEG) minOf(today, DCT_MAX) else 1
-                if (decoded(w, h, detail) <= SMALL) return ArtRead(detail, 1)
+                val today = ArtBound.sample(m, side)
+                val detail = if (mime == ArtBound.JPEG) minOf(today, DCT_MAX) else 1
+                if (ArtBound.pixels(w, h, detail) <= SMALL) return ArtRead(detail, 1)
                 val copy = span(w, side, m).toLong() * span(h, side, m)
-                val open = length * if (mime == JPEG) JPEG_OPEN else STREAM_OPEN
-                fun one(s: Int) = (decoded(w, h, s) + copy) * PIXEL + W_OVER + (if (interlaced) ADAM7 * w * h else 0.0) +
+                val open = length * if (mime == ArtBound.JPEG) JPEG_OPEN else STREAM_OPEN
+                fun one(s: Int) = (ArtBound.pixels(w, h, s) + copy) * PIXEL + W_OVER + (if (interlaced) ADAM7 * w * h else 0.0) +
                     if (progressive) PROGRESSIVE_W * w * h else 0.0
                 fun least(s: Int): Pair<ArtRead, Double> {
                     val single = ArtRead(s, 1) to one(s)
-                    val n = minOf(MAX_BANDS.toLong(), (decoded(w, h, s) + copy - 1) / copy).toInt()
-                    if (n < 2 || mime !in REGIONS) return single
+                    val n = minOf(MAX_BANDS.toLong(), (ArtBound.pixels(w, h, s) + copy - 1) / copy).toInt()
+                    if (n < 2 || mime !in ArtBound.REGIONS) return single
                     val band = (w / s).toDouble() * ((h / s + n - 1) / n) * PIXEL * if (interlaced) 2 else 1
                     val banded = band + copy * PIXEL + B_OVER + open + if (progressive) PROGRESSIVE_B * w * h else 0.0
                     return if (banded < single.second) ArtRead(s, n) to banded else single
@@ -221,6 +221,7 @@ object ArtScale {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (ArtBound.refused(bounds.outWidth, bounds.outHeight, bounds.outMimeType, bytes)) return null
         val box = minOf(side, measure(bounds.outWidth, bounds.outHeight, shorter))
         val read = pick(bounds, bytes.size.toLong(), box, shorter) { if (it < bytes.size) bytes[it.toInt()].toInt() and BYTE else -1 }
         val out = boxed(read, bounds.outWidth, bounds.outHeight, box, shorter, { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }) {
@@ -249,14 +250,11 @@ object ArtScale {
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         decode(bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use NONE
-        if (minOf(bounds.outWidth, bounds.outHeight) <= side) return@use null
-        val one = ByteBuffer.allocate(1)
-        val read = pick(bounds, end - offset, side, true) {
-            one.clear()
-            if (offset + it < end && channel.read(one, offset + it) == 1) one.get(0).toInt() and BYTE else -1
-        }
-        val out = boxed(read, bounds.outWidth, bounds.outHeight, side, true, decode) {
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0) return@use NONE
+        if (minOf(w, h) <= side) return@use null
+        val frames = {
             val r = Region({ b, at -> channel.read(b, at) }, offset, end)
             val f = regions(BufferedInputStream(r, BUFFER))
             r.error?.let {
@@ -264,7 +262,18 @@ object ArtScale {
                 throw it
             }
             f
-        } ?: return@use NONE
+        }
+        val one = ByteBuffer.allocate(1)
+        val at: (Long) -> Int = {
+            one.clear()
+            if (offset + it < end && channel.read(one, offset + it) == 1) one.get(0).toInt() and BYTE else -1
+        }
+        if (ArtBound.long(w, h)) {
+            if (ArtBound.refused(w, h, bounds.outMimeType, at) || end - offset > PICTURE_CAP) return@use NONE
+            return@use encoded(centre(w, h, side, frames) ?: return@use NONE)
+        }
+        val read = pick(bounds, end - offset, side, true, at)
+        val out = boxed(read, w, h, side, true, decode, frames) ?: return@use NONE
         encoded(out)
     }
 
@@ -356,29 +365,7 @@ object ArtScale {
 
     private fun pick(bounds: BitmapFactory.Options, length: Long, side: Int, shorter: Boolean, at: (Long) -> Int): ArtRead {
         val mime = bounds.outMimeType
-        val interlaced = mime == PNG && at(INTERLACE_AT) > 0
-        return ArtRead.of(bounds.outWidth, bounds.outHeight, mime, interlaced, mime == JPEG && progressive(at), length, side, shorter)
-    }
-
-    private fun progressive(at: (Long) -> Int): Boolean {
-        if (at(0) != BYTE || at(1) != 0xd8) return false
-        var i = 2L
-        while (at(i) == BYTE) {
-            val m = at(i + 1)
-            when {
-                m == BYTE -> i++
-                m == 0x01 || m in 0xd0..0xd7 -> i += 2
-                m < 0 || m == 0xd9 || m == 0xda -> return false
-                m in 0xc0..0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc -> return m == 0xc2 || m == 0xca
-                else -> {
-                    val hi = at(i + 2)
-                    val lo = at(i + 3)
-                    if (hi < 0 || lo < 0 || (hi shl 8 or lo) < 2) return false
-                    i += 2 + (hi shl 8 or lo)
-                }
-            }
-        }
-        return false
+        return ArtRead.of(bounds.outWidth, bounds.outHeight, mime, ArtBound.interlaced(mime, at), ArtBound.progressive(mime, at), length, side, shorter)
     }
 
     private fun boxed(read: ArtRead, w: Int, h: Int, side: Int, shorter: Boolean, decode: (BitmapFactory.Options) -> Bitmap?, frames: () -> Frames): Bitmap? {
@@ -425,9 +412,35 @@ object ArtScale {
         }
     }
 
-    private fun measure(w: Int, h: Int, shorter: Boolean): Int = if (shorter) minOf(w, h) else maxOf(w, h)
+    private fun centre(w: Int, h: Int, side: Int, frames: () -> Frames): Bitmap? {
+        val c = minOf(w, h)
+        val x0 = (w - c) / 2
+        val y0 = (h - c) / 2
+        var box: ArtBox? = null
+        try {
+            val f = frames()
+            try {
+                val part = f.region(Rect(x0, y0, x0 + c, y0 + c), ArtBound.sample(c, side)) ?: return null
+                try {
+                    if (minOf(part.width, part.height) < side) return null
+                    val b = ArtBox(part.width, part.height, side, side, part.hasAlpha())
+                    box = b
+                    b.rows(part, 0)
+                } finally {
+                    part.recycle()
+                }
+            } finally {
+                f.recycle()
+            }
+            val out = box.finish()
+            box = null
+            return out
+        } finally {
+            box?.copy?.recycle()
+        }
+    }
 
-    private fun decoded(w: Int, h: Int, s: Int): Long = ((w + s - 1) / s).toLong() * ((h + s - 1) / s)
+    private fun measure(w: Int, h: Int, shorter: Boolean): Int = if (shorter) minOf(w, h) else maxOf(w, h)
 
     private fun span(d: Int, side: Int, m: Int): Int = ((d.toLong() * side + m / 2) / m).toInt().coerceAtLeast(1)
 
@@ -438,10 +451,6 @@ object ArtScale {
     private const val THIRD = 3.0
     private const val BUFFER = 64 shl 10
     private const val BYTE = 0xff
-    private const val JPEG = "image/jpeg"
-    private const val PNG = "image/png"
-    private const val WEBP = "image/webp"
-    private const val INTERLACE_AT = 28L
     private const val DCT_MAX = 8
     private const val SMALL = 1L shl 20
     private const val MAX_BANDS = 4
@@ -456,6 +465,6 @@ object ArtScale {
     private const val STREAM_OPEN = 3.0
     private const val CHUNK = 16
     private const val CHANNELS = 4
-    private val REGIONS = setOf(JPEG, PNG, WEBP)
+    private const val PICTURE_CAP = 16L shl 20
     private val NONE = ByteArray(0)
 }
