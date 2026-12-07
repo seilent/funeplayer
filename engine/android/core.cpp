@@ -1082,6 +1082,11 @@ void Core::stop()
     slot_.shutdown();
     shelf_.stop();
     persist_.stop();
+    {
+        std::lock_guard<std::mutex> l(cmd_mu_);
+        flush_done_ = flush_posted_;
+    }
+    flush_cv_.notify_all();
     out_.close();
     if (wake_fd_ >= 0)
         ::close(wake_fd_);
@@ -1225,6 +1230,18 @@ bool Core::offers_taken(int64_t wait_ms)
                                [this]() { return offers_applied_ == offers_posted_; });
 }
 
+bool Core::flush(int64_t wait_ms)
+{
+    uint64_t seq;
+    {
+        std::lock_guard<std::mutex> l(cmd_mu_);
+        seq = ++flush_posted_;
+    }
+    wake();
+    std::unique_lock<std::mutex> l(cmd_mu_);
+    return flush_cv_.wait_for(l, std::chrono::milliseconds(wait_ms), [this, seq]() { return flush_done_ >= seq; });
+}
+
 std::string Core::usb_word() const
 {
     std::lock_guard<std::mutex> l(st_mu_);
@@ -1309,6 +1326,7 @@ void Core::ctl_main()
         drain_dels();
         drain_events();
         tick(now_ms());
+        drain_flush();
         unshow();
         sync();
     }
@@ -1383,6 +1401,29 @@ void Core::drain_offers()
         offers_applied_ = seq;
     }
     offers_cv_.notify_all();
+}
+
+void Core::drain_flush()
+{
+    uint64_t seq;
+    {
+        std::lock_guard<std::mutex> l(cmd_mu_);
+        if (flush_taken_ == flush_posted_)
+            return;
+        seq = flush_posted_;
+    }
+    flush_taken_ = seq;
+    save_queue();
+    save_state();
+    save_play();
+    eq_.flush();
+    persist_.call([this, seq]() {
+        {
+            std::lock_guard<std::mutex> l(cmd_mu_);
+            flush_done_ = seq;
+        }
+        flush_cv_.notify_all();
+    });
 }
 
 void Core::drain_facts()

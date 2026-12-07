@@ -128,6 +128,7 @@ public:
     bool take_reply(EqReply& out);
     int64_t due() const;
     bool tick(int64_t now);
+    void flush();
     void stop();
 
 private:

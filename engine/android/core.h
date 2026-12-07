@@ -291,6 +291,7 @@ public:
     bool release_dac(int64_t wait_ms);
     void offers(uint8_t outputs);
     bool offers_taken(int64_t wait_ms);
+    bool flush(int64_t wait_ms);
     std::string usb_word() const;
     uint32_t failed_opens() const { return gate_.failed(); }
     uint32_t sound_saves() const { return sound_saves_.load(); }
@@ -346,6 +347,7 @@ private:
     void drain_vols();
     void drain_dacs();
     void drain_offers();
+    void drain_flush();
     void drain_facts();
     void on_fact(const Fact& f);
     void fact(Fact f);
@@ -503,6 +505,8 @@ private:
     uint8_t offers_next_ = kOffersAll;
     uint64_t offers_posted_ = 0, offers_applied_ = 0;
     std::condition_variable offers_cv_;
+    uint64_t flush_posted_ = 0, flush_done_ = 0;
+    std::condition_variable flush_cv_;
 
     mutable std::mutex st_mu_;
     w::State shown_;
@@ -541,6 +545,7 @@ private:
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;
     int64_t last_save_ = 0;
+    uint64_t flush_taken_ = 0;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     uint32_t xruns_ = 0;
     std::atomic<int> duck_want_{-1};

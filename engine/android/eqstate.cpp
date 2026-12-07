@@ -973,6 +973,12 @@ bool EqStore::tick(int64_t now)
     return true;
 }
 
+void EqStore::flush()
+{
+    if (dirty_ && write_state())
+        dirty_ = false;
+}
+
 void EqStore::stop()
 {
     end_worker();
@@ -983,8 +989,7 @@ void EqStore::stop()
         reply_.result.name = fit_name_;
         owed_ = true;
     }
-    if (dirty_ && write_state())
-        dirty_ = false;
+    flush();
 }
 
 void EqStore::start_worker()
