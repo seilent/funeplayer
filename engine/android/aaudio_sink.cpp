@@ -8,6 +8,7 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <numeric>
 
 #include "../funeos/player/audio/src/thread.h"
 #include "../funeos/player/core/log.h"
@@ -85,7 +86,8 @@ struct AAudioSink::Keeper {
 };
 
 AAudioSink::AAudioSink(std::unique_ptr<OutStream> stream)
-    : stream_(std::move(stream)), clock_(stream_->clock()), keep_(std::make_shared<Keeper>())
+    : stream_(std::move(stream)), fixed_(stream_->fixed_rate()), clock_(stream_->clock()),
+      keep_(std::make_shared<Keeper>())
 {
     keeper_ = std::thread(keep, keep_);
     pthread_setname_np(keeper_.native_handle(), "fp-aaudio");
@@ -343,7 +345,7 @@ uint32_t AAudioSink::budget(uint32_t latency) const
     uint32_t least = kBursts * burst_;
     if (copy_)
         return least;
-    int64_t room = (int64_t(fa::kHistFrames) - int64_t(block_)) / down_ - int64_t(latency) - int64_t(hold_);
+    int64_t room = (int64_t(fa::kHistFrames) - int64_t(block_)) * den_ / num_ - int64_t(latency) - int64_t(hold_);
     int64_t b = std::min<int64_t>(room, cap_);
     if (b < int64_t(least)) {
         fd::log_info("funeplayer: sink history short: device %d rate %u latency %u buffer %u under %u\n", dev_,
@@ -360,7 +362,8 @@ void AAudioSink::restart()
     played_ = 0;
     handed_ = 0;
     lo_out_ = lo_in_ = hi_out_ = hi_in_ = 0;
-    lo_down_ = down_;
+    lo_num_ = num_;
+    lo_den_ = den_;
     bound_ = false;
     if (pending_)
         buffer_ = stream_->set_buffer(pending_);
@@ -435,33 +438,41 @@ bool AAudioSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::Sin
     c.device = device_.load();
     if (!launch(c, up))
         return no_answer();
-    uint32_t ceil = 0;
-    if (!copy_ && in.rate > kProbeAbove) {
-        auto known = up ? ceilings_.find(dev_) : ceilings_.end();
-        if (known != ceilings_.end()) {
-            ceil = known->second;
-        } else {
-            if (up)
-                drop(true);
-            up = false;
-            if (!ceiling(ceil))
-                return no_answer();
+    if (fixed_ && !copy_) {
+        if (!up)
+            return refuse("stream open failed", false);
+        c.rate = rate_;
+        if (c.rate != in.rate && channels != 2)
+            return refuse("rate stage refused", true);
+    } else {
+        uint32_t ceil = 0;
+        if (!copy_ && in.rate > kProbeAbove) {
+            auto known = up ? ceilings_.find(dev_) : ceilings_.end();
+            if (known != ceilings_.end()) {
+                ceil = known->second;
+            } else {
+                if (up)
+                    drop(true);
+                up = false;
+                if (!ceiling(ceil))
+                    return no_answer();
+            }
         }
+        uint32_t down = down_rate(in, channels, ceil);
+        if (ceil && in.rate > ceil && !down)
+            return refuse("rate above the ceiling", true);
+        c.rate = down ? down : in.rate;
+        if (up && c.rate != in.rate) {
+            drop(true);
+            up = false;
+        }
+        if (!up && !launch(c, up))
+            return no_answer();
+        if (!up)
+            return refuse("stream open failed", false);
+        if (rate_ != c.rate)
+            return refuse("rate refined away", true);
     }
-    uint32_t down = down_rate(in, channels, ceil);
-    if (ceil && in.rate > ceil && !down)
-        return refuse("rate above the ceiling", true);
-    c.rate = down ? down : in.rate;
-    if (up && c.rate != in.rate) {
-        drop(true);
-        up = false;
-    }
-    if (!up && !launch(c, up))
-        return no_answer();
-    if (!up)
-        return refuse("stream open failed", false);
-    if (rate_ != c.rate)
-        return refuse("rate refined away", true);
     if (c.rate == in.rate)
         stage_.off();
     else if (!stage_.setup(in.rate, c.rate))
@@ -471,7 +482,9 @@ bool AAudioSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::Sin
     cfg_ = c;
     fmt_ = enc_source(c.enc);
     in_rate_ = in.rate;
-    down_ = in.rate / c.rate;
+    uint32_t g = std::gcd(in.rate, c.rate);
+    num_ = in.rate / g;
+    den_ = c.rate / g;
     frame_bytes_ = channels * fa::out_bytes(fmt_);
     block_ = fa::sink_geometry(in.rate, req, 0, 0, 0, 0).period;
     hold_ = copy_ ? uint32_t(uint64_t(c.rate) * kSinkRampMs / 1000) : 0;
@@ -497,7 +510,7 @@ bool AAudioSink::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::Sin
     info.format = fmt_;
     info.channels = channels;
     info.period = block_;
-    info.buffer = (buffer_ + hold_) * down_;
+    info.buffer = uint32_t(std::min<uint64_t>((uint64_t(buffer_ + hold_) * num_ + den_ - 1) / den_, UINT32_MAX));
     return true;
 }
 
@@ -514,8 +527,10 @@ bool AAudioSink::retune(const fa::PcmFormat& in, fa::SinkInfo& info)
     auto known = ceilings_.find(dev_);
     uint32_t ceil = in.rate > kProbeAbove && known != ceilings_.end() ? known->second : 0;
     uint32_t target = ceil && in.rate > ceil ? down_rate(in, channels, ceil) : in.rate;
+    if (fixed_ && (keep_rate_ || in.rate == in_rate_))
+        target = cfg_.rate;
     if (channels != cfg_.channels || choose(in) != cfg_.enc || target != cfg_.rate ||
-        (!stage_.active() && in.rate == cfg_.rate))
+        (!stage_.active() && in.rate == cfg_.rate) || (in.rate != cfg_.rate && channels != 2))
         return false;
     if (stage_.active() && !stage_.flush(fmt_, put, this))
         return false;
@@ -528,19 +543,22 @@ bool AAudioSink::retune(const fa::PcmFormat& in, fa::SinkInfo& info)
     publish();
     lo_out_ = hi_out_;
     lo_in_ = hi_in_;
-    lo_down_ = down_;
+    lo_num_ = num_;
+    lo_den_ = den_;
     hi_out_ = sent_;
     hi_in_ = handed_;
     bound_ = true;
     in_rate_ = in.rate;
-    down_ = in.rate / cfg_.rate;
+    uint32_t g = std::gcd(in.rate, cfg_.rate);
+    num_ = in.rate / g;
+    den_ = cfg_.rate / g;
     block_ = fa::sink_geometry(in.rate, fa::SinkRequest{}, 0, 0, 0, 0).period;
     if (measured_)
         resize(budget(latency_now_));
     info.format = fmt_;
     info.channels = channels;
     info.period = block_;
-    info.buffer = (buffer_ + hold_) * down_;
+    info.buffer = uint32_t(std::min<uint64_t>((uint64_t(buffer_ + hold_) * num_ + den_ - 1) / den_, UINT32_MAX));
     return true;
 }
 
@@ -707,7 +725,7 @@ int AAudioSink::write(const void* data, uint32_t frames)
     uint32_t used = frames;
     left_ = 0;
     bool ok = stage_.active() ? stage_.run(p, frames, fmt_, put, this, &used) : take(p, frames);
-    uint32_t back = stage_.active() ? left_ * down_ : left_;
+    uint32_t back = stage_.active() ? uint32_t((uint64_t(left_) * num_ + den_ - 1) / den_) : left_;
     uint32_t took = ok ? frames : used > back && stalled() ? used - back : 0;
     handed_ += took;
     measure();
@@ -744,8 +762,8 @@ bool AAudioSink::position(uint32_t& delay, timespec& ts)
 int64_t AAudioSink::presented_in(int64_t out) const
 {
     if (out < hi_out_)
-        return std::min(hi_in_, lo_in_ + (out - lo_out_) * lo_down_);
-    return hi_in_ + (out - hi_out_) * down_;
+        return std::min(hi_in_, lo_in_ + (out - lo_out_) * lo_num_ / lo_den_);
+    return hi_in_ + (out - hi_out_) * num_ / den_;
 }
 
 int64_t AAudioSink::stall_ns() const

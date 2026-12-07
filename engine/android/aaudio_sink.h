@@ -56,6 +56,7 @@ public:
     virtual uint32_t xruns() const = 0;
     virtual bool has_i32() const = 0;
     virtual std::shared_ptr<StreamClock> clock() const = 0;
+    virtual bool fixed_rate() const { return false; }
 };
 
 std::unique_ptr<OutStream> make_aaudio_stream();
@@ -88,6 +89,7 @@ public:
     void set_route_enc(bool on, Enc e = Enc::I16) { route_enc_ = on ? int(e) : -1; }
     void set_dsp(bool on) { dsp_ = on; }
     void set_reroute(bool on) { reroute_ = on; }
+    void set_keep_rate(bool on) { keep_rate_ = on; }
     void set_gain(int index) { gain_index_ = index; }
     void set_duck(bool on) { duck_ = on; }
     void set_device(int32_t id) { device_ = id; }
@@ -146,6 +148,7 @@ private:
     static bool put(void* ctx, const uint8_t* bytes, uint32_t frames);
 
     std::unique_ptr<OutStream> stream_;
+    bool fixed_ = false;
     std::shared_ptr<StreamClock> clock_;
     std::shared_ptr<Keeper> keep_;
     std::thread keeper_;
@@ -154,15 +157,15 @@ private:
     Gain gain_;
     StreamConfig cfg_;
     fa::OutFormat fmt_ = fa::OutFormat::S16;
-    uint32_t in_rate_ = 0, down_ = 1, frame_bytes_ = 4, block_ = 0;
+    uint32_t in_rate_ = 0, num_ = 1, den_ = 1, frame_bytes_ = 4, block_ = 0;
     uint32_t buffer_ = 0, hold_ = 0, held_ = 0, pending_ = 0, left_ = 0;
     std::vector<uint8_t> hold_buf_, work_, conv_;
     int64_t zero_ = 0, sent_ = 0, played_ = 0;
     int64_t start_ns_ = 0, win_ = 0, start_read_ = 0;
     int64_t handed_ = 0;
     int64_t lo_out_ = 0, lo_in_ = 0, hi_out_ = 0, hi_in_ = 0;
-    uint32_t lo_down_ = 1;
-    bool armed_ = false;
+    uint32_t lo_num_ = 1, lo_den_ = 1;
+    bool armed_ = false, keep_rate_ = false;
     uint32_t latency_now_ = 0;
     bool open_ = false, started_ = false, drained_ = false, measured_ = false, copy_ = false, bound_ = false;
     bool refused_ = false, i32_ = false;
