@@ -246,13 +246,14 @@ struct State {
     int64_t xruns = 0;
     Fails fails;
     bool no_output = false;
+    int32_t starts = 0;
     bool operator==(const State& o) const
     {
         return queue_size == o.queue_size && queue_revision == o.queue_revision && index == o.index &&
                track == o.track && origin == o.origin && playing == o.playing && anchor == o.anchor &&
                shuffle == o.shuffle && repeat == o.repeat && route == o.route && resampled == o.resampled &&
                input == o.input && output == o.output && xruns == o.xruns && fails == o.fails &&
-               no_output == o.no_output;
+               no_output == o.no_output && starts == o.starts;
     }
     bool operator!=(const State& o) const { return !(*this == o); }
 };

@@ -548,6 +548,7 @@ private:
     uint64_t flush_taken_ = 0;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     uint32_t xruns_ = 0;
+    uint32_t starts_ = 0;
     std::atomic<int> duck_want_{-1};
     uint32_t shown_rev_ = 0;
     bool rev_shown_ = false;

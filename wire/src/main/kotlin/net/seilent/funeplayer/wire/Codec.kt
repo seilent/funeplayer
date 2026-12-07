@@ -382,6 +382,7 @@ fun Parcel.writeState(s: PlayerState) {
     writeNullable(s.sleepAtNanos) { writeLong(it) }
     writeFails(s.fails)
     writeFlag(s.noOutput)
+    writeInt(s.starts)
 }
 
 fun Parcel.readState(): PlayerState = PlayerState(
@@ -402,6 +403,7 @@ fun Parcel.readState(): PlayerState = PlayerState(
     sleepAtNanos = readNullable { readLong() },
     fails = readFails(),
     noOutput = readFlag(),
+    starts = readInt(),
 )
 
 fun Parcel.writeEvent(e: EngineEvent) {

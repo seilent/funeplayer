@@ -2439,6 +2439,7 @@ void Core::sync()
     s.xruns = int64_t(xruns_);
     s.fails = fails_;
     s.no_output = no_output_;
+    s.starts = int32_t(starts_);
     std::vector<w::Item> items = shelf_.items();
     w::Item snd;
     snd.tag = w::Item::SoundState;
@@ -2623,6 +2624,9 @@ void Core::on_event(const fa::EngineEvent& ev)
         break;
     }
     case fa::EngineEvent::Started: {
+        uint32_t cur = q_.empty() ? 0 : q_.key(q_.current_row());
+        if (cur == ev.track && ev.fresh && ev.frame == 0 && !session_.stale_started())
+            starts_++;
         if (!took)
             break;
         run_keys_.clear();
@@ -2632,7 +2636,6 @@ void Core::on_event(const fa::EngineEvent& ev)
             e.track = int64_t(id_of_key(last_key_));
             emit(e);
         }
-        uint32_t cur = q_.empty() ? 0 : q_.key(q_.current_row());
         if (cur == ev.track && (ev.fresh || took)) {
             int64_t start = ev.fmt.rate ? int64_t(ev.frame * 1000 / ev.fmt.rate) : position_ms();
             edge(fd::PlayEdge::Started, ev.track, start);

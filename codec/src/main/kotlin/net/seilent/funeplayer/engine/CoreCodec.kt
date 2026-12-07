@@ -406,6 +406,7 @@ object CoreCodec {
         text(s.fails.title)
         flag(s.fails.card)
         flag(s.noOutput)
+        int(s.starts)
     }
 
     fun In.state(): PlayerState = PlayerState(
@@ -425,6 +426,7 @@ object CoreCodec {
         xruns = long(),
         fails = PlayFails(int(), int(), int(), int(), text(), flag()),
         noOutput = flag(),
+        starts = int(),
     )
 
     fun Out.event(e: EngineEvent) {

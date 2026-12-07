@@ -128,6 +128,8 @@ class FuneClient(
         var live = false
         var ready = false
         var scanSeen = false
+        var base = 0
+        var zero: Int? = null
     }
 
     private class Jumps {
@@ -251,6 +253,7 @@ class FuneClient(
         }
         val l = Link(serial, binder, watch, f, listener)
         synchronized(lock) {
+            l.base = _state.value.starts
             link = l
             resync = true
         }
@@ -891,7 +894,13 @@ class FuneClient(
         }
 
         override fun state(state: StateP?) {
-            if (state != null) synchronized(lock) { if (current(serial) != null) _state.value = state.value }
+            if (state == null) return
+            synchronized(lock) {
+                val l = current(serial) ?: return
+                val s = state.value
+                val z = l.zero ?: s.starts.also { l.zero = it }
+                _state.value = s.copy(starts = l.base + s.starts - z)
+            }
         }
 
         override fun event(seq: Long, event: EventP?) {

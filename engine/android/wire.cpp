@@ -392,6 +392,7 @@ void put(Writer& o, const State& s)
     o.str(s.fails.title);
     o.flag(s.fails.card);
     o.flag(s.no_output);
+    o.i32(s.starts);
 }
 
 void put(Writer& o, const Event& e)
