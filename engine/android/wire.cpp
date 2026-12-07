@@ -162,6 +162,11 @@ void put_page(Writer& o, const Page& v)
     put(o, v);
 }
 
+void put_row(Writer& o, const Row& v)
+{
+    put(o, v);
+}
+
 void put_info(Writer& o, const TrackInfo& v)
 {
     o.str(v.path);
@@ -180,6 +185,9 @@ void put_ids(Writer& o, const TrackIds& v)
     o.i32(int32_t(v.folders.size()));
     for (int64_t f : v.folders)
         o.i64(f);
+    o.i32(int32_t(v.lit.size()));
+    for (int64_t a : v.lit)
+        o.i64(a);
 }
 
 void put_offer(Writer& o, const DeleteOffer& v)
@@ -543,6 +551,9 @@ void put(Writer& o, const Answer& a)
     case Answer::Offer:
         put_opt(o, a.offer, put_offer);
         break;
+    case Answer::Artist:
+        put_opt(o, a.row, put_row);
+        break;
     }
 }
 
@@ -866,7 +877,7 @@ bool get(Reader& in, Query& q)
     q = Query{};
     int32_t t = in.i32();
     if (!(t >= 0 && t <= int32_t(Query::LyricText)) && t != int32_t(Query::DeleteOffer) &&
-        t != int32_t(Query::Deleting))
+        t != int32_t(Query::Deleting) && t != int32_t(Query::Artist))
         in.fail();
     q.tag = in.ok() ? Query::Tag(t) : Query::Rows;
     switch (q.tag) {
@@ -900,6 +911,7 @@ bool get(Reader& in, Query& q)
     case Query::Offset:
     case Query::LyricText:
     case Query::DeleteOffer:
+    case Query::Artist:
         q.id = in.i64();
         break;
     }

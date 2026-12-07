@@ -4,6 +4,7 @@ import net.seilent.funekit.api.ArtRef
 import net.seilent.funekit.api.Kind
 import net.seilent.funekit.api.Listing
 import net.seilent.funekit.api.Page
+import net.seilent.funekit.api.Row
 import net.seilent.funekit.api.TrackIds
 import net.seilent.funekit.api.TrackInfo
 
@@ -27,6 +28,7 @@ sealed interface Query {
     data class Browse(val session: Long, val from: Int) : Query
     data class PickFor(val track: Long) : Query
     data class Deleting(val kind: Kind, val id: Long) : Query
+    data class Artist(val id: Long) : Query
 }
 
 data class PhotoRef(
@@ -84,4 +86,5 @@ sealed interface Answer {
     data class ArtUsage(val total: ArtUse, val sources: Map<String, ArtUse>) : Answer
     data class Browse(val sections: List<String>, val tiles: List<TileRef>, val ended: Boolean, val lines: Map<String, String> = emptyMap()) : Answer
     data class PickFor(val names: List<String>, val mbids: List<String>) : Answer
+    data class Artist(val row: Row?) : Answer
 }

@@ -1210,6 +1210,7 @@ bool View::track_ids(uint64_t id, w::TrackIds& out) const
     out = w::TrackIds{};
     for (uint32_t k = tr.artist_first; k < s.track_artists_end(t); k++)
         out.artists.push_back(int64_t(artist_id(s.track_artist(k))));
+    out.lit = out.artists;
     if (tr.album < s.albums())
         out.album = int64_t(album_id(tr.album));
     if (tr.genre && *s.str(tr.genre))
@@ -2997,7 +2998,7 @@ bool Shelf::answer(uint32_t gen, const w::Query& q, w::Answer& out)
     bool listed = q.tag == w::Query::Rows || q.tag == w::Query::Sections || q.tag == w::Query::Jump ||
                   q.tag == w::Query::IndexOf;
     bool fixed = q.tag == w::Query::Info || q.tag == w::Query::Ids || q.tag == w::Query::ArtOf ||
-                 q.tag == w::Query::DeleteOffer || (listed && !q.listing.live());
+                 q.tag == w::Query::DeleteOffer || q.tag == w::Query::Artist || (listed && !q.listing.live());
     std::shared_ptr<const View> v;
     if (fixed) {
         if (!fixed_view(gen, v))
@@ -3091,6 +3092,13 @@ bool Shelf::answer(uint32_t gen, const w::Query& q, w::Answer& out)
         w::TrackIds ids;
         if (v->track_ids(uint64_t(q.id), ids))
             out.ids = std::move(ids);
+        return true;
+    }
+    case w::Query::Artist: {
+        out.tag = w::Answer::Artist;
+        uint32_t r = v->artist_of(uint64_t(q.id));
+        if (r != fd::kNone)
+            out.row = v->artist_row(r);
         return true;
     }
     case w::Query::ArtOf: {

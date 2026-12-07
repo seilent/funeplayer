@@ -96,6 +96,7 @@ struct TrackIds {
     std::vector<int64_t> artists;
     Opt<int64_t> album, genre;
     std::vector<int64_t> folders;
+    std::vector<int64_t> lit;
 };
 
 struct Root {
@@ -429,7 +430,7 @@ constexpr int kItems = 10;
 struct Query {
     enum Tag : int32_t {
         Rows, Sections, Jump, IndexOf, Info, Ids, Pinned, ArtOf, Favorite, Offset, LyricText, DeleteOffer = 14,
-        Deleting = 19
+        Deleting = 19, Artist = 20
     } tag = Rows;
     Listing listing;
     int32_t offset = 0, count = 0, letter = 0;
@@ -444,7 +445,7 @@ struct DeleteOffer {
 };
 
 struct Answer {
-    enum Tag : int32_t { Paged, Bytes, Index, Info, Ids, Flag, Art, Number, Text, Offer = 11 } tag = Paged;
+    enum Tag : int32_t { Paged, Bytes, Index, Info, Ids, Flag, Art, Number, Text, Offer = 11, Artist = 16 } tag = Paged;
     Opt<Page> page;
     std::vector<uint8_t> bytes;
     Opt<int32_t> index;
@@ -455,6 +456,7 @@ struct Answer {
     int32_t number = 0;
     Opt<std::string> text;
     Opt<DeleteOffer> offer;
+    Opt<Row> row;
 };
 
 struct Out {

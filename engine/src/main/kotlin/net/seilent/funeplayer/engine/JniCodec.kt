@@ -1184,6 +1184,7 @@ object JniCodec {
             }
             is Query.Info -> tagged(4, q.track)
             is Query.Ids -> tagged(5, q.track)
+            is Query.Artist -> tagged(20, q.id)
             is Query.Pinned -> {
                 int(6)
                 int(q.kind.ordinal)
@@ -1217,6 +1218,7 @@ object JniCodec {
         10 -> Query.LyricText(long())
         14 -> Query.DeleteOffer(long())
         19 -> Query.Deleting(Kind.entries[int()], long())
+        20 -> Query.Artist(long())
         else -> throw IllegalArgumentException("query $tag")
     }
 
@@ -1250,6 +1252,7 @@ object JniCodec {
                     nullable(it.album) { v -> long(v) }
                     nullable(it.genre) { v -> long(v) }
                     ids(it.folders)
+                    ids(it.lit)
                 }
             }
             is Answer.Flag -> {
@@ -1275,6 +1278,10 @@ object JniCodec {
                     nullable(it.artist) { v -> long(v) }
                 }
             }
+            is Answer.Artist -> {
+                int(16)
+                nullable(a.row) { row(it) }
+            }
             is Answer.Photo, is Answer.Credits, is Answer.ArtLists, is Answer.ArtUsage, is Answer.Browse, is Answer.PickFor -> throw IllegalArgumentException("answer $a")
         }
     }
@@ -1284,12 +1291,13 @@ object JniCodec {
         1 -> Answer.Bytes(raw(int()))
         2 -> Answer.Index(nullable { int() })
         3 -> Answer.Info(nullable { TrackInfo(text(), List(int()) { text() }) })
-        4 -> Answer.Ids(nullable { TrackIds(ids(), nullable { long() }, nullable { long() }, ids()) })
+        4 -> Answer.Ids(nullable { TrackIds(ids(), nullable { long() }, nullable { long() }, ids(), ids()) })
         5 -> Answer.Flag(flag())
         6 -> Answer.Art(nullable { artRef() })
         7 -> Answer.Number(int())
         8 -> Answer.Text(nullableText())
         11 -> Answer.Offer(nullable { DeleteOffer(int(), nullable { long() }) })
+        16 -> Answer.Artist(nullable { row() })
         else -> throw IllegalArgumentException("answer $tag")
     }
 

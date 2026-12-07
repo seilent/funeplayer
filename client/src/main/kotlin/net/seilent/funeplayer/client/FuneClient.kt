@@ -62,6 +62,7 @@ import net.seilent.funekit.api.Quickplay
 import net.seilent.funekit.api.Refused
 import net.seilent.funekit.api.Renamed
 import net.seilent.funekit.api.Repeat
+import net.seilent.funekit.api.Row
 import net.seilent.funekit.api.ScanProgress
 import net.seilent.funekit.api.ScrobbleService
 import net.seilent.funekit.api.ScrobbleView
@@ -548,6 +549,8 @@ class FuneClient(
         override suspend fun trackInfo(track: Long): TrackInfo? = expiring { (ask(at(), Query.Info(track)) as Answer.Info).info }
 
         override suspend fun trackIds(track: Long): TrackIds? = expiring { (ask(at(), Query.Ids(track)) as Answer.Ids).ids }
+
+        override suspend fun artist(id: Long): Row? = expiring { (ask(at(), Query.Artist(id)) as Answer.Artist).row }
 
         override suspend fun pinned(kind: Kind, id: Long): Boolean = expiring { (ask(at(), Query.Pinned(kind, id)) as Answer.Flag).value }
 

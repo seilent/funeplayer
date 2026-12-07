@@ -178,6 +178,7 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
             is Query.PickFor -> Answer.PickFor(emptyList(), emptyList())
             is Query.DeleteOffer -> Answer.Offer(offers[query.album])
             is Query.Deleting -> Answer.Flag((query.kind to query.id) in deleting)
+            is Query.Artist -> Answer.Artist(view.artist(query.id))
         }
     }
 

@@ -228,9 +228,10 @@ fun Parcel.writeTrackIds(t: TrackIds) {
     writeNullable(t.album) { writeLong(it) }
     writeNullable(t.genre) { writeLong(it) }
     writeLongs(t.folders)
+    writeLongs(t.lit)
 }
 
-fun Parcel.readTrackIds(): TrackIds = TrackIds(readLongs(), readNullable { readLong() }, readNullable { readLong() }, readLongs())
+fun Parcel.readTrackIds(): TrackIds = TrackIds(readLongs(), readNullable { readLong() }, readNullable { readLong() }, readLongs(), readLongs())
 
 fun Parcel.writeRoot(r: Root) {
     writeLong(r.id)
@@ -1246,6 +1247,10 @@ fun Parcel.writeQuery(q: Query) {
             writeKind(q.kind)
             writeLong(q.id)
         }
+        is Query.Artist -> {
+            writeInt(20)
+            writeLong(q.id)
+        }
     }
 }
 
@@ -1269,6 +1274,7 @@ fun Parcel.readQuery(): Query = when (val tag = readInt()) {
     17 -> Query.Browse(readLong(), readInt())
     18 -> Query.PickFor(readLong())
     19 -> Query.Deleting(readKind(), readLong())
+    20 -> Query.Artist(readLong())
     else -> throw IllegalArgumentException("query $tag")
 }
 
@@ -1361,6 +1367,10 @@ fun Parcel.writeAnswer(a: Answer) {
             writeTexts(a.names)
             writeTexts(a.mbids)
         }
+        is Answer.Artist -> {
+            writeInt(16)
+            writeNullable(a.row) { writeRow(it) }
+        }
     }
 }
 
@@ -1451,5 +1461,6 @@ fun Parcel.readAnswer(): Answer = when (val tag = readInt()) {
     13 -> Answer.ArtUsage(readArtUse(), List(readInt()) { text() to readArtUse() }.toMap())
     14 -> Answer.Browse(readTexts(), List(readInt()) { readTileRef() }, readFlag(), List(readInt()) { text() to text() }.toMap())
     15 -> Answer.PickFor(readTexts(), readTexts())
+    16 -> Answer.Artist(readNullable { readRow() })
     else -> throw IllegalArgumentException("answer $tag")
 }
