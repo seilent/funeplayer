@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import net.seilent.funekit.fake.Fake
 import net.seilent.funekit.fake.SetFile
+import net.seilent.funekit.fake.read
 
 internal object Natives {
     fun of(context: Context, scope: CoroutineScope, clock: () -> Long, leaseMs: Long, gates: OfferGates): Native =

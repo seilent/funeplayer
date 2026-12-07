@@ -7,6 +7,8 @@ import android.os.Process
 import net.seilent.funeplayer.engine.CoreFile
 import net.seilent.funekit.fake.FakeSet
 import net.seilent.funekit.fake.SetFile
+import net.seilent.funekit.fake.read
+import net.seilent.funekit.fake.write
 import net.seilent.funeplayer.ui.settings.MADE_HUGE
 import net.seilent.funeplayer.ui.settings.MADE_MAIN
 import net.seilent.funeplayer.ui.settings.MADE_OFF

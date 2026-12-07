@@ -28,6 +28,7 @@ import net.seilent.funekit.artist.Sources
 import net.seilent.funekit.artist.StoreException
 import net.seilent.funekit.artist.Targets
 import net.seilent.funekit.artist.Tile
+import net.seilent.funekit.artist.asExec
 import net.seilent.funeplayer.artist.PlayerHost
 import net.seilent.funeplayer.wire.Answer
 import net.seilent.funeplayer.wire.ArtRow
@@ -344,7 +345,7 @@ class Photos(
             browses.execute {
                 log("photo browse $q")
                 try {
-                    b.run.on { art.browse(q, tag, px, sink, browses) }
+                    art.browse(q, tag, px, sink, browses.asExec(), b.run)
                 } catch (e: IOException) {
                     if (!b.run.cancelled) log("photo browse $q: $e")
                 } catch (e: RuntimeException) {
@@ -411,14 +412,12 @@ class Photos(
         return try {
             browses.execute {
                 val r = try {
-                    o.run.on {
-                        val got = when {
-                            file != null -> src?.let { art.galleryOffer(it, file) } ?: Offered.Refused(PickLink.NOT_IMAGE)
-                            link != null -> art.offer(link)
-                            else -> tile?.let { art.take(it) }
-                        }
-                        shown(o, got, c.name)
+                    val got = when {
+                        file != null -> src?.let { art.galleryOffer(it, file) } ?: Offered.Refused(PickLink.NOT_IMAGE)
+                        link != null -> art.offer(link, o.run)
+                        else -> tile?.let { art.take(it, o.run) }
                     }
+                    shown(o, got, c.name)
                 } catch (e: IOException) {
                     Reply.Offers(o.id, emptyList(), PickLink.UNREACHABLE)
                 } catch (e: RuntimeException) {
@@ -459,7 +458,7 @@ class Photos(
             if (offer.kind == ArtPicks.ARTIST) {
                 val src = offer.mbid?.let { m ->
                     try {
-                        art.previewArtist(name.ifBlank { offer.title }, m, FETCH_W, FETCH_H)
+                        art.previewArtist(name.ifBlank { offer.title }, m, FETCH_W, FETCH_H, o.run)
                     } catch (e: StoreException) {
                         log("photo preview not saved: ${e.message}")
                         null
@@ -661,10 +660,8 @@ class Photos(
 
     private fun go(r: Run) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-        val done = r.http.on {
-            scan()
-            fetch(r) && upgrade(r)
-        }
+        scan(r)
+        val done = fetch(r) && upgrade(r)
         synchronized(lock) {
             if (running === r) {
                 if (done) finished = r.list
@@ -673,11 +670,11 @@ class Photos(
         }
     }
 
-    private fun scan() {
+    private fun scan(r: Run) {
         try {
             art.scanPlaceholders().takeIf { it > 0 }?.let { log("photo placeholders dropped $it") }
             if (prefs.getBoolean(BARE_SCAN, false)) return
-            val n = art.scanBare() ?: return log("photo bare scan skipped")
+            val n = art.scanBare(r.http) ?: return log("photo bare scan skipped")
             prefs.edit().putBoolean(BARE_SCAN, true).apply()
             log("photo bare scan dropped $n")
         } catch (e: IOException) {
@@ -697,7 +694,7 @@ class Photos(
             }
             log("photo fetch ${a.name}")
             try {
-                val got = art.get(a.name, a.mbid, FETCH_W, FETCH_H)
+                val got = art.get(a.name, a.mbid, FETCH_W, FETCH_H, run = r.http)
                 if (got != null) {
                     log("photo fetched ${a.name} ${got.source}")
                     onLanded()
@@ -728,7 +725,7 @@ class Photos(
                 val e = art.cachedEntry(a.name, a.mbid)?.takeIf { art.upgradable(it) } ?: continue
                 log("photo upgrade ${a.name}")
                 try {
-                    if (art.upgrade(e, FETCH_W, FETCH_H).replaced) {
+                    if (art.upgrade(e, FETCH_W, FETCH_H, r.http).replaced) {
                         log("photo upgraded ${a.name}")
                         onLanded()
                     }

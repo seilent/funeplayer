@@ -1,6 +1,7 @@
 package net.seilent.funeplayer
 
 import net.seilent.funekit.artist.Http
+import net.seilent.funekit.artist.HttpRun
 import net.seilent.funekit.artist.Lrclib
 import net.seilent.funeplayer.engine.SecondLyrics
 import net.seilent.funeplayer.netease.NeMix
@@ -12,7 +13,7 @@ fun lyricOffer(): (File, Http, String, () -> Boolean, (String) -> Unit) -> Secon
     object : SecondLyrics {
         override val version: Int = NeMix.VERSION
 
-        override fun get(q: Lrclib.Query): Lrclib.Found? = n.get(q)
+        override fun get(q: Lrclib.Query, run: HttpRun?): Lrclib.Found? = n.get(q, run)
 
         override fun sweep(): Boolean = n.sweep().errors == 0
 

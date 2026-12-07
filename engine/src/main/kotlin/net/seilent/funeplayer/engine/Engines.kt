@@ -128,7 +128,7 @@ object Engines {
         val f = Features(
             jni, jni::plays, scrobbles, { Scrobbles.stored(scrobblePrefs, pair) }, jni::lyricPut, jni::lyricDel, { prefs.getBoolean(FETCH, FETCH_DEFAULT) },
             { prefs.edit().putBoolean(FETCH, it).commit() },
-            { PlayerLyrics.ask(it, sources(), { q -> lrclib.get(q) }, netease?.let { n -> { q: Lrclib.Query -> n.get(q) } }, breakers::open, breakers::result, log) },
+            { PlayerLyrics.ask(it, sources(), { q -> lrclib.get(q, run = null) }, netease?.let { n -> { q: Lrclib.Query -> n.get(q, null) } }, breakers::open, breakers::result, log) },
             breakers,
             stopping("fp-scrobble"), lyricsExec, { SystemClock.uptimeMillis() }, { System.currentTimeMillis() }, log, jni,
             { photoPrefs.getBoolean(ARTIST_PHOTO, true) }, { photoPrefs.edit().putBoolean(ARTIST_PHOTO, it).apply() }, photos, choice, netease, gates.now,

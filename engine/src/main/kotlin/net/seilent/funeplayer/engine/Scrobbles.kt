@@ -15,6 +15,7 @@ import net.seilent.funekit.artist.ListenBrainz
 import net.seilent.funekit.artist.Scrobbler
 import net.seilent.funekit.artist.Sent
 import net.seilent.funekit.artist.SignIn
+import net.seilent.funekit.artist.addLog
 import net.seilent.funekit.api.ScrobbleService
 import net.seilent.funekit.api.ScrobbleView
 import net.seilent.funeplayer.artist.PlayerHost
@@ -57,7 +58,7 @@ class Scrobbles(
         val key = name(service)
         prefs.edit().putBoolean(key, on).commit()
         if (on && key !in old.enabled) attempt { scrobbler.enable(key) }
-        attempt { note(scrobbler.flush()) }
+        attempt { note(scrobbler.flush(null)) }
         refresh()
     }
 
@@ -82,7 +83,7 @@ class Scrobbles(
     fun lastFmFinish() {
         val t = pending() ?: return refresh()
         val (name, key) = try {
-            scrobbler.lastFmSession(t)
+            scrobbler.lastFmSession(t, null)
         } catch (e: IOException) {
             log("lastfm session: ${code(e)}")
             val r = LastFm.signIn(e, true)
@@ -98,13 +99,13 @@ class Scrobbles(
         dropPending()
         keyRefused -= Accounts.LAST_FM
         lastFmError = ""
-        attempt { note(scrobbler.flush()) }
+        attempt { note(scrobbler.flush(null)) }
         refresh()
     }
 
     fun listenBrainzToken(token: String): Boolean {
         val user = try {
-            scrobbler.listenBrainzUser(token)
+            scrobbler.listenBrainzUser(token, null)
         } catch (e: IOException) {
             log("listenbrainz token: $e")
             listenBrainzNote = ListenBrainz.signIn(e).row
@@ -118,7 +119,7 @@ class Scrobbles(
         }
         store(accounts().copy(token = token.trim(), listenBrainzUser = user))
         listenBrainzNote = ""
-        attempt { note(scrobbler.flush()) }
+        attempt { note(scrobbler.flush(null)) }
         refresh()
         return true
     }
@@ -156,16 +157,16 @@ class Scrobbles(
                 refresh()
                 return Drained.Failed
             }
-            attempt { note(scrobbler.flush()) }
+            attempt { note(scrobbler.flush(null)) }
         }
         refresh()
         return if (p.more) Drained.More else Drained.Done
     }
 
-    fun nowPlaying(l: Listen) = attempt { scrobbler.nowPlaying(l) }
+    fun nowPlaying(l: Listen) = attempt { scrobbler.nowPlaying(l, null) }
 
     fun flush() {
-        attempt { note(scrobbler.flush()) }
+        attempt { note(scrobbler.flush(null)) }
         refresh()
     }
 
@@ -174,7 +175,7 @@ class Scrobbles(
     private fun token(): String {
         val a = accounts()
         if (a.apiKey.isNotEmpty() || a.secret.isNotEmpty()) store(a.copy(apiKey = "", secret = ""))
-        return scrobbler.lastFmToken()
+        return scrobbler.lastFmToken(null)
     }
 
     private fun auth(token: String): String = Uri.Builder().scheme("https").authority("www.last.fm").path("/api/auth/")

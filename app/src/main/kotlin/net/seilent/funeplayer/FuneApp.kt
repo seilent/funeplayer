@@ -1,11 +1,14 @@
 package net.seilent.funeplayer
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import net.seilent.funekit.core.Host
+import net.seilent.funekit.core.JvmSys
 import net.seilent.funekit.kit.Ink
 import net.seilent.funekit.kit.Scheme
 import net.seilent.funekit.screens.host.IdleClock
@@ -28,6 +31,11 @@ open class FuneApp : Application() {
     val prefs: Prefs by lazy { Prefs.at(this) }
 
     val idle: IdleClock by lazy { IdleClock(SystemClock.uptimeMillis()) }
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        Host.install(JvmSys)
+    }
 
     override fun onCreate() {
         super.onCreate()
