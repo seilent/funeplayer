@@ -202,8 +202,10 @@ class PlayerLyrics(
     private fun save(track: Long, text: String): Boolean = fits(text) && store(track, text)
 
     private fun fits(text: String): Boolean {
-        val body = text.toByteArray(Charsets.UTF_8)
-        return body.size <= Lrc.CAP && Lrc.parse(body).have != Lrc.Have.None
+        val body = text.encodeToByteArray()
+        if (body.size > Lrc.CAP) return false
+        val p = Lrc.parse(body)
+        return !p.cut && p.have != Lrc.Have.None
     }
 
     private fun synced(text: String): Boolean = Lrc.parse(text.toByteArray(Charsets.UTF_8)).have == Lrc.Have.Synced
