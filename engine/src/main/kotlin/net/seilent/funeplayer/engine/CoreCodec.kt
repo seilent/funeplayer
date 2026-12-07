@@ -51,7 +51,7 @@ import net.seilent.funeplayer.wire.Query
 import net.seilent.funeplayer.wire.Reply
 import java.io.ByteArrayOutputStream
 
-object JniCodec {
+object CoreCodec {
     class Out {
         private val b = ByteArrayOutputStream()
 

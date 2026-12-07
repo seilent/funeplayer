@@ -30,7 +30,7 @@ private const val LRC_OK = 0
 internal const val ROOT_ADDED = 0
 internal const val ROOT_UNWRITTEN = 1
 
-internal fun rootAdd(tree: SafTree, uri: String): ByteArray = JniCodec.encode {
+internal fun rootAdd(tree: SafTree, uri: String): ByteArray = CoreCodec.encode {
     try {
         tree.add(Uri.parse(uri))
         int(ROOT_ADDED)
@@ -95,7 +95,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         val t = Thread({
             while (true) {
                 val bytes = JniCore.take(handle) ?: break
-                val e = JniCodec.nativeOf(bytes)
+                val e = CoreCodec.nativeOf(bytes)
                 seen(e)
                 sink(e)
             }
@@ -104,7 +104,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         t.start()
     }
 
-    override fun post(id: Long, call: Call) = JniCore.post(handle, id, JniCodec.callBytes(call))
+    override fun post(id: Long, call: Call) = JniCore.post(handle, id, CoreCodec.callBytes(call))
 
     private fun seen(e: NativeEvent) {
         when (e) {
@@ -137,7 +137,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
     fun pushOffers(mask: Int): Boolean = JniCore.offers(handle, mask, OFFERS_WAIT_MS)
 
-    fun plays(log: Long, after: Long): Plays = JniCodec.playsOf(JniCore.plays(handle, log, after))
+    fun plays(log: Long, after: Long): Plays = CoreCodec.playsOf(JniCore.plays(handle, log, after))
 
     fun lyricPut(track: Long, text: String): Boolean = JniCore.lyricPut(handle, track, text.toByteArray(Charsets.UTF_8)) == LRC_OK
 
@@ -145,7 +145,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
     override fun photoArtists(generation: Long, track: Long): PhotoArtists {
         val bytes = JniCore.photoArtists(handle, generation, track, null) ?: throw Expired(generation)
-        return JniCodec.photoArtistsOf(bytes)
+        return CoreCodec.photoArtistsOf(bytes)
     }
 
     override fun photoKept(id: String, crc: Long, w: Int, h: Int): ArtFile? = fileOf(JniCore.photoKept(handle, id, crc, w, h), 0)
@@ -160,7 +160,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         return PhotoFile(PhotoRes.entries[r[0].toInt()], r[1] != 0L, fileOf(r, 2))
     }
 
-    override fun photoCredits(): CardCredits = JniCodec.photoCreditsOf(JniCore.photoCredits(handle))
+    override fun photoCredits(): CardCredits = CoreCodec.photoCreditsOf(JniCore.photoCredits(handle))
 
     private fun fileOf(r: LongArray, at: Int): ArtFile? =
         if (r[at] < 0) null else ArtFile(ParcelFileDescriptor.adoptFd(r[at].toInt()), r[at + 1], r[at + 2])
@@ -169,17 +169,17 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
     override fun clearPreference() = JniCore.clearPreference(handle)
 
-    override fun state(): PlayerState = JniCodec.stateOf(JniCore.state(handle))
+    override fun state(): PlayerState = CoreCodec.stateOf(JniCore.state(handle))
 
-    override fun items(): List<Item> = JniCodec.itemsOf(JniCore.items(handle))
+    override fun items(): List<Item> = CoreCodec.itemsOf(JniCore.items(handle))
 
     override fun query(generation: Long, query: Query): Answer {
-        val bytes = JniCore.query(handle, generation, JniCodec.queryBytes(query)) ?: throw Expired(generation)
-        return JniCodec.answerOf(bytes)
+        val bytes = JniCore.query(handle, generation, CoreCodec.queryBytes(query)) ?: throw Expired(generation)
+        return CoreCodec.answerOf(bytes)
     }
 
     override fun art(generation: Long, ref: ArtRef, maxSide: Int): ArtFile? {
-        val r = JniCore.art(handle, generation, JniCodec.artBytes(ref), maxSide) ?: throw Expired(generation)
+        val r = JniCore.art(handle, generation, CoreCodec.artBytes(ref), maxSide) ?: throw Expired(generation)
         if (r[0] < 0) return null
         return ArtFile(ParcelFileDescriptor.adoptFd(r[0].toInt()), r[1], r[2])
     }
@@ -225,11 +225,11 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         private val cut: ThreadLocal<CancellationSignal?>,
         private val fetched: (String, Int, Int, () -> Boolean) -> ArtScale.Shot,
     ) : JniHost {
-        override fun route(route: Int, rate: Int, bits: Int, channels: Int): ByteArray? = bitPerfect.request(rate, bits, channels)?.let { JniCodec.routeBytes(it) }
+        override fun route(route: Int, rate: Int, bits: Int, channels: Int): ByteArray? = bitPerfect.request(rate, bits, channels)?.let { CoreCodec.routeBytes(it) }
 
         override fun clearRoute() = bitPerfect.clear()
 
-        override fun roots(fresh: Boolean): ByteArray = JniCodec.encode {
+        override fun roots(fresh: Boolean): ByteArray = CoreCodec.encode {
             val list = tree.list()
             int(list.size)
             for (r in list) {
@@ -247,7 +247,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
         override fun safState(root: Int, fresh: Boolean): ByteArray {
             val s = tree.state(root, fresh)
-            return JniCodec.encode {
+            return CoreCodec.encode {
                 int(s.err.ordinal)
                 text(s.tree)
             }
@@ -301,14 +301,14 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
             return shotBytes(shot)
         }
 
-        private fun shotBytes(shot: ArtScale.Shot): ByteArray = JniCodec.encode {
+        private fun shotBytes(shot: ArtScale.Shot): ByteArray = CoreCodec.encode {
             int(shot.res.ordinal)
             raw(shot.bytes)
         }
 
-        override fun usbProbe(name: String): ByteArray = JniCodec.dacBytes(dac.probe(name))
+        override fun usbProbe(name: String): ByteArray = CoreCodec.dacBytes(dac.probe(name))
 
-        override fun usbHold(name: String, refused: Array<String>): ByteArray = JniCodec.dacBytes(dac.hold(name, refused.toList()))
+        override fun usbHold(name: String, refused: Array<String>): ByteArray = CoreCodec.dacBytes(dac.hold(name, refused.toList()))
 
         override fun usbRelease(name: String): Int = dac.release(name)
 
@@ -335,13 +335,13 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, (pct.coerceIn(0, PERCENT) * max + PERCENT / 2) / PERCENT, 0)
         }
 
-        override fun usbReattach(): ByteArray = JniCodec.encode {
+        override fun usbReattach(): ByteArray = CoreCodec.encode {
             val (name, id) = dac.reattach()
             text(name)
             int(id)
         }
 
-        private fun docs(l: SafList): ByteArray = JniCodec.encode {
+        private fun docs(l: SafList): ByteArray = CoreCodec.encode {
             int(l.err.ordinal)
             int(l.docs.size)
             for (d in l.docs) {
