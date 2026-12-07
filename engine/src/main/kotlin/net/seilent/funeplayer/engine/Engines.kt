@@ -50,7 +50,7 @@ object Engines {
 
     private val seam = OfferSeam { offers }
 
-    private val built = Built<FuneEngine> { m, e -> Log.w(TAG, m, e) }
+    private val built = Built<FuneEngine>()
 
     fun of(context: Context): FuneEngine {
         engine?.let { return it }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 data class CoverState(val track: Long?, val title: String, val artist: String, val playing: Boolean, val art: Bitmap?) {
     companion object {
@@ -15,37 +16,36 @@ class CoverSnap(val track: Long, val title: String, val artist: String, val side
 
 class CoverStore(
     private val dir: File,
+    private val log: (String, Throwable?) -> Unit,
     private val png: (Bitmap, FileOutputStream) -> Boolean = { b, out -> b.compress(Bitmap.CompressFormat.PNG, 0, out) },
     private val decode: (File) -> Bitmap? = ::decodePng,
 ) {
-    fun read(): CoverState = try {
-        val snap = File(dir, STATE).takeIf { it.isFile }?.let { parse(it.readText()) }
-        if (snap == null) {
-            CoverState.NONE
-        } else {
-            val art = snap.art?.let { File(dir, it) }?.takeIf { it.isFile }?.let(decode)
-            CoverState(snap.track, snap.title, snap.artist, false, art)
-        }
-    } catch (e: Exception) {
-        CoverState.NONE
+    fun read(): CoverState {
+        val snap = File(dir, STATE).takeIf { it.isFile }?.let { parse(it.readText()) } ?: return CoverState.NONE
+        val art = snap.art?.let { File(dir, it) }?.takeIf { it.isFile }?.let(decode)
+        return CoverState(snap.track, snap.title, snap.artist, false, art)
     }
 
-    fun write(s: CoverState, side: Int): Boolean = try {
-        val track = s.track ?: return false
-        dir.mkdirs()
-        val art = s.art?.let { b ->
-            val name = "$ART$track$PNG"
-            if (put(name) { png(b, it) }) name else null
+    fun write(s: CoverState, side: Int) {
+        val track = s.track ?: return
+        try {
+            dir.mkdirs()
+            val art = s.art?.let { b ->
+                val name = "$ART$track$PNG"
+                if (put(name) { png(b, it) }) name else null
+            }
+            if (put(STATE) { it.write(text(CoverSnap(track, s.title, s.artist, side, art)).toByteArray()); true }) {
+                dir.listFiles()?.filter { it.name.startsWith(ART) && it.name.endsWith(PNG) && it.name != art }?.forEach { it.delete() }
+            } else {
+                log("cover snapshot not kept", null)
+            }
+        } catch (e: IOException) {
+            log("cover snapshot not kept", e)
         }
-        val ok = put(STATE) { it.write(text(CoverSnap(track, s.title, s.artist, side, art)).toByteArray()); true }
-        if (ok) dir.listFiles()?.filter { it.name.startsWith(ART) && it.name.endsWith(PNG) && it.name != art }?.forEach { it.delete() }
-        ok
-    } catch (e: Exception) {
-        false
     }
 
     fun sweep() {
-        runCatching { dir.listFiles()?.filter { it.name.endsWith(TMP) }?.forEach { it.delete() } }
+        dir.listFiles()?.filter { it.name.endsWith(TMP) }?.forEach { it.delete() }
     }
 
     private fun put(name: String, body: (FileOutputStream) -> Boolean): Boolean {

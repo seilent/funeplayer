@@ -1,6 +1,6 @@
 package net.seilent.funeplayer.engine
 
-class Built<T : Any>(private val log: (String, Throwable) -> Unit) {
+class Built<T : Any> {
     private val lock = Any()
     private var value: T? = null
     private val waiting = ArrayList<(T) -> Unit>()
@@ -9,7 +9,7 @@ class Built<T : Any>(private val log: (String, Throwable) -> Unit) {
 
     fun on(f: (T) -> Unit) {
         val v = synchronized(lock) { value.also { if (it == null) waiting += f } } ?: return
-        run(f, v)
+        f(v)
     }
 
     fun set(v: T) {
@@ -18,10 +18,6 @@ class Built<T : Any>(private val log: (String, Throwable) -> Unit) {
             value = v
             ArrayList(waiting).also { waiting.clear() }
         }
-        for (f in now) run(f, v)
-    }
-
-    private fun run(f: (T) -> Unit, v: T) {
-        runCatching { f(v) }.onFailure { log("built callback failed", it) }
+        for (f in now) f(v)
     }
 }

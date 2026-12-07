@@ -18,11 +18,7 @@ class CoverDensity(private val dir: File, private val log: (String, Throwable?) 
         return Pick(found, true)
     }
 
-    private fun read(): Float? = try {
-        File(dir, NAME).takeIf { it.isFile }?.readText()?.trim()?.toFloatOrNull()?.takeIf { it > 0f }
-    } catch (e: IOException) {
-        null
-    }
+    private fun read(): Float? = File(dir, NAME).takeIf { it.isFile }?.readText()?.trim()?.toFloatOrNull()?.takeIf { it > 0f }
 
     private fun write(d: Float) {
         try {

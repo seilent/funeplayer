@@ -48,11 +48,10 @@ class CoverWidget : AppWidgetProvider() {
             PendingIntent.getBroadcast(context, PAUSE_CODE, Intent(PAUSE).setComponent(ComponentName(context, CoverWidget::class.java)), FLAGS)
 
         fun paused(context: Context, done: () -> Unit) {
-            val ids = CoverPush.ids(context)
             val e = Engines.current()
             val way = pauseWay(e != null, PlaybackService.running) { forward(context) }
-            if (way != PauseWay.Post || e == null) return CoverPush.request(context, ids, false, done)
-            CoverPush.run(context, { e.call(Call.Pause) }) { CoverPush.request(context, ids, false, done) }
+            if (way != PauseWay.Post || e == null) return CoverPush.redraw(context, done)
+            CoverPush.run(context, { e.call(Call.Pause) }) { CoverPush.redraw(context, done) }
         }
 
         fun pauseWay(engine: Boolean, running: Boolean, forward: () -> Boolean): PauseWay = when {
@@ -64,7 +63,7 @@ class CoverWidget : AppWidgetProvider() {
         internal fun forward(context: Context): Boolean {
             val ok = try {
                 context.startService(PlaybackIntents.pauseForward(context)) != null
-            } catch (e: RuntimeException) {
+            } catch (e: IllegalStateException) {
                 Log.w(TAG, "cover pause forward refused, pause posted", e)
                 return false
             }

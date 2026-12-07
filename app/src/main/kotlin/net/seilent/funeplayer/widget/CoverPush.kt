@@ -22,9 +22,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -41,6 +39,7 @@ import net.seilent.funeplayer.engine.FuneEngine
 import net.seilent.funeplayer.wire.Answer
 import net.seilent.funeplayer.wire.Query
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -49,6 +48,7 @@ interface CoverSource {
     val state: StateFlow<PlayerState>
     val ready: StateFlow<Long>
     val generation: Long
+    val log: (String) -> Unit
 
     fun page(generation: Long, index: Int): Page?
 
@@ -93,13 +93,14 @@ class CoverPush(
     private val fulls = HashSet<Int>()
     private val trigger = Channel<Unit>(Channel.CONFLATED)
     private var kept: Kept? = null
+    private var ended = false
+    private var every = false
 
-    init {
-        scope.launch(sender) {
-            while (true) {
-                trigger.receive()
-                drain()
-            }
+    private val loop = scope.launch(sender) {
+        store.sweep()
+        while (true) {
+            trigger.receive()
+            drain()
         }
     }
 
@@ -112,6 +113,7 @@ class CoverPush(
 
     private fun resume() {
         val src = source ?: return
+        if (ended) return
         if (job == null) job = scope.launch(sender) { follow(src) }
     }
 
@@ -123,12 +125,27 @@ class CoverPush(
     }
 
     fun request(ids: IntArray, full: Boolean, done: () -> Unit) {
-        synchronized(lock) {
-            for (id in ids) want(id, if (full) Want.Full else Want.Partial)
-            dones += done
-            resume()
+        val now = synchronized(lock) {
+            if (!ended) {
+                for (id in ids) want(id, if (full) Want.Full else Want.Partial)
+                dones += done
+                resume()
+            }
+            ended
         }
-        trigger.trySend(Unit)
+        if (now) done() else trigger.trySend(Unit)
+    }
+
+    fun redraw(done: () -> Unit) {
+        val now = synchronized(lock) {
+            if (!ended) {
+                every = true
+                dones += done
+                resume()
+            }
+            ended
+        }
+        if (now) done() else trigger.trySend(Unit)
     }
 
     fun drop(ids: IntArray) {
@@ -145,9 +162,12 @@ class CoverPush(
     }
 
     private fun wantAll(w: Want, except: Int? = null) {
-        val ids = runCatching { host.ids() }.onFailure { log("cover ids failed", it) }.getOrNull() ?: return
+        val ids = host.ids()
         if (ids.isEmpty()) return
-        synchronized(lock) { for (id in ids) if (id != except) want(id, w) }
+        synchronized(lock) {
+            if (ended) return
+            for (id in ids) if (id != except) want(id, w)
+        }
         trigger.trySend(Unit)
     }
 
@@ -172,28 +192,41 @@ class CoverPush(
     }
 
     private suspend fun drain() {
-        val (batch, finished) = synchronized(lock) {
+        val (batch, finished, all) = synchronized(lock) {
+            if (ended) return
             val b = LinkedHashMap(wants)
             wants.clear()
             val d = ArrayList(dones)
             dones.clear()
-            b to d
+            Triple(b, d, every).also { every = false }
         }
         try {
+            if (all) for (id in host.ids()) if (batch[id] != Want.Full) batch[id] = Want.Partial
             var shown: Shown? = null
             for ((id, w) in batch) {
-                val full = w == Want.Full || synchronized(lock) { id !in fulls }
-                runCatching {
-                    if (full) fullSend(id)?.let { shown = it } else partialSend(id)
-                }.onFailure {
-                    currentCoroutineContext().ensureActive()
-                    log("cover send failed", it)
+                val full = synchronized(lock) {
+                    if (ended) return
+                    w == Want.Full || id !in fulls
                 }
+                if (full) fullSend(id)?.let { shown = it } else partialSend(id)
             }
-            shown?.let { s -> runCatching { store.write(s.state, s.side) }.onFailure { log("cover snapshot failed", it) } }
+            shown?.let { store.write(it.state, it.side) }
         } finally {
-            for (d in finished) runCatching { d() }.onFailure { log("cover done failed", it) }
+            for (d in finished) d()
         }
+    }
+
+    private fun end() {
+        val left = synchronized(lock) {
+            ended = true
+            every = false
+            job?.cancel()
+            job = null
+            wants.clear()
+            ArrayList(dones).also { dones.clear() }
+        }
+        loop.cancel()
+        for (d in left) d()
     }
 
     private fun snapshot(playing: Boolean): CoverState {
@@ -221,28 +254,29 @@ class CoverPush(
     private suspend fun live(src: CoverSource, st: PlayerState, artSide: Int): Shown? {
         val track = st.track ?: return null
         val g = src.generation
-        val row = runCatching {
-            withContext(io) {
-                val page = src.page(g, st.index)
-                page?.rows?.firstOrNull()?.takeIf { page.revision == st.queueRevision && it.id == track }
-            }
-        }.onFailure {
-            currentCoroutineContext().ensureActive()
-            log("cover row read failed", it)
-        }.getOrNull() ?: return null
+        val row = withContext(io) {
+            val page = src.page(g, st.index)
+            page?.rows?.firstOrNull()?.takeIf { page.revision == st.queueRevision && it.id == track }
+        } ?: return null
         val side = min(artSide, MAX_SIDE)
-        val art = runCatching { art(track, side) { row.art?.let { ref -> withContext(io) { src.art(g, ref, side) } } } }
-            .onFailure {
-                currentCoroutineContext().ensureActive()
-                log("cover art read failed", it)
-            }.getOrNull()
+        val art = art(track, side, src.log) { row.art?.let { ref -> withContext(io) { src.art(g, ref, side) } } }
         return Shown(CoverState(track, row.title, row.sub, st.playing, art), side)
     }
 
-    private suspend fun art(track: Long, side: Int, bytes: suspend () -> ByteArray?): Bitmap? {
+    private suspend fun art(track: Long, side: Int, note: (String) -> Unit, bytes: suspend () -> ByteArray?): Bitmap? {
         val k = kept?.takeIf { it.track == track } ?: Kept(track).also { kept = it }
         k.art[side]?.let { return it }
-        val argb = bytes()?.let { decodeArt(it, side) } ?: return null
+        val raw = try {
+            bytes()
+        } catch (e: IOException) {
+            note("cover art $track at $side px: $e")
+            return null
+        } ?: return null
+        val argb = decodeArt(raw, side)
+        if (argb == null) {
+            note("cover art $track at $side px: does not decode")
+            return null
+        }
         val out = Bitmap.createBitmap(side, side, Bitmap.Config.RGB_565)
         Canvas(out).also { it.drawColor(Tok.color_bg.toInt()) }.drawBitmap(argb, 0f, 0f, null)
         argb.recycle()
@@ -251,12 +285,7 @@ class CoverPush(
     }
 
     private fun send(id: Int, s: CoverState, w: Int, h: Int): Shown? {
-        try {
-            host.full(id, host.views(s, w, h))
-        } catch (e: Exception) {
-            log("cover full send failed, again without art", e)
-            host.full(id, host.views(s.copy(art = null), w, h))
-        }
+        host.full(id, host.views(s, w, h))
         synchronized(lock) { fulls += id }
         return null
     }
@@ -273,7 +302,7 @@ class CoverPush(
         private val made = Any()
         private var live: Live? = null
 
-        private class Live(val push: CoverPush, val scope: CoroutineScope, val host: CoverHost, val sender: ExecutorCoroutineDispatcher)
+        private class Live(val push: CoverPush, val scope: CoroutineScope, val sender: ExecutorCoroutineDispatcher)
 
         private fun get(context: Context): Live? = synchronized(made) {
             live ?: make(context.applicationContext, Build.VERSION.SDK_INT) { AppWidgetManager.getInstance(it) }?.also { live = it }
@@ -288,11 +317,11 @@ class CoverPush(
         @RequiresApi(Build.VERSION_CODES.S)
         private fun live(app: Context, m: AppWidgetManager): Live {
             val log: (String, Throwable?) -> Unit = { msg, e -> Log.w(TAG, msg, e) }
-            val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> log("cover push failed", e) })
+            val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -> stopped(e) })
             val sender = Executors.newSingleThreadExecutor { Thread(it, "fp-cover") }.asCoroutineDispatcher()
             val host = WidgetHost(app, m, log)
-            val store = CoverStore(File(app.noBackupFilesDir, "cover")).also { it.sweep() }
-            return Live(CoverPush(host, store, scope, sender, Dispatchers.IO, log), scope, host, sender)
+            val store = CoverStore(File(app.noBackupFilesDir, "cover"), log)
+            return Live(CoverPush(host, store, scope, sender, Dispatchers.IO, log), scope, sender)
         }
 
         internal fun starts(app: Context, sdk: Int, manager: (Context) -> AppWidgetManager?): Boolean =
@@ -310,8 +339,15 @@ class CoverPush(
             }
         }
 
+        private fun stopped(e: Throwable) {
+            if (e is VirtualMachineError) throw e
+            Log.e(TAG, "fp-cover stopped", e)
+            synchronized(made) { live }?.push?.end()
+        }
+
         fun start(context: Context, engine: FuneEngine) {
-            get(context)?.push?.start(EngineCover(engine))
+            val p = get(context) ?: return
+            p.scope.launch(p.sender) { p.push.start(EngineCover(engine)) }
         }
 
         fun request(context: Context, ids: IntArray, full: Boolean, done: () -> Unit) {
@@ -319,7 +355,10 @@ class CoverPush(
             p.push.request(ids, full, done)
         }
 
-        fun ids(context: Context): IntArray = get(context)?.let { p -> runCatching { p.host.ids() }.getOrNull() } ?: IntArray(0)
+        fun redraw(context: Context, done: () -> Unit) {
+            val p = get(context) ?: return done()
+            p.push.redraw(done)
+        }
 
         fun run(context: Context, block: suspend () -> Unit, then: () -> Unit) {
             val p = get(context) ?: return then()
@@ -351,9 +390,10 @@ private class EngineCover(private val engine: FuneEngine) : CoverSource {
     override val state: StateFlow<PlayerState> = engine.state
     override val ready: StateFlow<Long> = engine.ready
     override val generation: Long get() = engine.generation
+    override val log: (String) -> Unit = engine.log
 
     override fun page(generation: Long, index: Int): Page? =
-        (engine.query(generation, Query.Rows(Listing.Queue, index, 1)) as? Answer.Paged)?.page
+        (engine.query(generation, Query.Rows(Listing.Queue, index, 1)) as Answer.Paged).page
 
     override fun art(generation: Long, ref: ArtRef, side: Int): ByteArray? = EngineArt.raw(engine, generation, ref, side)
 }
