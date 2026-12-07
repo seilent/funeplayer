@@ -1,4 +1,5 @@
 #include "ratestage.h"
+#include <cerrno>
 #include <sys/mman.h>
 
 namespace fa {
@@ -67,14 +68,28 @@ RateStage::~RateStage()
 
 bool RateStage::setup(uint32_t in_rate, uint32_t out_rate)
 {
-    if (!fits(in_rate, out_rate) || !rs_.setup(in_rate, out_rate))
+    lock_err_ = 0;
+    if (!fits(in_rate, out_rate))
+        return false;
+    if (!rs_.coef() || !rs_.buf()) {
+        lock_err_ = ENOMEM;
+        lock_size_ = rs_.coef() ? rs_.buf_bytes() : rs_.coef_bytes();
+        return false;
+    }
+    if (!rs_.setup(in_rate, out_rate))
         return false;
     if (rs_.active() && !locked_) {
-        rs_.lock();
-        mlock(q27_, kStageChunk * 2 * sizeof(int32_t));
-        mlock(res_, kStageOut * 2 * sizeof(int32_t));
-        mlock(bytes_, kStageOut * 8);
-        locked_ = true;
+        const void* p[] = {rs_.coef(), rs_.buf(), q27_, res_, bytes_};
+        size_t n[] = {rs_.coef_bytes(), rs_.buf_bytes(), kStageChunk * 2 * sizeof(int32_t),
+                      kStageOut * 2 * sizeof(int32_t), kStageOut * 8};
+        for (int i = 0; i < 5; i++)
+            if (mlock(p[i], n[i]) != 0 && !lock_err_) {
+                lock_err_ = errno;
+                lock_size_ = n[i];
+            }
+        locked_ = !required_ || !lock_err_;
+        if (!locked_)
+            return false;
     }
     tpdf_.s = kStageSeed;
     return true;
@@ -92,23 +107,26 @@ void RateStage::reset()
 
 bool RateStage::run(const void* data, uint32_t frames, OutFormat f, StagePut put, void* ctx, uint32_t* used)
 {
-    uint32_t fb = out_bytes(f) * 2, done = 0;
+    uint32_t fb = out_bytes(f) * 2, done = 0, have = 0;
+    Tpdf* dither = f == OutFormat::S16 ? &tpdf_ : nullptr;
     while (done < frames) {
         uint32_t n = frames - done < kStageChunk ? frames - done : kStageChunk;
         q27_in(static_cast<const uint8_t*>(data) + size_t(done) * fb, n, f, q27_);
         uint32_t at = 0;
-        while (at < n) {
-            uint32_t took = 0;
-            uint32_t m = rs_.run(q27_ + size_t(at) * 2, n - at, res_, kStageOut, &took);
-            at += took;
-            if (m) {
-                q27_out(res_, m, f, 1 << 29, bytes_, f == OutFormat::S16 ? &tpdf_ : nullptr);
-                if (!put(ctx, bytes_, m)) {
+        while (at < n || have == kStageOut) {
+            if (have == kStageOut) {
+                if (!put(ctx, bytes_, have)) {
                     if (used)
                         *used = done + at;
                     return false;
                 }
+                have = 0;
             }
+            uint32_t took = 0;
+            uint32_t m = rs_.run(q27_ + size_t(at) * 2, n - at, res_, kStageOut - have, &took);
+            q27_out(res_, m, f, 1 << 29, bytes_ + size_t(have) * fb, dither);
+            at += took;
+            have += m;
             if (!took && !m)
                 break;
         }
@@ -116,7 +134,7 @@ bool RateStage::run(const void* data, uint32_t frames, OutFormat f, StagePut put
     }
     if (used)
         *used = frames;
-    return true;
+    return !have || put(ctx, bytes_, have);
 }
 
 bool RateStage::flush(OutFormat f, StagePut put, void* ctx)

@@ -23,6 +23,8 @@
 extern "C" {
 extern char __rt_start[] __attribute__((weak));
 extern char __rt_end[] __attribute__((weak));
+extern char __nolock_start[] __attribute__((weak));
+extern char __nolock_end[] __attribute__((weak));
 }
 
 namespace fa {
@@ -56,25 +58,63 @@ private:
     std::function<bool()> stop_;
 };
 
-size_t lock_range(const void* lo, const void* hi)
+struct LockPass {
+    bool lock = true;
+    size_t bytes = 0;
+    int err = 0;
+    const char* what = nullptr;
+    size_t size = 0;
+    bool null = false;
+};
+
+void lock_range(LockPass& p, const char* what, const void* lo, const void* hi)
 {
     uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE));
     uintptr_t a = uintptr_t(lo) & ~(page - 1);
     uintptr_t b = (uintptr_t(hi) + page - 1) & ~(page - 1);
-    if (b <= a || mlock(reinterpret_cast<void*>(a), b - a) != 0)
-        return 0;
-    return b - a;
+    if (b <= a)
+        return;
+    if (!p.lock) {
+        munlock(reinterpret_cast<void*>(a), b - a);
+    } else if (mlock(reinterpret_cast<void*>(a), b - a) == 0) {
+        p.bytes += b - a;
+    } else if (!p.err) {
+        p.err = errno;
+        p.what = what;
+        p.size = b - a;
+    }
+}
+
+void lock_range(LockPass& p, const char* what, const void* lo, size_t n)
+{
+    if (lo) {
+        lock_range(p, what, lo, static_cast<const char*>(lo) + n);
+    } else if (p.lock) {
+        p.null = true;
+        if (!p.err) {
+            p.err = ENOMEM;
+            p.what = what;
+            p.size = n;
+        }
+    }
 }
 
 int lock_writable(dl_phdr_info* info, size_t, void* data)
 {
-    size_t* total = static_cast<size_t*>(data);
+    LockPass& pass = *static_cast<LockPass*>(data);
     for (int i = 0; i < info->dlpi_phnum; i++) {
         const ElfW(Phdr)& p = info->dlpi_phdr[i];
         if (p.p_type != PT_LOAD || !(p.p_flags & PF_W))
             continue;
         const char* lo = reinterpret_cast<const char*>(info->dlpi_addr + p.p_vaddr);
-        *total += lock_range(lo, lo + p.p_memsz);
+        const char* hi = lo + p.p_memsz;
+        uintptr_t cut = uintptr_t(__nolock_start), cut_end = uintptr_t(__nolock_end);
+        if (cut && cut_end > cut && cut >= uintptr_t(lo) && cut_end <= uintptr_t(hi)) {
+            lock_range(pass, "data", lo, __nolock_start);
+            lock_range(pass, "data", __nolock_end, hi);
+            continue;
+        }
+        lock_range(pass, "data", lo, hi);
     }
     return 1;
 }
@@ -134,13 +174,15 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
                 eq_budget_[o][r][c] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, kEqRateList[r], c));
     ring_.set_wakers(&out_w_, &dec_w_);
     ev_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || ev_fd_ < 0)
-        fprintf(stderr, "funeos: engine eventfd: %s, the engine threads poll\n", strerror(errno));
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || ev_fd_ < 0)
+        fprintf(stderr, "funeos: engine eventfd: %s, the engine does not start\n", strerror(errno));
 }
 
 Engine::~Engine()
 {
     stop();
+    if (mix_held_)
+        pthread_join(mix_thread_, nullptr);
     if (szc_fd_ >= 0)
         close(szc_fd_);
     EqSet* e;
@@ -171,23 +213,37 @@ Engine::~Engine()
     delete[] x_buf_;
 }
 
-void Engine::lock_image()
+bool Engine::lock_image(bool lock)
 {
-    locked_bytes_ = 0;
-    rt_bytes_ = 0;
-    if (__rt_start && uintptr_t(__rt_end) > uintptr_t(__rt_start)) {
-        rt_bytes_ = lock_range(__rt_start, __rt_end);
-        locked_bytes_ += rt_bytes_;
+    LockPass p;
+    p.lock = lock;
+    if (__rt_start && uintptr_t(__rt_end) > uintptr_t(__rt_start))
+        lock_range(p, "rt", __rt_start, __rt_end);
+    size_t rt = p.bytes;
+    dl_iterate_phdr(lock_writable, &p);
+    lock_range(p, "ring", ring_.data(), ring_.data() + ring_.capacity());
+    lock_range(p, "work", work_, work_ + kMaxBlock * 2);
+    lock_range(p, "out", outbuf_, outbuf_ + kMaxBlock * 2 * 4);
+    lock_range(p, "hist", hist_, hist_ + kHistFrames * 2 * 4);
+    lock_range(p, "hist in", hist_in_, hist_in_ + kHistFrames * 2);
+    lock_range(p, "stats", stats_, stats_ + kMaxStreams);
+    lock_range(p, "live in", live_in_, live_in_ + kMaxBlock * 2);
+    if (live_locked_) {
+        lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
+        lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
     }
-    dl_iterate_phdr(lock_writable, &locked_bytes_);
-    locked_bytes_ += lock_range(ring_.data(), ring_.data() + ring_.capacity());
-    locked_bytes_ += lock_range(work_, work_ + kMaxBlock * 2);
-    locked_bytes_ += lock_range(outbuf_, outbuf_ + kMaxBlock * 2 * 4);
-    locked_bytes_ += lock_range(hist_, hist_ + kHistFrames * 2 * 4);
-    locked_bytes_ += lock_range(hist_in_, hist_in_ + kHistFrames * 2);
-    locked_bytes_ += lock_range(stats_, stats_ + kMaxStreams);
-    locked_bytes_ += lock_range(live_in_, live_in_ + kMaxBlock * 2);
-    locked_bytes_ += live_rs_.lock();
+    lock_range(p, "stage resampler", stage_rs_.coef(), stage_rs_.coef_bytes());
+    lock_range(p, "stage resampler", stage_rs_.buf(), stage_rs_.buf_bytes());
+    if (!lock)
+        return true;
+    rt_bytes_ = rt;
+    locked_bytes_ = p.bytes;
+    if (!p.err || (!rt_required_ && !p.null))
+        return true;
+    fprintf(stderr, "funeos: engine lock %s %zu KiB: %s, the engine does not start\n", p.what, p.size >> 10,
+            strerror(p.err));
+    lock_image(false);
+    return false;
 }
 
 bool Engine::start(int rt_priority)
@@ -200,8 +256,51 @@ bool Engine::start(int rt_priority)
         fprintf(stderr, "funeos: engine read ahead or crossfade buffer not allocated, the engine does not start\n");
         return false;
     }
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || !prime_w_.ok() || ev_fd_ < 0)
+        return false;
     take_pre(false);
-    lock_image();
+    if (!lock_image(true))
+        return false;
+    const char* what = "";
+    size_t size = 0;
+    if (int e = sink_->lock(rt_required_, what, size); e && rt_required_) {
+        fprintf(stderr, "funeos: engine lock %s %zu KiB: %s, the engine does not start\n", what, size >> 10,
+                strerror(e));
+        lock_image(false);
+        return false;
+    }
+    if (mix_held_) {
+        pthread_join(mix_thread_, nullptr);
+        mix_held_ = false;
+    }
+    bool dec_made = false, out_made = false;
+    auto fail = [&]() {
+        quit_ = true;
+        rt_clk_on_[0] = rt_clk_on_[1] = false;
+        if (out_made) {
+            out_w_.wake_all();
+            pthread_join(out_thread_, nullptr);
+        }
+        if (dec_made) {
+            dec_w_.wake_all();
+            pthread_join(dec_thread_, nullptr);
+        }
+        stop_prime();
+        mix_quit_ = true;
+        if (mix_started_) {
+            mix_w_.wake_all();
+            pthread_join(mix_thread_, nullptr);
+        }
+        mix_started_ = false;
+        lock_image(false);
+        return false;
+    };
+    auto first = [](std::atomic<int>& a) {
+        int e;
+        while ((e = a.load()) < 0)
+            sleep_us(100);
+        return e;
+    };
     quit_ = false;
     sink_->bind_quit(&quit_);
     uint32_t pv = 0;
@@ -214,38 +313,52 @@ bool Engine::start(int rt_priority)
     eq_cap_ = 0;
     out_dre_ = mixer_dre();
     out_fs_ = mixer_full_scale();
+    out_power_ = mixer_ && mixer_->has_power();
+    port_found_ = mixer_ ? mixer_->port_found() : -1;
     if (mixer_) {
         if (fd::board::kDop)
             mixer_->set_dop(false);
         int l = -1, r = -1;
         orig_volume_ = fd::board::kMixerReadback && mixer_->get_volume(l, r) ? std::max(l, r) : kSafeVolume;
-        mix_started_ = pthread_create(&mix_thread_, nullptr, mixer_main, this) == 0;
+        int ce = pthread_create(&mix_thread_, nullptr, mixer_main, this);
+        mix_started_ = ce == 0;
+        if (ce && rt_required_) {
+            fprintf(stderr, "funeos: engine mixer thread: %s, the engine does not start\n", strerror(ce));
+            return fail();
+        }
         if (mix_started_)
             pthread_setname_np(mix_thread_, "fd-mixer");
         if (mix_started_ && rt_priority > kMixPriority) {
             sched_param sp{};
             sp.sched_priority = kMixPriority;
-            rt_clk_on_[1] = pthread_setschedparam(mix_thread_, SCHED_FIFO, &sp) == 0 &&
-                            pthread_getcpuclockid(mix_thread_, &rt_clk_[1]) == 0;
+            int e = pthread_setschedparam(mix_thread_, SCHED_FIFO, &sp);
+            rt_clk_on_[1] = e == 0 && pthread_getcpuclockid(mix_thread_, &rt_clk_[1]) == 0;
+            if (e && rt_required_) {
+                fprintf(stderr, "funeos: engine mixer thread SCHED_FIFO %d: %s, the engine does not start\n",
+                        kMixPriority, strerror(e));
+                return fail();
+            }
         }
     }
     dec_nice_.store(kNoNice, std::memory_order_relaxed);
-    prime_started_ = pthread_create(&prime_thread_, nullptr, prime_main, this) == 0;
+    dec_first_.store(-1);
+    out_stack_.store(-1);
+    int pe = pthread_create(&prime_thread_, nullptr, prime_main, this);
+    prime_started_ = pe == 0;
+    if (pe && rt_required_) {
+        fprintf(stderr, "funeos: engine prime thread: %s, the engine does not start\n", strerror(pe));
+        return fail();
+    }
     if (prime_started_)
         pthread_setname_np(prime_thread_, "fd-prime");
-    if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0) {
-        quit_ = true;
-        rt_clk_on_[1] = false;
-        stop_prime();
-        mix_quit_ = true;
-        if (mix_started_) {
-            mix_w_.wake_all();
-            pthread_join(mix_thread_, nullptr);
-        }
-        mix_started_ = false;
-        return false;
-    }
+    if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0)
+        return fail();
+    dec_made = true;
     pthread_setname_np(dec_thread_, "fd-decode");
+    if (int e = rt_required_ ? first(dec_first_) : 0) {
+        fprintf(stderr, "funeos: engine decode nice -5: %s, the engine does not start\n", strerror(e));
+        return fail();
+    }
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 256 * 1024);
@@ -254,15 +367,25 @@ bool Engine::start(int rt_priority)
     if (rt_priority > 0) {
         sched_param sp{};
         sp.sched_priority = rt_priority;
+        int e = 0;
 #if defined(__ANDROID_API__) && __ANDROID_API__ < 28
         out_started = pthread_create(&out_thread_, &attr, output_main, this) == 0;
-        rt_ = out_started && pthread_setschedparam(out_thread_, SCHED_FIFO, &sp) == 0;
+        e = out_started ? pthread_setschedparam(out_thread_, SCHED_FIFO, &sp) : 0;
+        rt_ = out_started && e == 0;
 #else
         pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
         pthread_attr_setschedpolicy(&attr, SCHED_FIFO);
         pthread_attr_setschedparam(&attr, &sp);
-        rt_ = out_started = pthread_create(&out_thread_, &attr, output_main, this) == 0;
+        e = pthread_create(&out_thread_, &attr, output_main, this);
+        rt_ = out_started = e == 0;
 #endif
+        if (e && rt_required_) {
+            pthread_attr_destroy(&attr);
+            out_made = out_started;
+            fprintf(stderr, "funeos: engine output thread SCHED_FIFO %d: %s, the engine does not start\n",
+                    rt_priority, strerror(e));
+            return fail();
+        }
     }
     if (!out_started) {
         pthread_attr_destroy(&attr);
@@ -270,22 +393,16 @@ bool Engine::start(int rt_priority)
         pthread_attr_setstacksize(&attr, 256 * 1024);
         if (pthread_create(&out_thread_, &attr, output_main, this) != 0) {
             pthread_attr_destroy(&attr);
-            quit_ = true;
-            rt_clk_on_[1] = false;
-            dec_w_.wake_all();
-            pthread_join(dec_thread_, nullptr);
-            stop_prime();
-            mix_quit_ = true;
-            if (mix_started_) {
-                mix_w_.wake_all();
-                pthread_join(mix_thread_, nullptr);
-            }
-            mix_started_ = false;
-            return false;
+            return fail();
         }
     }
+    out_made = true;
     pthread_attr_destroy(&attr);
     pthread_setname_np(out_thread_, "fd-output");
+    if (int e = rt_required_ ? first(out_stack_) : 0) {
+        fprintf(stderr, "funeos: engine output stack lock 64 KiB: %s, the engine does not start\n", strerror(e));
+        return fail();
+    }
     rt_clk_on_[0] = rt_ && pthread_getcpuclockid(out_thread_, &rt_clk_[0]) == 0;
     if (void (*fn)() = start_fn_.load())
         fn();
@@ -346,12 +463,14 @@ void Engine::stop()
     mix_quit_ = true;
     if (mix_started_) {
         mix_w_.wake_all();
-        pthread_join(mix_thread_, nullptr);
+        mix_held_ = mix_powering_;
+        if (!mix_held_)
+            pthread_join(mix_thread_, nullptr);
     }
     mix_started_ = false;
-    if (mixer_ && orig_volume_ >= 0)
+    if (mixer_ && orig_volume_ >= 0 && !mix_held_)
         mixer_->set_volume(orig_volume_ > 0 ? std::min(orig_volume_, kSafeVolume) : kSafeVolume);
-    if (mixer_ && fd::board::kDop)
+    if (mixer_ && fd::board::kDop && !mix_held_)
         mixer_->set_dop(false);
     started_ = false;
 }
@@ -528,8 +647,6 @@ void Engine::play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t
 {
     DecodeCmd c{DecodeCmd::Play, new std::vector<QueueEntry>(queue), copy_keys(keys), index, frame, 0, false};
     c.rate = rate;
-    if (prep_cut_.load(std::memory_order_relaxed))
-        play_mark_.store(1, std::memory_order_relaxed);
     push_cmd(c, true);
 }
 
@@ -604,13 +721,27 @@ void Engine::reroute()
 void Engine::push_out(const OutputCmd& c)
 {
     if (deferred_ && !started_) {
-        if (!down_)
+        if (!down_) {
             pre_out_.push_back(c);
+            pre_out_.back().volume = vol_want_.exchange(-1);
+        }
         return;
     }
-    while (!ui_out_.push(c))
+    OutputCmd q = c;
+    q.volume = vol_want_.exchange(-1);
+    while (!ui_out_.push(q))
         sleep_us(1000);
     out_w_.wake(WakeCmd);
+}
+
+void Engine::post_volume(int v)
+{
+    int at = int((ui_out_.pushed() + uint32_t(pre_out_.size())) & kVolAt) << kVolAtShift;
+    int was = vol_want_.load();
+    while (!vol_want_.compare_exchange_weak(was, at | v | (was >= 0 ? was & kVolNow : 0))) {
+    }
+    if (was < 0)
+        out_w_.wake(WakeCmd);
 }
 
 void Engine::pause()
@@ -646,12 +777,12 @@ void Engine::set_volume(int value, bool known)
     int v = std::max(0, std::min(kMaxVolume, value));
     if (!known)
         v = std::min(v, kSafeVolume);
-    push_out(OutputCmd{OutputCmd::Volume, 0, 0, false, v});
+    post_volume(v);
 }
 
 void Engine::lower_volume_now(int value)
 {
-    push_out(OutputCmd{OutputCmd::Volume, 0, 0, true, std::max(0, std::min(kMaxVolume, value))});
+    post_volume(std::max(0, std::min(kMaxVolume, value)) | kVolNow);
 }
 
 void Engine::set_dac_cap(int value) { dac_cap_ = std::max(0, std::min(kMaxVolume, value)); }
@@ -663,13 +794,25 @@ void Engine::set_filter(int value)
         filter_want_ = value;
         mix_w_.wake(WakePrefs);
     }
-    if (fd::board::kNosFilter >= 0)
-        push_out(OutputCmd{OutputCmd::Nos, 0, 0, false, nos ? 1 : 0});
+    if (fd::board::kNosFilter >= 0 && nos_want_.exchange(nos ? 1 : 0) < 0)
+        out_w_.wake(WakeCmd);
 }
 
 void Engine::set_full_scale(int value)
 {
     push_out(OutputCmd{OutputCmd::FullScale, 0, 0, false, value});
+}
+
+void Engine::set_port(int value)
+{
+    push_out(OutputCmd{OutputCmd::Port, 0, 0, false, value});
+}
+
+void Engine::mute_line(bool on)
+{
+    if (on)
+        line_mute_.store(true);
+    push_out(OutputCmd{OutputCmd::LineMute, 0, 0, false, on ? 1 : 0});
 }
 
 void Engine::set_balance(int half_db)
@@ -685,7 +828,7 @@ void Engine::set_jack(bool in)
 
 void Engine::set_jack(JackRead r)
 {
-    if (r == JackRead::Unknown && !fd::board::kJackDetectMs)
+    if (r == JackRead::Unknown && fd::board::kJackKind == fd::board::JackKind::None)
         r = JackRead::In;
     if (r != JackRead::Unknown) {
         jack_grace_.store(0, std::memory_order_release);
@@ -733,13 +876,14 @@ void Engine::set_long_buffer(bool on)
 
 bool Engine::lpa_sample(LpaSample& s) const
 {
-    uint32_t w[14];
+    uint32_t w[16];
     if (!lpa_words_.load(w))
         return false;
     auto u64 = [&](int i) { return uint64_t(w[i + 1]) << 32 | w[i]; };
     s.on = w[0] & 1;
     s.full = w[0] & 2;
     s.fresh = w[0] & 4;
+    s.bound_on = w[0] & 8;
     s.rate = w[1];
     s.steps = w[2];
     s.period = w[3];
@@ -748,6 +892,7 @@ bool Engine::lpa_sample(LpaSample& s) const
     s.step_boot_ns = int64_t(u64(8));
     s.step_hw = u64(10);
     s.written = u64(12);
+    s.bound = u64(14);
     return true;
 }
 
@@ -802,6 +947,78 @@ bool output_line(const EngineEvent& ev, char* out, size_t n)
         snprintf(out, n, "funeos: output: lpa deep after %u ms, %u of %u", ev.ms, ev.token, kLpaRearms);
     else
         return false;
+    return true;
+}
+
+bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n)
+{
+    if (ev.type != EngineEvent::LpaTrace)
+        return false;
+    static const char* const kinds[kTraceKinds] = {"first step", "refused",      "open prepare", "no step",
+                                                   "xrun deep",  "xrun shallow", "run ahead",    "poll error",
+                                                   "write prepare", "no room"};
+    static const char* const states[] = {"open",     "setup",  "prepared",  "running",     "xrun",
+                                         "draining", "paused", "suspended", "disconnected"};
+    static const char* const steps[] = {"codec or mixer", "open", "other"};
+    uint32_t kind = ev.token >> 24;
+    int st = int16_t(ev.speed);
+    const char* state = st >= 0 && st < int(sizeof states / sizeof states[0]) ? states[st] : "none";
+    char wake[40] = "no wake";
+    if (ev.at_us >= 0)
+        snprintf(wake, sizeof wake, "%lld ms since the wake", (long long)ev.at_us);
+    char since[40] = "none";
+    if (ev.gen != UINT32_MAX)
+        snprintf(since, sizeof since, "%u ms ago", ev.gen);
+    int at = snprintf(out, n, "funeos: lpa trace %s %u trip %u: %u Hz %u bit", kind < kTraceKinds ? kinds[kind] : "?",
+                      ev.token & 0xffffff, ev.stream, ev.fmt.rate, unsigned(ev.fmt.bits));
+    if (at < 0 || size_t(at) >= n)
+        return true;
+    char* p = out + at;
+    size_t left = n - size_t(at);
+    uint32_t lo = uint32_t(ev.frame), hi = uint32_t(ev.frame >> 32);
+    switch (kind) {
+    case TraceFirstStep:
+        snprintf(p, left, ", open %u, first step %u ms after the start, %s", ev.gen, ev.ms, ev.fresh ? "cold" : "warm");
+        break;
+    case TraceRefused:
+        snprintf(p, left, ", period %u, %u periods, at %s, errno %u", ev.gen, ev.track,
+                 ev.delay < 3 ? steps[ev.delay] : "?", ev.ms);
+        break;
+    case TraceOpenPrepare:
+    case TraceWritePrepare:
+        snprintf(p, left, ", errno %u, state %s", ev.ms, state);
+        break;
+    case TraceNoStep:
+        snprintf(p, left,
+                 ", %u steps since the open, %u since the wake, last step %u ms ago, %u ms mono, %u queued, "
+                 "repeat %u ms, %s, state %s",
+                 ev.gen, ev.track, ev.delay, ev.ms, lo, hi, wake, state);
+        break;
+    case TraceXrunDeep:
+    case TraceXrunShallow:
+        snprintf(p, left,
+                 ", last record %s, %u queued at the last step, %u frames since the open, %u ms since it, "
+                 "stalled %u, %s, state %s%s%s",
+                 since, ev.track, ev.delay, ev.ms, lo, wake, state, ev.fresh ? ", after a write prepare" : "",
+                 ev.parks ? ", ring empty" : "");
+        break;
+    case TraceAhead: {
+        char closed[56] = "no window closed";
+        if (ev.gen != UINT32_MAX)
+            snprintf(closed, sizeof closed, "window closed %u ms ago by %s", ev.gen, ev.fresh ? "hw" : "time");
+        snprintf(p, left, ", trip at %u ms, over %u ms, seek %u ms back, %s, %s", ev.delay, ev.ms, lo, closed, wake);
+        break;
+    }
+    case TracePollError:
+        snprintf(p, left, ", in the %s, revents 0x%x, state %s, broken %d", ev.delay ? "write" : "wait", ev.ms, state,
+                 ev.fresh ? 1 : 0);
+        break;
+    case TraceNoRoom:
+        snprintf(p, left, ", %u ms waited, %u queued, state %s", ev.ms, lo, state);
+        break;
+    default:
+        break;
+    }
     return true;
 }
 
@@ -989,7 +1206,7 @@ void Engine::prime_loop()
                 if (s.ready_at(off, n) != Ready::Wait)
                     return true;
                 s.want_at(off, n, &prime_w_);
-                prime_w_.wait(WakeData | WakeCmd, mono_ns() + stream_step_ns(), 2000,
+                prime_w_.wait(WakeData | WakeCmd, mono_ns() + stream_step_ns(),
                               [&]() { return gone() || s.ready_at(off, n) != Ready::Wait; });
             }
         }, gone);
@@ -1225,13 +1442,20 @@ void Engine::mixer_loop()
             gated = false;
         } else if (op == MixSettled) {
             settled();
+        } else if (op == MixPower) {
+            mix_powering_ = true;
+            mix_power_ok_.store(!mix_quit_ && mixer_->power_on(), std::memory_order_relaxed);
+            mix_powering_ = false;
         } else if (op == MixSzc) {
             if (szc_fd_ < 0)
                 szc_fd_ = open(szc_param_, O_RDONLY | O_CLOEXEC);
             char b[8] = {};
             ssize_t n = szc_fd_ >= 0 ? pread(szc_fd_, b, sizeof b - 1, 0) : -1;
-            bool ramp = n <= 0 || (b[0] == '2' && (b[1] == '\n' || b[1] == 0));
-            drop_wait_ms_.store(ramp ? ramp_mute_ms_ : pcm_mute_ms_, std::memory_order_relaxed);
+            bool ramp = b[0] == '2' && (b[1] == '\n' || b[1] == 0);
+            if (n <= 0)
+                fprintf(stderr, "funeos: rate drop: %s unread: %s, the close drains\n", szc_param_,
+                        n < 0 ? strerror(errno) : "empty");
+            drop_wait_ms_.store(n <= 0 ? -1 : ramp ? ramp_mute_ms_ : pcm_mute_ms_, std::memory_order_relaxed);
         } else if (op == MixFade) {
             if (!gated && last > 0 && arg == FadeOut) {
                 fade(last, false);
@@ -1258,7 +1482,7 @@ void Engine::mixer_loop()
     int cmd = 0;
     while (!mix_quit_) {
         bool watch = settle_watch_.load(std::memory_order_relaxed);
-        mix_w_.wait(WakeCmd | WakePrefs, watch ? mono_ns() + kSettlePollNs : second_backstop(), 5000, [&]() {
+        mix_w_.wait(WakeCmd | WakePrefs, watch ? mono_ns() + kSettlePollNs : second_backstop(), [&]() {
             int v = mix_want_.load();
             return mix_quit_.load() || !mix_q_.empty() || prefs_moved() || (!gated && v >= 0 && v != last);
         });
@@ -1307,7 +1531,10 @@ void Engine::decode_loop()
         return e;
     };
     int nice = -5;
-    bool slow_ok = renice(-5) == 0;
+    int e0 = renice(-5);
+    dec_first_.store(e0);
+    bool slow_ok = e0 == 0;
+    bool refused = false;
     auto set_nice = [&](int n) {
         if (n == -5)
             ui_floor_.store(UINT32_MAX, std::memory_order_release);
@@ -1316,6 +1543,13 @@ void Engine::decode_loop()
         int e = renice(n);
         if (e == 0) {
             nice = n;
+            refused = false;
+            return;
+        }
+        if (rt_required_) {
+            if (!refused)
+                fprintf(stderr, "funeos: decode nice %d refused: %s\n", n, strerror(e));
+            refused = true;
             return;
         }
         slow_ok = false;
@@ -1374,12 +1608,14 @@ void Engine::decode_loop()
     uint32_t floor_gen = 1;
     uint32_t dry = 0, dry_key = 0;
     bool wrote = false;
+    uint64_t reach = 0;
     uint32_t put_due = 0, put_gen = 0;
     uint32_t done = 0;
     struct Hist {
         uint32_t gen, track, key;
         uint64_t at;
         uint32_t rate, speed;
+        bool dead;
     } hist[32] = {};
     uint32_t hn = 0;
     bool held = false;
@@ -1478,13 +1714,13 @@ void Engine::decode_loop()
         out_w_.wake(WakeCmd);
     };
     auto cmd_ready = [&]() { return !dec_cmds_.empty() || quit_.load(); };
-    auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready); };
+    auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), cmd_ready); };
     auto room_wait = [&](uint32_t need, uint64_t rate, bool batch) {
         ring_.want_room(need);
         int64_t until = room_backstop(need, rate);
         if (stalled)
             until = std::min(until, mono_ns() + stream_step_ns());
-        dec_w_.wait(WakeCmd | WakeRoom, until, 2000,
+        dec_w_.wait(WakeCmd | WakeRoom, until,
                     [&]() { return cmd_ready() || batch_on() != batch || ring_.has_room(need); });
         ring_.want_room(0);
     };
@@ -1501,9 +1737,13 @@ void Engine::decode_loop()
         ring_.commit(r);
         if (r->kind == REC_DATA)
             ring_put_ += r->frames * frame_bytes(r->fmt);
-        if (r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag)) {
-            dry = 0;
-            wrote = true;
+        if (!wrote && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag)) {
+            reach += r->frames;
+            uint64_t need = uint64_t(sink_period_ns_.load(std::memory_order_relaxed)) * r->fmt.rate;
+            if (reach >= (need + 999999999) / 1000000000) {
+                dry = 0;
+                wrote = true;
+            }
         }
         if (put_due && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag) &&
             int32_t(r->gen - put_gen) >= 0) {
@@ -1523,13 +1763,14 @@ void Engine::decode_loop()
         out_w_.wake(WakeCmd);
     };
     bool quieted = false;
-    auto event = [&](EngineEvent::Type t, uint32_t track) {
+    auto event = [&](EngineEvent::Type t, uint32_t track, bool parks = false) {
         EngineEvent ev;
         ev.type = t;
         ev.track = track;
         ev.token = floor_gen;
         ev.delay = dry;
         ev.stream = dry_key;
+        ev.parks = parks;
         events_dec_.push(ev);
         note_event();
     };
@@ -1569,7 +1810,7 @@ void Engine::decode_loop()
         if (dec) {
             gen = next_gen++;
             hist[hn++ % 32] = Hist{gen, cur, key_of(cur), frame, dec->format().rate,
-                                   cur < queue.size() ? queue[cur].speed : kStretchUnity};
+                                   cur < queue.size() ? queue[cur].speed : kStretchUnity, false};
         }
         return true;
     };
@@ -1577,6 +1818,8 @@ void Engine::decode_loop()
         int64_t now = mono_ns();
         if (!stalled) {
             if (ring_.used_bytes() && ring_ms() >= kStallMarkMs)
+                return;
+            if (fd::board::kLpaSleep && ring_ms() + lpa_ms() >= kStallMarkMs)
                 return;
             if (fresh) {
                 if (!gap_end && !in_rec)
@@ -1623,7 +1866,7 @@ void Engine::decode_loop()
     auto stream_wait = [&](auto ready) {
         uint32_t room = stall_room();
         ring_.want_room(room);
-        dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(), 2000,
+        dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(),
                     [&]() { return ready() || (room && ring_.has_room(room)); });
         ring_.want_room(0);
     };
@@ -1734,6 +1977,29 @@ void Engine::decode_loop()
         live_in_fb_ = uint32_t(live_fmt.channels) * live_fmt.bytes;
         live_fill_ = 0;
         live_pipe_ = 0;
+        if (!live_locked_) {
+            int64_t t0 = mono_ns();
+            live_rs_.alloc();
+            LockPass p;
+            lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
+            lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
+            live_locked_ = !p.err || (!rt_required_ && !p.null);
+            if (!live_locked_) {
+                fprintf(stderr, "funeos: engine lock live resampler %zu KiB: %s, the live stream ends\n", p.size >> 10,
+                        strerror(p.err));
+                live_cur_ = c.key;
+                end_live(LiveEnd::Lock, p.err);
+                uint32_t pend = c.key;
+                live_pend_.compare_exchange_strong(pend, 0);
+                live_ended();
+                if (void (*fn)() = live_end_fn_.load())
+                    fn();
+                return;
+            }
+            if (debug_.load(std::memory_order_relaxed))
+                fprintf(stderr, "funeos: live resampler reserved, locked %zu KiB in %lld us\n", p.bytes >> 10,
+                        (long long)((mono_ns() - t0) / 1000));
+        }
         gen = next_gen++;
         OutputCmd go{OutputCmd::Resume, gen, c.key, false, 0};
         go.order = c.order;
@@ -1741,7 +2007,7 @@ void Engine::decode_loop()
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
-        hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0, 0, kStretchUnity};
+        hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0, 0, kStretchUnity, false};
         frame = 0;
         live_eof_ = false;
         live_cur_ = c.key;
@@ -1778,7 +2044,7 @@ void Engine::decode_loop()
             if (void (*fn)() = live_end_fn_.load())
                 fn();
         };
-        WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), 10000, cmd_ready, live_fd);
+        WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), cmd_ready, live_fd);
         if (e == WaitEnd::FdError) {
             short rev = dec_w_.revents();
             int soerr = 0;
@@ -1867,6 +2133,7 @@ void Engine::decode_loop()
     auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
         wrote = false;
+        reach = at;
         cur = i;
         gen = next_gen++;
         StreamSource* bs = ra->current_stream();
@@ -1874,7 +2141,7 @@ void Engine::decode_loop()
         gen_fresh = announced;
         gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
         tube_k = queue[i].tube;
-        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0, queue[i].speed};
+        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0, queue[i].speed, false};
         frame = at;
         stall_key = key_of(i);
         stage_open(i, at);
@@ -2180,7 +2447,7 @@ void Engine::decode_loop()
             prepare_next(i);
             if (!ok) {
                 dry_up(key_of(i));
-                event(EngineEvent::ReadFailed, key_of(i));
+                event(EngineEvent::ReadFailed, key_of(i), stream && stream_fails);
                 if (failed(stream))
                     return;
                 i++;
@@ -2230,7 +2497,7 @@ void Engine::decode_loop()
             if (!dec) {
                 fprintf(stderr, "funeos: decode %s: %s\n", p.c_str(), err.c_str());
                 dry_up(key_of(i));
-                event(EngineEvent::DecodeFailed, key_of(i));
+                event(EngineEvent::DecodeFailed, key_of(i), stream && stream_fails);
                 if (failed(stream))
                     return;
                 i++;
@@ -2359,7 +2626,9 @@ void Engine::decode_loop()
                 pending.i = c.index;
                 cur = c.index;
             } else if (c.type == DecodeCmd::Edit) {
-                uint32_t w = written();
+                uint32_t played = play_pos().gen, w = written();
+                std::vector<QueueEntry> was = std::move(queue);
+                std::vector<uint32_t> was_keys = std::move(keys);
                 take(c);
                 uint32_t keep = w;
                 if (w && !keys.empty() && c.index < keys.size())
@@ -2394,20 +2663,41 @@ void Engine::decode_loop()
                         open_track(c.index + 1, 0, 0, true);
                 } else {
                     skipped = true;
-                    drop(keep + 1, next_gen, false, DropKeep);
+                    uint32_t last = keep, at = c.index;
+                    for (uint32_t j = 0; j < 32 && c.index + 1 < queue.size(); j++) {
+                        Hist& h = hist[(hn + j) % 32];
+                        const QueueEntry& e = queue[c.index + 1];
+                        if (h.gen <= last || h.dead)
+                            continue;
+                        if (h.key != key_of(c.index + 1) || h.speed != e.speed)
+                            break;
+                        if (last == keep) {
+                            uint32_t wk = h.track < was_keys.size() ? was_keys[h.track] : h.track;
+                            const QueueEntry* o = h.track < was.size() && wk == h.key ? &was[h.track] : nullptr;
+                            bool same = o && o->gain == e.gain && o->tube == e.tube && o->gapless == e.gapless;
+                            if (h.gen > w || !(same || played >= h.gen))
+                                break;
+                        }
+                        h.track = c.index + 1;
+                        last = h.gen;
+                        at = c.index + 1;
+                    }
+                    drop(last + 1, next_gen, false, DropKeep);
+                    for (Hist& h : hist)
+                        h.dead |= h.gen > last;
                     if (kh)
                         kh->track = c.index;
-                    if (tail_gen && keep == tail_gen) {
+                    if (tail_gen && last == tail_gen) {
                         tail_gen = 0;
-                        open_track(c.index, tail_frame, 0, false);
+                        open_track(at, tail_frame, 0, false);
                     } else {
-                        if (keep != gen)
+                        if (last != gen)
                             drop_tail();
-                        if (dec && gen == keep && c.index < queue.size()) {
-                            cur = c.index;
+                        if (dec && gen == last && at < queue.size()) {
+                            cur = at;
                             preload_next();
                         } else {
-                            open_track(c.index + 1, 0, 0, true);
+                            open_track(at + 1, 0, 0, true);
                         }
                     }
                 }
@@ -2452,8 +2742,9 @@ void Engine::decode_loop()
                     gen = next_gen++;
                     gen_fresh = false;
                     post_index(dec_sd, cur);
-                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate, queue[cur].speed};
+                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate, queue[cur].speed, false};
                     frame = at;
+                    reach = at;
                     stage_open(cur, at);
                     if (deferred)
                         preload_next();
@@ -2470,8 +2761,10 @@ void Engine::decode_loop()
                     open_track(t, c.frame, rate, false);
                 }
             }
-            if (c.req)
+            if (c.req) {
                 req_done_.store(c.req, std::memory_order_release);
+                out_w_.wake(WakeCmd);
+            }
             if (c.start) {
                 if (!ui_floor_.load(std::memory_order_relaxed))
                     ui_floor_.store(UINT32_MAX, std::memory_order_release);
@@ -2635,8 +2928,7 @@ void Engine::decode_loop()
                 }
             }
         }
-        bool scaled = st && stretch_start_.load(std::memory_order_relaxed);
-        uint32_t rec = st ? (scaled ? kChunkBytes * kStretchUnity / speed : kChunkBytes) / fb : frames;
+        uint32_t rec = st ? kChunkBytes * kStretchUnity / speed / fb : frames;
         StreamSource* cs = ra->current_stream();
         if (cs && !ending) {
             uint64_t len = dec->length();
@@ -2668,7 +2960,7 @@ void Engine::decode_loop()
         bool turned = rate == ring_rate && ring_.passed(turn_at);
         uint64_t nice_rate = turned ? rate : std::max(rate, rate != ring_rate ? ring_rate : turn_from);
         uint32_t nice_mark = refill_mark(nice_rate);
-        uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate, scaled ? speed : kStretchUnity);
+        uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate, speed);
         if (!high || !slow_ok)
             pace.arm(false);
         uint32_t put_new = ring_put_ - pace.put;
@@ -2704,7 +2996,7 @@ void Engine::decode_loop()
             uint32_t room = cap - high / 2 - (ring_.used_bytes() - std::min(ring_.used_bytes(), filled));
             int64_t to_low = std::max<int64_t>(int64_t(uint64_t(filled - high / 2) * 1000000000ull / rate), 2000000);
             ring_.want_room(room);
-            dec_w_.wait(WakeCmd | WakeRoom, std::min(hold_until, now + to_low), 2000,
+            dec_w_.wait(WakeCmd | WakeRoom, std::min(hold_until, now + to_low),
                         [&]() { return cmd_ready() || hold_ms_.load() != hold_seen || ring_.has_room(room); });
             ring_.want_room(0);
             continue;
@@ -2831,11 +3123,12 @@ void Engine::decode_loop()
                 put(r);
                 if (pace.measuring())
                     pace.committed(ring_.head() - r->size, ring_put_ - m * fb, cpu_now() - pace.from,
-                                   int64_t(m) * 1000000000 / f.rate * (scaled ? speed : kStretchUnity) / kStretchUnity);
+                                   int64_t(m) * 1000000000 / f.rate * speed / kStretchUnity);
                 pace.from = -1;
                 fresh = false;
                 gap_end = false;
-                stream_fails = 0;
+                if (wrote)
+                    stream_fails = 0;
             }
             if (gone) {
                 pace.from = -1;
@@ -2869,7 +3162,7 @@ void Engine::decode_loop()
             if (n < 0 || (dec->length() && ends < dec->length() && dec->length() - ends > dec->end_slack())) {
                 fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].path.c_str(),
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
-                event(EngineEvent::DecodeFailed, key_of(cur));
+                event(EngineEvent::DecodeFailed, key_of(cur), cs && stream_fails);
                 if (cs && stream_fails) {
                     drop_tail();
                     park(cur);
@@ -2923,7 +3216,8 @@ void Engine::decode_loop()
         frame += uint64_t(n);
         fresh = false;
         gap_end = false;
-        stream_fails = 0;
+        if (wrote)
+            stream_fails = 0;
     }
     end_live(LiveEnd::None, 0);
     drop_tail();

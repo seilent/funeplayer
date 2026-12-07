@@ -1,17 +1,17 @@
 #include "resample.h"
+#include "eq.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <sys/mman.h>
 
 namespace fa {
 
 namespace {
 
-constexpr uint32_t kBufFrames = kRsChunk + 2 * kRsMaxTaps;
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kCut = 0.92;
+constexpr uint32_t kHalfMinOut = 352800;
 
 uint32_t gcd(uint32_t a, uint32_t b)
 {
@@ -37,6 +37,23 @@ int32_t dot(const int32_t* c, const int32_t* x, uint32_t n)
         a += int64_t(c[k + 2]) * x[2 * k + 4];
         a += int64_t(c[k + 3]) * x[2 * k + 6];
     }
+    return clamp32(a >> 30);
+}
+
+template <uint32_t S>
+int32_t fold(const int32_t* c, const int32_t* x, uint32_t h)
+{
+    int64_t a = int64_t(1) << 29;
+    uint32_t k = 0, j = 4 * h;
+    for (; k + 4 * S <= h; k += 4 * S, j -= 8 * S) {
+        a += int64_t(c[k]) * (x[2 * k] + x[j]);
+        a += int64_t(c[k + S]) * (x[2 * k + 2 * S] + x[j - 2 * S]);
+        a += int64_t(c[k + 2 * S]) * (x[2 * k + 4 * S] + x[j - 4 * S]);
+        a += int64_t(c[k + 3 * S]) * (x[2 * k + 6 * S] + x[j - 6 * S]);
+    }
+    for (; k < h; k += S, j -= 2 * S)
+        a += int64_t(c[k]) * (x[2 * k] + x[j]);
+    a += int64_t(c[h]) * x[2 * h];
     return clamp32(a >> 30);
 }
 
@@ -68,10 +85,18 @@ void plan(uint32_t in_rate, uint32_t out_rate, uint32_t& l, uint32_t& m, uint32_
 
 }
 
-Resampler::Resampler(uint32_t coef_cap) : cap_(coef_cap)
+Resampler::Resampler(uint32_t coef_cap, bool half, bool sig, bool later) : cap_(coef_cap), half_rows_(half), sig_(sig)
 {
-    coef_ = static_cast<int32_t*>(calloc(cap_, sizeof(int32_t)));
-    buf_ = static_cast<int32_t*>(calloc(size_t(kBufFrames) * 2, sizeof(int32_t)));
+    if (!later)
+        alloc();
+}
+
+void Resampler::alloc()
+{
+    if (!coef_)
+        coef_ = static_cast<int32_t*>(calloc(cap_, sizeof(int32_t)));
+    if (!buf_)
+        buf_ = static_cast<int32_t*>(calloc(size_t(kRsBufFrames) * 2, sizeof(int32_t)));
 }
 
 Resampler::~Resampler()
@@ -165,7 +190,14 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
     den_ = l;
     step_q_ = m / l;
     step_r_ = m % l;
-    design(l, taps_, l, kCut * double(std::min(in_rate, out_rate)) / double(in_rate));
+    bool hb = half_rows_ && in_rate == 2 * out_rate && out_rate >= kHalfMinOut;
+    design(l, taps_, l, (hb ? 1.0 : kCut) * double(std::min(in_rate, out_rate)) / double(in_rate));
+    fold_ = l == 1 && !coef_[taps_ - 1];
+    for (uint32_t k = 0; fold_ && k < taps_ / 2 - 1; k++)
+        fold_ = coef_[k] == coef_[taps_ - 2 - k];
+    half_ = fold_ && hb;
+    for (uint32_t k = 1; half_ && k < taps_ / 2 - 1; k += 2)
+        half_ = !coef_[k];
     active_ = true;
     reset();
     return true;
@@ -178,6 +210,7 @@ bool Resampler::setup_servo(uint32_t rate)
     bool same = active_ && servo_ && rate == in_rate_;
     in_rate_ = out_rate_ = rate;
     servo_ = true;
+    fold_ = half_ = false;
     phases_ = kRsServoPhases;
     taps_ = kRsServoTaps;
     den_ = kRsServoScale;
@@ -195,12 +228,6 @@ void Resampler::set_drift(int32_t ppb)
     int64_t step = int64_t(den_) + (int64_t(den_) * ppb + (ppb >= 0 ? 500000000 : -500000000)) / 1000000000;
     step_q_ = uint32_t(step / den_);
     step_r_ = uint32_t(step % den_);
-}
-
-size_t Resampler::lock()
-{
-    size_t c = size_t(cap_) * sizeof(int32_t), b = size_t(kBufFrames) * 2 * sizeof(int32_t);
-    return (mlock(coef_, c) == 0 ? c : 0) + (mlock(buf_, b) == 0 ? b : 0);
 }
 
 void Resampler::reset()
@@ -226,13 +253,32 @@ uint32_t Resampler::flush(int32_t* out, uint32_t cap)
     if (!active_)
         return 0;
     uint32_t pad = taps_ / 2;
-    if (have_ + pad > kBufFrames)
+    if (have_ + pad > kRsBufFrames)
         compact();
     uint32_t end = have_;
     memset(buf_ + size_t(have_) * 2, 0, size_t(pad) * 2 * sizeof(int32_t));
     have_ += pad;
     uint32_t made = produce(out, cap, end);
     reset();
+    return made;
+}
+
+void Resampler::cut(uint32_t frames)
+{
+    have_ -= std::min(frames, have_);
+}
+
+int32_t* Resampler::window(uint32_t& room)
+{
+    room = kRsBufFrames - have_;
+    return buf_ + size_t(have_) * 2;
+}
+
+uint32_t Resampler::commit(uint32_t frames, int32_t* out, uint32_t cap)
+{
+    have_ += frames;
+    uint32_t made = produce(out, cap, UINT32_MAX);
+    compact();
     return made;
 }
 
@@ -252,8 +298,10 @@ uint32_t Resampler::produce(int32_t* out, uint32_t cap, uint32_t end)
             for (uint32_t k = 0; k < t; k++)
                 mix_[k] = c0[k] + int32_t((int64_t(c1[k] - c0[k]) * mu) >> kRsServoShift);
         }
-        out[2 * made] = dot(c, x, t);
-        out[2 * made + 1] = dot(c, x + 1, t);
+        int32_t l = fold_ ? (half_ ? fold<2>(c, x, back) : fold<1>(c, x, back)) : dot(c, x, t);
+        int32_t r = fold_ ? (half_ ? fold<2>(c, x + 1, back) : fold<1>(c, x + 1, back)) : dot(c, x + 1, t);
+        out[2 * made] = sig_ ? clamp_sig(l) : l;
+        out[2 * made + 1] = sig_ ? clamp_sig(r) : r;
         made++;
         frac_ += step_r_;
         pos_ += step_q_;
@@ -276,7 +324,7 @@ uint32_t Resampler::run(const int32_t* in, uint32_t frames, int32_t* out, uint32
     }
     uint32_t made = 0, took = 0;
     while (took < frames && made < cap) {
-        uint32_t n = std::min(frames - took, kBufFrames - have_);
+        uint32_t n = std::min(frames - took, kRsBufFrames - have_);
         memcpy(buf_ + size_t(have_) * 2, in + size_t(took) * 2, size_t(n) * 2 * sizeof(int32_t));
         have_ += n;
         took += n;

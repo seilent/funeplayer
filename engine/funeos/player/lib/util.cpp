@@ -172,6 +172,12 @@ bool utf8_valid(const char* s, size_t n)
     return true;
 }
 
+bool text_hidden(uint32_t c)
+{
+    return c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0) || c == 0x200b || (c >= 0x202a && c <= 0x202e) ||
+           (c >= 0x2060 && c <= 0x2069) || c == 0xfeff;
+}
+
 std::string trim(std::string_view s)
 {
     size_t a = 0, b = s.size();
@@ -305,10 +311,10 @@ bool fail_record(const std::string& path, const char* area, const std::string& w
     return false;
 }
 
-bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap)
+bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags)
 {
     out.clear();
-    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | flags);
     if (fd < 0)
         return false;
     struct stat st;
@@ -373,6 +379,17 @@ std::string read_small(const std::string& path)
     return s;
 }
 
+std::string read_mark(const std::string& path)
+{
+    struct stat st;
+    std::vector<uint8_t> b;
+    if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        !read_file(path, b, 1024, O_NOFOLLOW | O_NONBLOCK))
+        return "";
+    std::string s(b.begin(), b.end());
+    return trim(s.substr(0, s.find('\n')));
+}
+
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap)
 {
     out.clear();
@@ -402,7 +419,7 @@ unsigned leftovers(const std::string& path)
     return left;
 }
 
-bool mkdirs(const std::string& path)
+bool mkdirs(const std::string& path, mode_t mode)
 {
     if (path.empty())
         return false;
@@ -410,9 +427,9 @@ bool mkdirs(const std::string& path)
     if (stat(path.c_str(), &st) == 0)
         return S_ISDIR(st.st_mode);
     std::string parent = dir_of(path);
-    if (parent != path && !mkdirs(parent))
+    if (parent != path && !mkdirs(parent, mode))
         return false;
-    return mkdir(path.c_str(), 0755) == 0 || errno == EEXIST;
+    return mkdir(path.c_str(), mode) == 0 || errno == EEXIST;
 }
 
 pid_t self_tid() { return (pid_t)syscall(SYS_gettid); }

@@ -15,6 +15,7 @@
 #include "jack.h"
 #include "live.h"
 #include "prefetch.h"
+#include "ratestage.h"
 #include "resample.h"
 #include "ring.h"
 #include "sink.h"
@@ -49,19 +50,20 @@ inline int volume_index(int value)
     return i;
 }
 
-enum class LiveEnd : uint32_t { None, Eof, ReadError, PollError, Fionread, Command };
+enum class LiveEnd : uint32_t { None, Eof, ReadError, PollError, Fionread, Command, Lock };
 
 inline const char* live_end_name(uint32_t why)
 {
-    static const char* const names[] = {"none", "end of file", "read error", "poll error", "FIONREAD", "command"};
-    return why <= uint32_t(LiveEnd::Command) ? names[why] : "?";
+    static const char* const names[] = {"none", "end of file", "read error", "poll error", "FIONREAD", "command",
+                                        "lock"};
+    return why <= uint32_t(LiveEnd::Lock) ? names[why] : "?";
 }
 
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
         LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback, LpaWake,
-        LpaGuard, LpaDeep
+        LpaGuard, LpaDeep, LpaTrace
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -70,6 +72,7 @@ struct EngineEvent {
     uint32_t ms = 0;
     uint32_t stream = 0;
     bool fresh = false;
+    bool parks = false;
     uint16_t speed = kStretchUnity;
     uint64_t frame = 0;
     int64_t at_us = 0;
@@ -79,6 +82,21 @@ struct EngineEvent {
 
 bool output_line(const EngineEvent& ev, char* out, size_t n);
 
+enum TraceKind : uint32_t {
+    TraceFirstStep, TraceRefused, TraceOpenPrepare, TraceNoStep, TraceXrunDeep, TraceXrunShallow, TraceAhead,
+    TracePollError, TraceWritePrepare, TraceNoRoom, kTraceKinds
+};
+
+constexpr uint32_t kTraceErrors = 0;
+
+inline bool lpa_trace_error(const EngineEvent& ev)
+{
+    uint32_t kind = ev.token >> 24;
+    return kind < kTraceKinds && ((kTraceErrors >> kind) & 1);
+}
+
+bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n);
+
 enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused, LpaAhead };
 
 inline const char* lpa_why_name(uint32_t why)
@@ -87,21 +105,21 @@ inline const char* lpa_why_name(uint32_t why)
     return why <= LpaAhead ? names[why] : "?";
 }
 
-enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead, LostStuck, LostOpen };
+enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead, LostStuck, LostOpen, LostWait };
 
 inline const char* lost_why_name(uint32_t why)
 {
-    static const char* const names[] = {"pipe", "jack out", "jack unknown", "run ahead", "stuck", "open"};
-    return why <= LostOpen ? names[why] : "?";
+    static const char* const names[] = {"pipe", "jack out", "jack unknown", "run ahead", "stuck", "open", "wait"};
+    return why <= LostWait ? names[why] : "?";
 }
 
 bool seq_after(uint32_t a, uint32_t b);
 
 struct LpaSample {
-    bool on = false, full = false, fresh = false;
+    bool on = false, full = false, fresh = false, bound_on = false;
     uint32_t rate = 0, steps = 0, period = 0;
     int64_t boot_ns = 0, off_ns = 0, step_boot_ns = 0;
-    uint64_t step_hw = 0, written = 0;
+    uint64_t step_hw = 0, written = 0, bound = 0;
 };
 
 inline int64_t lpa_remaining_ms(const LpaSample& s, int64_t boot_ns)
@@ -109,6 +127,15 @@ inline int64_t lpa_remaining_ms(const LpaSample& s, int64_t boot_ns)
     if (!s.rate)
         return 0;
     uint64_t ahead = s.written > s.step_hw ? s.written - s.step_hw : 0;
+    int64_t left = int64_t(ahead * 1000 / s.rate) - (boot_ns - s.step_boot_ns) / 1000000;
+    return std::max<int64_t>(0, left);
+}
+
+inline int64_t lpa_bound_ms(const LpaSample& s, int64_t boot_ns)
+{
+    if (!s.bound_on || !s.rate)
+        return -1;
+    uint64_t ahead = s.bound > s.step_hw ? s.bound - s.step_hw : 0;
     int64_t left = int64_t(ahead * 1000 / s.rate) - (boot_ns - s.step_boot_ns) / 1000000;
     return std::max<int64_t>(0, left);
 }
@@ -333,7 +360,9 @@ enum class EngineThread : uint8_t { Output, Decode, Mixer };
 enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet } type;
+    enum Type : uint8_t {
+        Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet, Port, LineMute
+    } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
@@ -341,11 +370,13 @@ struct OutputCmd {
     uint32_t order = 0;
     LiveParams live{};
     bool unquiet = false;
+    int volume = -1;
 };
 
 enum DropValue : int { DropTrack = 1, DropKeep = 2 };
 
 class Decoder;
+class RouteSink;
 
 class Engine {
 public:
@@ -391,6 +422,7 @@ public:
     void pause();
     void resume();
     uint32_t loss_word() const { return loss_word_.load(std::memory_order_acquire); }
+    uint32_t loss_token() const { return loss_tok_.load(std::memory_order_acquire); }
     uint32_t first_word() const { return first_word_.load(std::memory_order_acquire); }
     uint32_t reopen_word() const { return reopen_word_.load(std::memory_order_acquire); }
     uint32_t stuck_lines() const { return stuck_lines_.load(std::memory_order_relaxed); }
@@ -400,6 +432,9 @@ public:
     void set_dac_cap(int value);
     void set_filter(int value);
     void set_full_scale(int value);
+    void set_port(int value);
+    void mute_line(bool on);
+    void set_coax_route(RouteSink* r) { coax_route_ = r; }
     bool has_full_scale() const { return waits() ? fd::board::kHasFullScale : mixer_full_scale(); }
     bool has_dre() const { return waits() ? fd::board::kHasDre : mixer_dre(); }
     bool has_nos() const { return fd::board::kNosFilter >= 0 && (waits() || (mixer_ && mixer_->has_nos())); }
@@ -481,7 +516,6 @@ public:
     void set_rate_drop(bool on) { rate_drop_.store(on, std::memory_order_relaxed); }
     void set_full_gen(bool on) { full_gen_.store(on, std::memory_order_relaxed); }
     void set_prep_cut(bool on) { prep_cut_.store(on, std::memory_order_relaxed); }
-    void set_stretch_start(bool on) { stretch_start_.store(on, std::memory_order_relaxed); }
     void set_codec_ramp(const char* szc_param, int pcm_ms, int ramp_ms)
     {
         szc_param_ = szc_param;
@@ -490,6 +524,7 @@ public:
         drop_wait_ms_.store(ramp_ms, std::memory_order_relaxed);
     }
     void set_out_pace(bool on) { out_pace_ = on; }
+    void set_rt_required(bool on) { rt_required_ = on; }
     uint32_t out_paces() const { return out_paces_.load(std::memory_order_relaxed); }
     uint32_t out_pace_arms() const { return out_arms_.load(std::memory_order_relaxed); }
     bool start_pace() const { return start_on_.load(); }
@@ -517,7 +552,6 @@ public:
     uint32_t flush_sent() const { return flush_sent_.load(std::memory_order_acquire); }
     uint32_t flush_took() const { return flush_took_.load(std::memory_order_acquire); }
     uint32_t prep_waits() const { return prep_waits_.load(std::memory_order_relaxed); }
-    bool prep_marked() const { return play_mark_.load(std::memory_order_relaxed) != 0; }
     uint32_t rerendered() const { return rerendered_.load(); }
     bool held() const
     {
@@ -585,7 +619,19 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale, MixNos, MixSettled, MixSzc };
+    enum MixOp : int {
+        MixMute,
+        MixPort,
+        MixVolume,
+        MixFade,
+        MixDop,
+        MixDre,
+        MixFullScale,
+        MixNos,
+        MixSettled,
+        MixSzc,
+        MixPower
+    };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);
@@ -601,9 +647,11 @@ private:
     std::unique_ptr<Decoder> prime_take(uint32_t id);
     void output_loop();
     void mixer_loop();
+    uint32_t mix_post(MixOp op, int arg);
     bool mix_sync(MixOp op, int arg, uint32_t* queued = nullptr);
     bool mix_wait(uint32_t seq);
     void want_volume(int v);
+    void post_volume(int v);
     void push_out(const OutputCmd& c);
     void push_cmd(DecodeCmd c, bool req = false, bool begin = false);
     uint32_t next_start();
@@ -618,6 +666,11 @@ private:
     uint32_t refill_mark(uint64_t rate, bool raised = true) const;
     uint32_t start_high(uint64_t rate, uint32_t speed = kStretchUnity) const;
     bool batch_on() const { return screen_off_.load() && dac_route_.load(); }
+    uint64_t lpa_ms() const
+    {
+        LpaSample s;
+        return lpa_sample(s) && s.on ? uint64_t(lpa_remaining_ms(s, clock_ns(CLOCK_BOOTTIME))) : 0;
+    }
 
     void post(const EngineEvent& ev);
     void note_event()
@@ -629,7 +682,7 @@ private:
         (void)n;
     }
     void free_retired();
-    void lock_image();
+    bool lock_image(bool lock);
 
     Sink* sink_;
     Mixer* mixer_;
@@ -660,7 +713,7 @@ private:
     std::atomic<bool> long_want_{false};
     std::atomic<uint32_t> long_epoch_{0};
     std::atomic<bool> lpa_on_{false};
-    SeqWords<14> lpa_words_;
+    SeqWords<16> lpa_words_;
     SeqWords<7> rb_words_;
     SeqWords<4> fade_words_;
     uint32_t rb_done_ = 0;
@@ -698,7 +751,6 @@ private:
     std::atomic<bool> rate_drop_{false};
     std::atomic<bool> full_gen_{true};
     std::atomic<bool> prep_cut_{true};
-    std::atomic<bool> stretch_start_{false};
     std::atomic<int> drop_wait_ms_{0};
     const char* szc_param_ = "";
     int szc_fd_ = -1, pcm_mute_ms_ = 0, ramp_mute_ms_ = 0;
@@ -752,16 +804,31 @@ private:
     std::atomic<bool> settle_watch_{false};
     std::atomic<bool> mix_dop_ok_{false};
     std::atomic<bool> mix_fs_ok_{false};
+    std::atomic<bool> mix_power_ok_{false};
+    std::atomic<bool> mix_powering_{false};
     std::atomic<bool> mix_quit_{false};
     int orig_volume_ = -1;
     bool started_ = false, deferred_ = false, down_ = false;
-    bool out_dre_ = false, out_fs_ = false;
+    bool out_dre_ = false, out_fs_ = false, out_power_ = false;
+    int port_found_ = -1;
+    RouteSink* coax_route_ = nullptr;
+    bool mix_held_ = false;
     std::vector<DecodeCmd> pre_dec_;
     std::vector<OutputCmd> pre_out_;
+    static constexpr int kVolNow = 1 << 8, kVolAtShift = 9;
+    static constexpr uint32_t kVolAt = 0x3fffff;
+    static_assert(kMaxVolume < kVolNow && kVolNow < (1 << kVolAtShift), "volume and at once bit below the stamp");
+    static_assert((int64_t(kVolAt) << kVolAtShift | ((int64_t(1) << kVolAtShift) - 1)) <= INT32_MAX,
+                  "a stamped volume fits a positive int");
+    std::atomic<int> vol_want_{-1};
+    std::atomic<int> nos_want_{-1};
+    int vol_held_ = -1;
     bool rt_ = false;
+    bool rt_required_ = false;
     bool silent_ = false;
     std::atomic<uint32_t> req_period_{0};
     std::atomic<uint32_t> req_count_{0};
+    std::atomic<uint32_t> sink_period_ns_{0};
     std::atomic<bool> tap_{false};
     std::atomic<bool> dop_{false};
     size_t rt_bytes_ = 0;
@@ -769,11 +836,11 @@ private:
     std::atomic<bool> quit_{false};
     std::atomic<bool> paused_{false};
     std::atomic<uint32_t> loss_word_{0};
+    std::atomic<uint32_t> loss_tok_{0};
     std::atomic<uint32_t> first_word_{0};
     std::atomic<uint32_t> reopen_word_{0};
     std::atomic<uint32_t> stuck_lines_{0};
     std::atomic<uint32_t> resume_seq_{0};
-    std::atomic<uint32_t> play_mark_{0};
     std::atomic<bool> stalled_{false};
     std::atomic<uint32_t> stalls_{0};
     Waker prime_w_;
@@ -793,6 +860,7 @@ private:
     std::atomic<uint32_t> primes_{0};
     std::atomic<uint32_t> primed_{0};
     std::atomic<bool> out_hold_{false};
+    std::atomic<bool> line_mute_{false};
     std::atomic<bool> sink_open_{false};
     std::atomic<uint32_t> out_ack_{0};
     uint32_t out_req_ = 0;
@@ -805,6 +873,8 @@ private:
     std::atomic<int> mix_tid_{0};
     static constexpr int kNoNice = INT32_MIN;
     std::atomic<int> dec_nice_{kNoNice};
+    std::atomic<int> dec_first_{-1};
+    std::atomic<int> out_stack_{-1};
     std::atomic<uint32_t> xruns_{0};
     std::atomic<uint32_t> play_gen_{0};
     std::atomic<uint32_t> fg_seq_{0};
@@ -831,7 +901,9 @@ private:
     int8_t eq_budget_[kEqOuts][kEqRates][kDsdClasses] = {};
     std::atomic<uint32_t> eq_cap_{0};
     uint32_t cmd_seq_ = 0;
-    Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
+    Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps, false, false, true};
+    bool live_locked_ = false;
+    Resampler stage_rs_{kStageCoefCap, true, true};
     LiveServo servo_;
     int32_t* live_in_ = nullptr;
     uint8_t* live_buf_ = nullptr;

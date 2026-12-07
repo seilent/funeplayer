@@ -3184,6 +3184,10 @@ void Core::on_event(const fa::EngineEvent& ev)
         if (char line[64]; fa::output_line(ev, line, sizeof line))
             fd::log_info("%s\n", line);
         break;
+    case fa::EngineEvent::LpaTrace:
+        if (char trace[320]; fa::lpa_trace_line(ev, trace, sizeof trace))
+            fd::log_info("%s\n", trace);
+        break;
     }
 }
 

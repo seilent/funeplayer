@@ -10,6 +10,8 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "../board/board.h"
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "index.h"
 #include "persist.h"
@@ -127,16 +129,18 @@ bool card_same(const CardId& a, const CardId& b)
 
 std::string card_text(const CardId& c)
 {
-    char serial[16] = "none";
+    char serial[16] = "none", card[32] = "";
     if (c.has_serial)
         snprintf(serial, sizeof serial, "%08x", c.serial);
+    if (c.card)
+        snprintf(card, sizeof card, "cardid %016llx\n", (unsigned long long)c.card);
     return "fs " + c.fs + "\nserial " + serial + "\nsectors " + std::to_string(c.sectors) + "\ncid " + c.cid +
-           "\nlabel " + c.label + "\nnames " + c.names + "\nused " + std::to_string(c.used) + "\n";
+           "\nlabel " + c.label + "\nnames " + c.names + "\nused " + std::to_string(c.used) + "\n" + card;
 }
 
 bool card_parse(const std::string& text, CardId& c)
 {
-    std::string serial, sectors, used;
+    std::string serial, sectors, used, card;
     c = CardId{};
     if (!line_of(text, "fs", c.fs) || !line_of(text, "serial", serial) || !line_of(text, "sectors", sectors))
         return false;
@@ -144,10 +148,12 @@ bool card_parse(const std::string& text, CardId& c)
     line_of(text, "label", c.label);
     line_of(text, "names", c.names);
     line_of(text, "used", used);
+    line_of(text, "cardid", card);
     c.has_serial = serial != "none";
     c.serial = c.has_serial ? (uint32_t)strtoul(serial.c_str(), nullptr, 16) : 0;
     c.sectors = strtoull(sectors.c_str(), nullptr, 10);
     c.used = strtoull(used.c_str(), nullptr, 10);
+    c.card = strtoull(card.c_str(), nullptr, 16);
     return true;
 }
 
@@ -195,11 +201,31 @@ uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin)
     return std::max(floor, files + margin) + kLauncherMargin;
 }
 
-void CardStore::attach(const std::string& data_dir, Persist* p)
+uint64_t cards_need(const std::string& data_dir)
+{
+    uint64_t need = 0;
+    std::string root = data_dir + "/" + kCardsDir;
+    for (const std::string& e : names_in(root, true))
+        need = std::max(need, card_need(root + "/" + e, kCardFloor, kCardMargin));
+    return need;
+}
+
+uint64_t slot_reserve(const std::string& data_dir, bool pkg)
+{
+    return pkg && exists(data_dir + "/player") ? kStageReserve : 0;
+}
+
+uint64_t card_floor(const std::string& data_dir, const std::string& dir, uint64_t floor, uint64_t margin, bool pkg)
+{
+    return card_need(dir, floor, margin) + slot_reserve(data_dir, pkg);
+}
+
+void CardStore::attach(const std::string& data_dir, Persist* p, bool pkg)
 {
     data_ = data_dir;
     root_ = data_dir + "/" + kCardsDir;
     persist_ = p;
+    pkg_ = pkg;
     if (!free_bytes)
         free_bytes = [d = data_]() -> uint64_t {
             struct statvfs v;
@@ -218,7 +244,9 @@ void CardStore::keep_spot()
     }
     if (read_file(kept, b, 4096) || read_file(data_ + "/state.json", b, 4096))
         spot_.assign(b.begin(), b.end());
-    if (!spot_.empty() && !exists(kept) && (!mkdirs(root_) || !write_atomic(kept, spot_.data(), spot_.size())))
+    if (!spot_.empty() && !exists(kept) &&
+        (!mkdirs(root_, dir_mode(board::kDataMode)) ||
+         !write_atomic(kept, spot_.data(), spot_.size(), "", board::kDataMode)))
         fprintf(stderr, "funeos: cards: %s not written\n", kept.c_str());
 }
 
@@ -261,7 +289,8 @@ bool CardStore::claim(const std::string& dir, CardId& c)
     }
     c.used = used + 1;
     std::string text = card_text(c);
-    if (!mkdirs(dir) || !write_atomic(dir + "/" + kCardIdFile, text.data(), text.size())) {
+    if (!mkdirs(dir, dir_mode(board::kDataMode)) ||
+        !write_atomic(dir + "/" + kCardIdFile, text.data(), text.size(), "", board::kDataMode)) {
         fprintf(stderr, "funeos: cards: %s/%s not written\n", dir.c_str(), kCardIdFile);
         return false;
     }
@@ -272,7 +301,7 @@ bool CardStore::move_in(const std::string& from, const std::string& to, bool spo
 {
     bool moved = false;
     if (spot && exists(from + "/queue.bin") && !exists(from + "/" + kSpotFile) && !spot_.empty())
-        write_atomic(to + "/" + kSpotFile, spot_.data(), spot_.size());
+        write_atomic(to + "/" + kSpotFile, spot_.data(), spot_.size(), "", board::kDataMode);
     if (spot && exists(from + "/" + kLibFile) && !exists(from + "/queue.bin")) {
         ::unlink((to + "/queue.bin").c_str());
         ::unlink((to + "/" + kSpotFile).c_str());
@@ -336,7 +365,8 @@ bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string
         if (exists(dir))
             return move_in(from, dir, spot);
         std::string t = dir + ".tmp", text = card_text(c);
-        if (!mkdirs(t) || !write_atomic(t + "/" + kCardIdFile, text.data(), text.size()))
+        if (!mkdirs(t, dir_mode(board::kDataMode)) ||
+            !write_atomic(t + "/" + kCardIdFile, text.data(), text.size(), "", board::kDataMode))
             return false;
         bool moved = move_in(from, t, spot);
         if (::rename(t.c_str(), dir.c_str()) != 0) {
@@ -360,7 +390,7 @@ bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string
             log_info("funeos: cards: library files in %s adopted by %s\n", data_.c_str(), dir.c_str());
         } else {
             std::string o = orphan_name(), t = o + ".tmp";
-            if (mkdirs(t)) {
+            if (mkdirs(t, dir_mode(board::kDataMode))) {
                 move_in(data_, t, true);
                 if (::rename(t.c_str(), o.c_str()) != 0)
                     fprintf(stderr, "funeos: cards: rename %s: %s\n", t.c_str(), strerror(errno));
@@ -394,9 +424,21 @@ void CardStore::prune(const std::string& keep)
     auto stale = [this](const std::string& g) { return !exists(root_ + "/" + g); };
     gone_.erase(std::remove_if(gone_.begin(), gone_.end(), stale), gone_.end());
     uint64_t free = free_bytes ? free_bytes() : UINT64_MAX;
-    uint64_t need = card_need(keep, floor, margin);
-    if (free >= need)
+    bool slot = pkg_ && exists(data_ + "/player");
+    uint64_t need = floor_for(keep);
+    if (free >= need) {
+        low_ = false;
         return;
+    }
+    if (slot) {
+        if (drop_cache)
+            free += drop_cache();
+        low_ = free < need;
+        if (low_)
+            fprintf(stderr, "funeos: cards: %llu kB short with a player package, no card dir dropped\n",
+                    (unsigned long long)((need - free) >> 10));
+        return;
+    }
     uint64_t dev = 0;
     struct stat ds;
     if (!dev_bin.empty() && stat(data_.c_str(), &ds) == 0)

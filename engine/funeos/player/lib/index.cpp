@@ -24,9 +24,6 @@ static_assert(sizeof(LibHeader) == 96, "LibHeader layout");
 
 namespace {
 
-constexpr char kLibMagic[8] = {'F', 'D', 'L', 'I', 'B', 'R', 'A', 'Y'};
-constexpr char kPathMagic[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'S', '2'};
-constexpr char kPathEnd[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'E', 'N'};
 constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 42;
 constexpr size_t kLibCap = 64u << 20;
 constexpr size_t kTrackV7 = 80;
@@ -107,11 +104,6 @@ void put_rec(std::vector<uint8_t>& b, const PathRec& r)
 bool books_on() { return books.load(std::memory_order_relaxed); }
 
 void set_books_on(bool on) { books.store(on, std::memory_order_relaxed); }
-
-void books_init(bool test_key, const std::string& dev_dir)
-{
-    set_books_on(kBooksDefault || (test_key && access((dev_dir + "/books").c_str(), F_OK) == 0));
-}
 
 Snapshot::Snapshot()
 {
@@ -569,11 +561,11 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
 
 PathsWriter::~PathsWriter() { abort(); }
 
-bool PathsWriter::open(const std::string& path, uint64_t stamp)
+bool PathsWriter::open(const std::string& path, uint64_t stamp, mode_t mode)
 {
     abort();
     path_ = path;
-    fd_ = ::open((path + ".tmp").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    fd_ = ::open((path + ".tmp").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
     if (fd_ < 0)
         return false;
     buf_.assign(kPathHead, 0);

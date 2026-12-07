@@ -25,6 +25,8 @@ constexpr MemBudget mem_budget()
     return m;
 }
 
+constexpr int kCodecDsdMuteMs = 0;
+constexpr int kDataMode = 0644;
 constexpr bool kDop = true;
 constexpr unsigned kDopMaxRate = 352800;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
@@ -33,13 +35,16 @@ constexpr bool kHasDre = false;
 constexpr bool kHasFullScale = false;
 constexpr bool kHosted = true;
 constexpr int kJackDetectMs = 0;
+constexpr JackKind kJackKind = JackKind::None;
 constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaNoStepMs = 0;
 constexpr bool kLpaSleep = false;
 constexpr MemBudget kMem = mem_budget();
 constexpr bool kMixerReadback = false;
 constexpr bool kMixerStrict = false;
 constexpr int kNosFilter = -1;
+constexpr int kOutputPortCoax = -1;
 constexpr int kOutputPortDop = 0;
+constexpr int kOutputPortLine = -1;
 constexpr int kOutputPortOff = -1;
 constexpr int kOutputPortPcm = 0;
 constexpr bool kPcmCleared = true;

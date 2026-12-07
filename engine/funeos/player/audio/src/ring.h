@@ -32,6 +32,8 @@ public:
     }
     bool empty() const { return head_.load(std::memory_order_acquire) == tail_.load(std::memory_order_relaxed); }
     bool full() const { return head_.load(std::memory_order_relaxed) - tail_.load(std::memory_order_acquire) == N; }
+    uint32_t pushed() const { return head_.load(std::memory_order_relaxed); }
+    uint32_t popped() const { return tail_.load(std::memory_order_relaxed); }
 
 private:
     T items_[N];
@@ -140,6 +142,25 @@ public:
     uint32_t used_bytes() const
     {
         return head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_relaxed);
+    }
+
+    uint32_t frames_held(uint32_t want, bool& end) const
+    {
+        uint32_t t = tail_.load(std::memory_order_relaxed);
+        uint32_t h = head_.load(std::memory_order_acquire);
+        uint32_t n = 0;
+        end = false;
+        while (t != h && n < want) {
+            const RecHeader* r = reinterpret_cast<const RecHeader*>(buf_ + t % cap_);
+            if (r->kind != REC_DATA && r->kind != REC_PAD) {
+                end = true;
+                break;
+            }
+            if (r->kind == REC_DATA)
+                n += r->frames;
+            t += r->size;
+        }
+        return n;
     }
 
     const RecHeader* peek()

@@ -27,18 +27,26 @@ public:
     void off();
     void reset();
     bool active() const { return rs_.active(); }
+    bool folded() const { return rs_.folded(); }
+    bool halved() const { return rs_.halved(); }
     uint32_t buffered() const { return rs_.buffered(); }
     uint32_t delay() const { return rs_.active() ? rs_.buffered() : 0; }
     bool run(const void* data, uint32_t frames, OutFormat f, StagePut put, void* ctx, uint32_t* used = nullptr);
     bool flush(OutFormat f, StagePut put, void* ctx);
+    void require(bool on) { required_ = on; }
+    int lock_err() const { return lock_err_; }
+    size_t lock_size() const { return lock_size_; }
 
 private:
-    Resampler rs_{kStageCoefCap};
+    Resampler rs_{kStageCoefCap, true};
     int32_t* q27_ = nullptr;
     int32_t* res_ = nullptr;
     uint8_t* bytes_ = nullptr;
     Tpdf tpdf_{kStageSeed};
     bool locked_ = false;
+    bool required_ = false;
+    int lock_err_ = 0;
+    size_t lock_size_ = 0;
 };
 
 }

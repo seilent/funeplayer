@@ -146,13 +146,21 @@ struct PlaySample {
     int64_t boot_ms = 0, pos_ms = 0, dur_ms = 0;
     uint32_t key = 0;
     uint64_t track = 0;
-    bool playing = false, held = false, local = true, live = false, seek = false;
+    bool playing = false, held = false, local = true, live = false, seek = false, audible = true;
 };
 
 inline bool play_len_ok(int64_t dur) { return dur > 30000; }
 inline int64_t play_rule_ms(int64_t dur) { return std::min<int64_t>(dur / 2, 240000); }
 
 constexpr int64_t kPlayTotalSlackMs = 1000;
+
+struct PlayCarry {
+    uint64_t track = 0;
+    uint32_t played = 0, heard = 0, key = 0;
+    bool crossed = false;
+    int64_t boot_open = -1, linked = 0;
+    PlayEntry entry;
+};
 
 class PlayTracker {
 public:
@@ -168,25 +176,35 @@ public:
         return entry_;
     }
     std::vector<PlayEntry> take() { return std::exchange(done_, {}); }
+    bool carry(uint64_t track, PlayCarry& out);
+    void arm(PlayCarry c, bool join);
+    void arm_key(uint32_t key)
+    {
+        if (arm_.track)
+            arm_.key = key;
+    }
+    bool disarm(PlayCarry& out);
 
 private:
     void start(uint32_t key, uint64_t track, int64_t pos, int64_t boot);
-    void add(int64_t pos, int64_t boot, bool live);
+    void adopt(uint32_t key, uint64_t track);
+    void add(int64_t pos, int64_t boot, bool live, bool audible);
     void cross(int64_t pos, bool live);
 
     bool open_ = false, crossed_ = false, counting_ = false, rebase_ = false, seek_ = false, need_text_ = false;
-    bool live_ = false, total_ = false;
-    uint32_t key_ = 0, played_ = 0;
+    bool live_ = false, total_ = false, audible_ = true;
+    uint32_t key_ = 0, played_ = 0, heard_ = 0;
     uint64_t track_ = 0;
-    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0, first_ = -1;
+    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0, ran_ = 0;
     PlayEntry entry_;
     std::vector<PlayEntry> done_;
+    PlayCarry arm_;
 };
 
 struct RxSample {
     int64_t mono_ms = 0, boot_ms = 0, dur_ms = 0, pos_ms = -1;
     std::string_view device, name, title, artist, album;
-    bool present = false, active = false, playing = false;
+    bool present = false, active = false, playing = false, audible = true;
 };
 
 struct RxPlay {

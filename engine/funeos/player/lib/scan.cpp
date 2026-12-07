@@ -15,6 +15,7 @@
 
 #include "../board/board.h"
 #include "../core/crashpath.h"
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "cue.h"
 #include "library.h"
@@ -29,7 +30,6 @@ namespace fd {
 
 namespace {
 
-constexpr int kScanDepth = 64;
 constexpr size_t kLineCap = 4200;
 
 size_t not_read_at(const std::vector<std::string>& set, const std::string& rel)
@@ -235,8 +235,6 @@ struct Sheet {
     CueSheet cue;
 };
 
-constexpr char kTreeMagic[8] = {'F', 'D', 'T', 'R', 'E', 'E', 'S', '2'};
-constexpr uint32_t kTreeVersion = 4;
 constexpr size_t kTreeCap = 8u << 20;
 
 struct TreeSum {
@@ -517,10 +515,81 @@ std::string dir_part(const std::string& rel)
     return cut == std::string::npos ? std::string() : rel.substr(0, cut);
 }
 
-void log_pass(char name, const TreePass& p)
+void log_pass(char name, const TreePass& p, const TreeCapture* c = nullptr, bool rest = true)
 {
-    log_info("funeos: scan pass %c read %llu dirs %zu clusters %llu\n", name, (unsigned long long)p.read_bytes,
-             p.dirs.size(), (unsigned long long)p.clusters);
+    log_info("funeos: scan pass %c read %llu dirs %zu clusters %llu faults %llu capture %llu bytes %llu entries%s%s\n",
+             name, (unsigned long long)p.read_bytes, p.dirs.size(), (unsigned long long)p.clusters,
+             (unsigned long long)p.faults, (unsigned long long)(c ? (c->capped ? c->stop_bytes : c->bytes()) : 0),
+             (unsigned long long)(c ? c->held : 0), c && c->capped ? " capped" : "", rest ? "" : " not at rest");
+}
+
+bool raw_logic(const std::string& why)
+{
+    for (const char* w : {"sector", "cluster", "geometry", "short", "syncfs", "sub"})
+        if (why == w)
+            return true;
+    return false;
+}
+
+bool walk_uses(const std::string& n)
+{
+    return format_of(n.c_str()) != Format::None || art_rank(n.c_str()) > 0 ||
+           (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0) || is_playlist(n.c_str()) ||
+           !lone_tmp(n).empty() || eq_file_kind(n.c_str());
+}
+
+struct StageSpan {
+    int64_t cpu = 0, wall = 0;
+};
+
+struct Stages {
+    StageSpan load, walk, list, file, group, assign, splits, write, sum;
+};
+
+int64_t stage_ns(clockid_t c)
+{
+    timespec t;
+    clock_gettime(c, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+class StageTimer {
+public:
+    StageTimer(bool on, StageSpan& s) : s_(on ? &s : nullptr)
+    {
+        if (s_) {
+            wall_ = stage_ns(CLOCK_MONOTONIC);
+            cpu_ = stage_ns(CLOCK_THREAD_CPUTIME_ID);
+        }
+    }
+    ~StageTimer() { stop(); }
+
+    void stop()
+    {
+        if (!s_)
+            return;
+        s_->cpu += stage_ns(CLOCK_THREAD_CPUTIME_ID) - cpu_;
+        s_->wall += stage_ns(CLOCK_MONOTONIC) - wall_;
+        s_ = nullptr;
+    }
+
+private:
+    StageSpan* s_;
+    int64_t wall_ = 0, cpu_ = 0;
+};
+
+void log_stages(const Stages& s)
+{
+    const StageSpan* v[] = {&s.load, &s.walk, &s.list, &s.file, &s.group, &s.assign, &s.splits, &s.write, &s.sum};
+    long long u[18];
+    for (int i = 0; i < 9; i++) {
+        u[2 * i] = (long long)(v[i]->cpu / 1000);
+        u[2 * i + 1] = (long long)(v[i]->wall / 1000);
+    }
+    log_info("funeos: scan stages load %lld/%lld walk %lld/%lld list %lld/%lld file %lld/%lld group %lld/%lld assign "
+             "%lld/%lld splits %lld/%lld write %lld/%lld sum %lld/%lld us\n",
+             u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15],
+             u[16], u[17]);
 }
 
 struct Put {
@@ -552,6 +621,54 @@ private:
     void close_window(uint64_t stamp, Persist* persist);
     uint64_t card_gen() const { return o_.card_gen ? o_.card_gen() : 0; }
     bool card_busy() const { return o_.card_busy && o_.card_busy(); }
+    uint64_t card_mtp() const { return o_.card_mtp ? o_.card_mtp() : 0; }
+
+    void raw_use(uint64_t mtp0)
+    {
+        use_cap_ = false;
+        uint64_t n = 0;
+        std::string d;
+        for (int i = 0; i < kDropKinds; i++)
+            if (pass_a_.dropped[i]) {
+                n += pass_a_.dropped[i];
+                d += std::string(" ") + kTreeDropWhy[i] + " " + std::to_string(pass_a_.dropped[i]);
+            }
+        if (n)
+            fprintf(stderr, "funeos: scan: raw listing dropped %llu names:%s\n", (unsigned long long)n, d.c_str());
+        const char* trig = busy0_ || card_busy() ? "mtp session"
+                           : card_mtp() != mtp0  ? "mtp event"
+                           : card_gen() != gen0_ ? "persist write"
+                                                 : nullptr;
+        rest_ = !trig;
+        log_pass('A', pass_a_, &cap_, !trig);
+        if (pass_a_.covered && pass_a_.bound)
+            fprintf(stderr, "funeos: scan: raw listing bound: %s after %zu dirs, listing through the driver\n",
+                    pass_a_.why.c_str(), pass_a_.dirs.size());
+        else if (pass_a_.covered && have_a_ && cap_.capped)
+            fprintf(stderr,
+                    "funeos: scan: raw listing capture cap: %llu entries, %llu bytes, listing through the driver\n",
+                    (unsigned long long)cap_.held, (unsigned long long)cap_.stop_bytes);
+        else if (pass_a_.covered && trig)
+            fprintf(stderr, "funeos: scan: raw listing not used: %s during pass A, listing through the driver\n", trig);
+        else
+            use_cap_ = pass_a_.covered && have_a_;
+        if (use_cap_ || (pass_a_.covered && have_a_ && cap_.capped))
+            st_.raw_faults = (uint32_t)pass_a_.faults;
+        if (!use_cap_)
+            cap_.clear();
+    }
+
+    TreeRes cap_list(const std::string& rel, std::vector<TreeEnt>& out)
+    {
+        int r = cap_.list(rel, out);
+        if (r >= 0)
+            return r ? TreeRes{TreeErr::Fail, r} : TreeRes{TreeErr::Ok, 0};
+        cap_miss_ = true;
+        st_.raw_defect = true;
+        st_.error = "raw listing: " + rel + " not captured";
+        fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
+        return {TreeErr::Fail, EIO};
+    }
     bool touched(const std::string& rel) const;
     bool known(const std::string& rel, int64_t& mtime, int64_t& size) const;
     bool walk();
@@ -592,11 +709,19 @@ private:
         st_.error = "cancelled";
         return true;
     }
+    template <class F> auto staged(StageSpan& s, F&& f)
+    {
+        StageTimer t(stage_log_, s);
+        return f();
+    }
 
     ScanOptions o_;
     std::shared_ptr<const Snapshot> old_;
     TreePass pass_a_;
-    bool have_a_ = false, busy0_ = false;
+    TreeCapture cap_;
+    bool have_a_ = false, busy0_ = false, stage_log_ = false, use_cap_ = false, cap_miss_ = false;
+    bool rest_ = true;
+    Stages stages_;
     uint64_t gen0_ = 0;
     std::vector<std::pair<std::string, uint64_t>> cues_;
     size_t eq_seen_[2] = {};
@@ -919,13 +1044,12 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     int fd = -1;
     TreeRes r = open_file(o_.root + "/" + rel, fd);
     if (fd >= 0) {
-        errno = 0;
+        int err = 0;
         bool stopped = false;
         {
             crash::PathScope at(rel.c_str());
-            ok = read_tags(fd, (uint64_t)size, fmt, tags, o_.cancel, &stopped);
+            ok = read_tags(fd, (uint64_t)size, fmt, tags, &err, o_.cancel, &stopped);
         }
-        int err = errno;
         posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
         ::close(fd);
         if (stopped) {
@@ -1386,11 +1510,14 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
         return no("not read");
     if (!st_.error.empty())
         return no("error");
+    if (pass_a_.faults)
+        return no("faults");
     if (busy0_)
         return no("mtp at start");
     TreePass b;
     bool ok = o_.tree_pass(o_.root, o_.cancel, b);
     log_pass('B', b);
+    StageTimer timer(stage_log_, stages_.sum);
     st_.raw_ms += b.ms;
     st_.raw_sync_ms += b.sync_ms;
     uint64_t gen = card_gen();
@@ -1434,8 +1561,8 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     std::vector<uint8_t> bytes = tree_bytes(t);
     std::string path = o_.data_dir + "/" + kTreeFile;
     if (persist)
-        persist->write(path, std::move(bytes));
-    else if (!write_atomic(path, bytes.data(), bytes.size()))
+        persist->write(path, std::move(bytes), "", board::kDataMode);
+    else if (!write_atomic(path, bytes.data(), bytes.size(), "", board::kDataMode))
         return no("write");
     st_.sum_written = true;
 }
@@ -1574,16 +1701,20 @@ bool Scan::walk()
         std::string abs = rel.empty() ? o_.root : o_.root + "/" + rel;
         TreeRes lr{TreeErr::Gone, 0};
         bool stopped = false;
-        if (std::count(rel.begin(), rel.end(), '/') >= kScanDepth)
-            fprintf(stderr, "funeos: scan: %s: more than %d dirs deep, not read\n", rel.c_str(), kScanDepth);
+        if (std::count(rel.begin(), rel.end(), '/') >= kTreeDepth)
+            fprintf(stderr, "funeos: scan: %s: more than %d dirs deep, not read\n", rel.c_str(), kTreeDepth);
         else if (o_.fs)
-            lr = fs_list(*o_.fs, abs, ents);
+            lr = staged(stages_.list, [&] { return fs_list(*o_.fs, abs, ents); });
+        else if (use_cap_)
+            lr = staged(stages_.list, [&] { return cap_list(rel, ents); });
         else
-            lr = posix_list(
-                abs, o_.partial && !touched(rel), ents,
-                [&](TreeEnt& t) { return known(rel.empty() ? t.name : rel + "/" + t.name, t.mtime, t.size); },
-                [&] { return stopped = cancelled(); });
-        if (stopped)
+            lr = staged(stages_.list, [&] {
+                return posix_list(
+                    abs, o_.partial && !touched(rel), ents,
+                    [&](TreeEnt& t) { return known(rel.empty() ? t.name : rel + "/" + t.name, t.mtime, t.size); },
+                    [&] { return stopped = cancelled(); });
+            });
+        if (stopped || cap_miss_)
             return false;
         if (lr.cls != TreeErr::Ok) {
             Act a = fault(lr, rel);
@@ -1707,7 +1838,7 @@ bool Scan::walk()
                 unread(fr, fr, cue_err);
                 continue;
             }
-            if (!file(fr, f.name.c_str(), f.mtime, f.size, di, sheet_of[k])) {
+            if (!staged(stages_.file, [&] { return file(fr, f.name.c_str(), f.mtime, f.size, di, sheet_of[k]); })) {
                 if (st_.error.empty())
                     st_.error = rel + "/" + f.name + ": read failed";
                 return false;
@@ -1884,7 +2015,7 @@ LibParts Scan::serialize()
 bool Scan::start_paths(uint32_t upto)
 {
     writing_ = true;
-    if (!paths_.open(paths_path_, stamp_)) {
+    if (!paths_.open(paths_path_, stamp_, board::kDataMode)) {
         write_failed_ = true;
         st_.error = paths_path_ + ": cannot write";
         return false;
@@ -2036,8 +2167,8 @@ void Scan::write_splits(Persist* persist)
     else if (splits_out_.empty())
         unlink(path.c_str());
     else if (persist)
-        persist->write(path, std::vector<uint8_t>(splits_out_.begin(), splits_out_.end()));
-    else if (!write_atomic(path, splits_out_.data(), splits_out_.size()))
+        persist->write(path, std::vector<uint8_t>(splits_out_.begin(), splits_out_.end()), "", board::kDataMode);
+    else if (!write_atomic(path, splits_out_.data(), splits_out_.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: scan: %s not written\n", path.c_str());
 }
 
@@ -2051,6 +2182,7 @@ void Scan::sample()
 std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* found)
 {
     found_ = found;
+    stage_log_ = log_info_on();
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     auto done = [&](ScanStatus s) {
@@ -2059,6 +2191,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         st_.status = s;
         st_.ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
         sample();
+        if (stage_log_)
+            log_stages(stages_);
     };
     struct stat rs {};
     bool up = o_.fs ? o_.fs->root(o_.root).cls == TreeErr::Ok
@@ -2070,7 +2204,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         return nullptr;
     }
     dev0_ = rs.st_dev;
-    if (!mkdirs(o_.data_dir)) {
+    if (!mkdirs(o_.data_dir, dir_mode(board::kDataMode))) {
         st_.error = o_.data_dir + ": cannot create";
         done(ScanStatus::Failed);
         return nullptr;
@@ -2087,10 +2221,29 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial) {
         gen0_ = card_gen();
         busy0_ = card_busy();
+        uint64_t mtp0 = card_mtp();
         if (found_ && old_)
             found_->store((int)old_->tracks(), std::memory_order_relaxed);
+        cap_.keep = [](const std::string& n, uint8_t kind) { return kind == kEntDir || walk_uses(n); };
+        pass_a_.capture = &cap_;
         have_a_ = o_.tree_pass(o_.root, o_.cancel, pass_a_);
-        log_pass('A', pass_a_);
+        pass_a_.capture = nullptr;
+        raw_use(mtp0);
+        if (!have_a_ && pass_a_.covered && !pass_a_.bound && rest_ && !cancelled() && !raw_logic(pass_a_.why)) {
+            struct stat bs;
+            if (!root_answers() || (!pass_a_.src.empty() && (stat(pass_a_.src.c_str(), &bs) != 0 ||
+                                                             !S_ISBLK(bs.st_mode) || bs.st_rdev != dev0_))) {
+                st_.error = o_.root + " not mounted";
+                fprintf(stderr, "funeos: scan: raw listing: %s, card gone\n", pass_a_.why.c_str());
+                done(ScanStatus::CardOut);
+                return nullptr;
+            }
+            st_.error = "raw listing: " + pass_a_.why;
+            st_.raw_defect = true;
+            fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
+            done(ScanStatus::Failed);
+            return nullptr;
+        }
         st_.raw_ms = pass_a_.ms;
         st_.raw_sync_ms = pass_a_.sync_ms;
         if (cancelled()) {
@@ -2113,7 +2266,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
                 o_.touched = std::move(touched);
                 set_touched();
             } else if (r == 0 && cues_equal(t)) {
-                loaded = load_old();
+                loaded = staged(stages_.load, [&] { return load_old(); });
                 if (loaded) {
                     st_.tracks = old_->tracks();
                     st_.dirs = t.dirs;
@@ -2128,7 +2281,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     }
     st_.partial = o_.partial;
     if (loaded < 0)
-        loaded = load_old();
+        loaded = staged(stages_.load, [&] { return load_old(); });
     if (!loaded)
         fprintf(stderr, "funeos: scan: old paths.bin unusable, parsing every file\n");
     stamp_ = new_stamp();
@@ -2137,21 +2290,23 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         tracks_.reserve(old_->tracks() + 256);
         pool_.data.reserve(old_->head().n_pool + 4096);
     }
-    bool ok = walk();
+    bool ok = staged(stages_.walk, [&] { return walk(); });
+    cap_.clear();
+    use_cap_ = false;
     sample();
     if (!ok) {
         paths_.abort();
-        if (!write_failed_ && st_.error != "cancelled")
+        if (!write_failed_ && !cap_miss_ && st_.error != "cancelled")
             fprintf(stderr, "funeos: scan stopped: %s\n", st_.error.c_str());
-        done(write_failed_ || ours_ ? ScanStatus::Failed : ScanStatus::CardOut);
+        done(write_failed_ || ours_ || cap_miss_ ? ScanStatus::Failed : ScanStatus::CardOut);
         return nullptr;
     }
     std::sort(st_.not_read.begin(), st_.not_read.end());
     st_.not_read.erase(std::unique(st_.not_read.begin(), st_.not_read.end()), st_.not_read.end());
-    group();
-    assign();
-    list_splits();
-    artist_rows();
+    staged(stages_.group, [&] { group(); });
+    staged(stages_.assign, [&] { assign(); });
+    staged(stages_.splits, [&] { list_splits(); });
+    staged(stages_.assign, [&] { artist_rows(); });
     sample();
     st_.tracks = (uint32_t)tracks_.size();
     count_not_read();
@@ -2162,13 +2317,15 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         st_.removed = old_->tracks() > st_.reused ? old_->tracks() - st_.reused : 0;
     if (!writing_ && unchanged()) {
         st_.unchanged = true;
-        write_splits(persist);
+        staged(stages_.splits, [&] { write_splits(persist); });
         close_window(old_->head().paths_stamp, persist);
         done(ScanStatus::Done);
         return old_;
     }
+    StageTimer written(stage_log_, stages_.write);
     if (!writing_ && !start_paths((uint32_t)tracks_.size())) {
         paths_.abort();
+        written.stop();
         done(ScanStatus::Failed);
         return nullptr;
     }
@@ -2183,6 +2340,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     sample();
     if (!paths_.finish()) {
         st_.error = paths_path_ + ": write failed";
+        written.stop();
         done(ScanStatus::Failed);
         return nullptr;
     }
@@ -2191,17 +2349,21 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     std::shared_ptr<const Snapshot> snap = Snapshot::build(std::move(parts), stamp_, fd);
     if (!snap) {
         st_.error = lib_path + ": inconsistent artist lists";
+        written.stop();
         done(ScanStatus::Failed);
         return nullptr;
     }
     if (persist)
-        persist->write(lib_path, snap, snap->segments());
-    else if (!write_atomic(lib_path, snap->segments()))
+        persist->write(lib_path, snap, snap->segments(), board::kDataMode);
+    else if (!write_atomic(lib_path, snap->segments(), "", board::kDataMode))
         st_.error = lib_path + ": write failed";
-    write_splits(persist);
+    written.stop();
+    staged(stages_.splits, [&] { write_splits(persist); });
     close_window(snap->head().paths_stamp, persist);
-    album_moves(*snap, new_of);
-    id_moves(*snap, new_of);
+    staged(stages_.write, [&] {
+        album_moves(*snap, new_of);
+        id_moves(*snap, new_of);
+    });
     done(ScanStatus::Done);
     return snap;
 }

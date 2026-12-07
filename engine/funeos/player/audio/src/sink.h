@@ -194,8 +194,11 @@ public:
     virtual bool lpa() const { return false; }
     virtual bool codec_paths() const { return false; }
     virtual bool native_rate(const PcmFormat&) const { return true; }
+    virtual uint32_t down_ratio(const PcmFormat&) { return 1; }
     virtual int poll_fd() const { return -1; }
     virtual bool broken() const { return false; }
+    virtual int stream_state() const { return -1; }
+    virtual int last_errno() const { return 0; }
     virtual void bind_quit(const std::atomic<bool>*) {}
     virtual void time_start(StartCost*) {}
     virtual void bind_recover(void (*)(void*, uint32_t), void*) {}
@@ -206,6 +209,15 @@ public:
         return false;
     }
     virtual bool open_refused() const { return false; }
+    virtual bool open_waits() const { return false; }
+    virtual bool node_free() const { return true; }
+    virtual int lock(bool required, const char*& what, size_t& size)
+    {
+        (void)required;
+        (void)what;
+        (void)size;
+        return 0;
+    }
 };
 
 class Mixer {
@@ -226,6 +238,9 @@ public:
     virtual bool set_full_scale(int value) = 0;
     virtual void set_balance(int half_db) = 0;
     virtual bool hard_mute() const { return false; }
+    virtual bool has_power() const { return false; }
+    virtual bool power_on() { return true; }
+    virtual int port_found() const { return -1; }
     virtual bool route_kept() const { return false; }
     virtual bool paths_settled(uint32_t&) { return false; }
 };

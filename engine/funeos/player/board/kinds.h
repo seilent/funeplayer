@@ -12,6 +12,7 @@ enum class JackKind { None, Switch, Extcon };
 enum class Display { Fbdev, Drm, Wayland };
 enum class LedKind { Pattern, Pwm2 };
 enum class BackendKind { Cpu, Gl };
+enum class SetupForm { None, Split, Format };
 
 struct EqCost {
     double band, pcm, dsd[4], out[5], pipe[5], ldac, budget;
@@ -48,6 +49,19 @@ struct MemBudget {
     uint32_t read_ahead, read_chunk;
     size_t prefetch, art_source, bt_art_source;
     long ram_kb;
+};
+
+struct Kernel {
+    Gadget gadget;
+    const char* gadget_path;
+    const char* gadget_lun;
+    const char* gadget_inquiry;
+    const char* card_present;
+    const char* backlight;
+    unsigned long fb_sleep;
+    unsigned long fb_wait;
+    const char* flip_marker;
+    const char* panel_irq;
 };
 
 }

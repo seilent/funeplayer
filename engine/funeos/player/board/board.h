@@ -22,9 +22,13 @@
 #elif defined(FD_BOARD_DX160)
 #include "dx160.h"
 #define FD_DRM 1
+#define FD_GL 1
+#elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+#include "a30.h"
+#define FD_GL 1
 #else
 #include "ap80.h"
-#define FD_ROT 1
+#define FD_FB_ROTATED 1
 #endif
 
 static_assert(fd::board::kMem.glyphs_scaled <= fd::board::kMem.glyphs, "scaled glyphs fit the glyph cap");
@@ -38,6 +42,16 @@ static_assert(!fd::board::kMem.ledger || fd::board::kMem.ram_kb > 0, "a ledger b
 namespace fd::board {
 constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
+constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0;
+namespace dflt {
+constexpr int kGlUpSpans = 0;
+constexpr int kQpPages = 0;
+constexpr long kGlBufKb = 0;
+constexpr SetupForm kSetupForm = SetupForm::None;
+constexpr const Kernel& kernel() { return kKernels[0]; }
+constexpr const char* kBlockDir = "/dev";
+}
+using namespace dflt;
 }
 
 #ifdef FD_PREFETCH
@@ -52,4 +66,9 @@ static_assert((fd::board::kJackKind == fd::board::JackKind::Extcon) == (*fd::boa
 static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::board::kOutputPortOff >= 0),
               "a codec jack detect wait needs the jack gate and a route off value");
 static_assert(!fd::board::kPcmRateMax || fd::board::kPcmRateMax >= 192000, "a PCM ceiling keeps 192 kHz");
+static_assert(fd::board::kPlayerPkg == (*fd::board::kPlayerFile != '\0'), "a package board names its package file");
+#ifdef FD_GL
+static_assert(!fd::board::kPlayerPkg || fd::board::kGlLoss == fd::board::GlLoss::Cpu,
+              "a GL board takes player packages only with the CPU GL loss");
+#endif
 #endif

@@ -14,6 +14,8 @@
 #include <unistd.h>
 #include <unordered_map>
 
+#include "../board/board.h"
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../ui/tokens.h"
 #include "section.h"
@@ -37,14 +39,12 @@ std::shared_ptr<const SearchIndex> search_index(const std::shared_ptr<const Snap
     return x;
 }
 
-constexpr char kEqMagic[8] = {'F', 'D', 'E', 'Q', 'F', '1', 0, 0};
-
 void put_u32(std::vector<uint8_t>& b, uint32_t v) { b.insert(b.end(), (const uint8_t*)&v, (const uint8_t*)&v + 4); }
 
 std::vector<uint8_t> eq_files_bytes(const std::vector<std::string>& files)
 {
-    std::vector<uint8_t> b(kEqMagic, kEqMagic + 8);
-    put_u32(b, 1);
+    std::vector<uint8_t> b(kEqFilesMagic, kEqFilesMagic + 8);
+    put_u32(b, kEqFilesVersion);
     put_u32(b, (uint32_t)files.size());
     for (const std::string& f : files) {
         put_u32(b, (uint32_t)f.size());
@@ -57,14 +57,14 @@ std::vector<uint8_t> eq_files_bytes(const std::vector<std::string>& files)
 bool load_eq_files(const std::string& dir, std::vector<std::string>& out)
 {
     std::vector<uint8_t> b;
-    if (!read_file(dir + "/" + kEqFilesFile, b, 1u << 20) || b.size() < 20 || memcmp(b.data(), kEqMagic, 8) != 0)
+    if (!read_file(dir + "/" + kEqFilesFile, b, 1u << 20) || b.size() < 20 || memcmp(b.data(), kEqFilesMagic, 8) != 0)
         return false;
     uint32_t crc, ver, n;
     memcpy(&crc, b.data() + b.size() - 4, 4);
     memcpy(&ver, b.data() + 8, 4);
     memcpy(&n, b.data() + 12, 4);
     size_t at = 16, end = b.size() - 4;
-    if (crc32(b.data(), end) != crc || ver != 1 || n > (end - at) / 4)
+    if (crc32(b.data(), end) != crc || ver != kEqFilesVersion || n > (end - at) / 4)
         return false;
     std::vector<std::string> files(n);
     for (std::string& f : files) {
@@ -103,7 +103,7 @@ bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now, bool 
     cards_ = cards;
     scan_ok_ = !cards;
     if (cards) {
-        store_.attach(o.data_dir, persist);
+        store_.attach(o.data_dir, persist, o.pkg);
         store_.keep_spot();
         store_.tidy();
     }
@@ -259,6 +259,18 @@ uint32_t Library::scan_fails() const
     return fails_;
 }
 
+uint32_t Library::scan_raw_faults() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return raw_faults_;
+}
+
+std::string Library::scan_card() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return raw_card_;
+}
+
 void Library::rescan_paths(const std::vector<std::string>& paths)
 {
     {
@@ -311,11 +323,13 @@ void Library::card(const CardReq& r)
         req_ = r;
         card_want_ = true;
         mseq_.answer = CardAnswer::Pending;
+        mseq_.card = CardPin{};
         if (mount_want_)
             mseq_.done = mseq_.want;
         mount_want_ = false;
         scan_ok_ = false;
         close_asks(ScanStatus::CardOut, false);
+        answer_ = ScanStatus::CardOut;
         confirm_ = true;
         touched_.clear();
         full_ = false;
@@ -323,12 +337,15 @@ void Library::card(const CardReq& r)
         cancel_ = true;
         ready_.reset();
         search_.reset();
+        artists_.reset();
         moves_.clear();
         id_moves_.clear();
         not_read_.clear();
         last_not_read_.clear();
         last_held_.clear();
         not_read_n_ = 0;
+        raw_faults_ = 0;
+        raw_card_.clear();
         lists_.reset();
         eq_.reset();
         done_ = ArtistKeys{};
@@ -386,7 +403,8 @@ bool Library::take_done(ArtistKeys& out)
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
                                               AlbumMoves* moves, std::shared_ptr<const SearchIndex>* search,
                                               CardView* card, IdMoves* ids, std::vector<std::string>* not_read,
-                                              std::shared_ptr<const KeyTable>* keys)
+                                              std::shared_ptr<const KeyTable>* keys,
+                                              std::shared_ptr<const AlbumArtistList>* artists)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -415,11 +433,27 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
         not_read->swap(not_read_);
     if (search)
         search->swap(search_);
+    if (artists)
+        artists->swap(artists_);
     moves_.clear();
     id_moves_.clear();
     not_read_.clear();
     search_.reset();
+    artists_.reset();
     return s;
+}
+
+void Library::set_artists(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (on == artists_on_)
+            return;
+        artists_on_ = on;
+        artists_want_ = on;
+        artists_.reset();
+    }
+    cv_.notify_all();
 }
 
 std::shared_ptr<const PlaylistSet> Library::take_playlists()
@@ -443,9 +477,9 @@ void Library::publish_eq(std::vector<std::string> files, uint32_t gen)
     std::vector<uint8_t> b = eq_files_bytes(files);
     std::string path = o_.data_dir + "/" + kEqFilesFile;
     if (persist_)
-        persist_->write(path, std::move(b));
+        persist_->write(path, std::move(b), "", board::kDataMode);
     else
-        write_atomic(path, b.data(), b.size());
+        write_atomic(path, b.data(), b.size(), "", board::kDataMode);
     std::lock_guard<std::mutex> l(mu_);
     if (gen != card_gen_)
         return;
@@ -458,9 +492,9 @@ void Library::publish_lists(PlaylistSet set, uint32_t gen)
     std::vector<uint8_t> b = playlists_bytes(set);
     std::string path = o_.data_dir + "/" + kPlaylistsFile;
     if (persist_)
-        persist_->write(path, std::move(b));
+        persist_->write(path, std::move(b), "", board::kDataMode);
     else
-        write_atomic(path, b.data(), b.size());
+        write_atomic(path, b.data(), b.size(), "", board::kDataMode);
     std::lock_guard<std::mutex> l(mu_);
     if (gen != card_gen_)
         return;
@@ -489,6 +523,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         fs = Folders::build(*s, dir_ + "/" + kPathsFile);
         lists = load_playlists(dir_, s->head().paths_stamp, set);
     }
+    std::shared_ptr<const AlbumArtistList> al = s->tracks() ? artists_for(s) : nullptr;
     {
         std::lock_guard<std::mutex> l(mu_);
         if (gen != card_gen_)
@@ -500,6 +535,9 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         folders_ = std::move(fs);
         keys_ = std::move(ks);
         search_.reset();
+        artists_ = artists_on_ ? std::move(al) : nullptr;
+        if (artists_)
+            artists_want_ = false;
         if (lists || cards_) {
             lists_ = std::make_shared<const PlaylistSet>(std::move(set));
             lists_gen_ = gen;
@@ -561,6 +599,15 @@ void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr
     bool adopted = !id_.fs.empty() && store_.adopt(dir_, id_, o_.root);
     CardId c = id_;
     c.names = names;
+    auto pinned = [this, gen](const CardPin& p) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (gen == card_gen_)
+            mseq_.card = p;
+    };
+    if (card_pin) {
+        CardPin pin = card_pin(o_.root, id_, pinned);
+        c.card = pin.state == CardIdState::IoError ? have.card : pin.id;
+    }
     store_.claim(dir_, c);
     store_.prune(dir_);
     if (adopted) {
@@ -593,7 +640,7 @@ void Library::run()
         }
     }
     for (;;) {
-        enum class Job { Card, Formatted, Mount, Scan } job;
+        enum class Job { Card, Formatted, Artists, Mount, Scan } job;
         ScanOptions so;
         CardReq req;
         std::string names;
@@ -604,7 +651,7 @@ void Library::run()
         {
             std::unique_lock<std::mutex> l(mu_);
             cv_.wait(l, [this] {
-                return quit_ || card_want_ || !formatted_.empty() || (mount_want_ && !held_) ||
+                return quit_ || card_want_ || !formatted_.empty() || artists_want_ || (mount_want_ && !held_) ||
                        (want_ && !held_ && scan_ok_);
             });
             if (quit_)
@@ -617,6 +664,9 @@ void Library::run()
             } else if (!formatted_.empty()) {
                 job = Job::Formatted;
                 fmt.swap(formatted_);
+            } else if (artists_want_) {
+                job = Job::Artists;
+                artists_want_ = false;
             } else if (mount_want_) {
                 job = Job::Mount;
                 names = names_;
@@ -656,6 +706,11 @@ void Library::run()
                 store_.drop(c);
             continue;
         }
+        if (job == Job::Artists) {
+            if (cur && cur->tracks())
+                publish_artists(cur);
+            continue;
+        }
         if (job == Job::Mount) {
             mount_card(names, gen, cur);
             {
@@ -675,6 +730,15 @@ void Library::run()
         if (cards_)
             store_.prune(dir_);
         found_ = 0;
+        so.on_file = [this, &cur](const std::atomic<bool>& cancel) {
+            if (cancel.load())
+                return;
+            std::unique_lock<std::mutex> l(mu_);
+            if (!artists_want_ || !cur || !cur->tracks())
+                return;
+            l.unlock();
+            publish_artists(cur);
+        };
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
         if (st.raw_failed)
@@ -707,10 +771,12 @@ void Library::run()
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;
         std::shared_ptr<const KeyTable> ks;
+        std::shared_ptr<const AlbumArtistList> al;
         if (fresh) {
             nw = newest_albums(*next, o_.data_dir, kNewest);
             fs = Folders::build(*next, o_.data_dir + "/" + kPathsFile);
             ks = key_table(next);
+            al = artists_for(next);
         }
         ArtistKeys keys;
         std::vector<uint64_t> base;
@@ -735,6 +801,10 @@ void Library::run()
             now_card = gen == card_gen_;
             fresh = fresh && now_card;
             last_ = st;
+            if (now_card && (st.status == ScanStatus::Done || st.raw_defect)) {
+                raw_faults_ = st.raw_faults;
+                raw_card_ = dir_;
+            }
             if (done && now_card) {
                 if (based_dir_ != dir_) {
                     based_ = std::move(base);
@@ -767,6 +837,9 @@ void Library::run()
                 folders_ = std::move(fs);
                 keys_ = std::move(ks);
                 search_.reset();
+                artists_ = artists_on_ ? std::move(al) : nullptr;
+                if (artists_)
+                    artists_want_ = false;
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
                 id_moves_.insert(id_moves_.end(), ids.begin(), ids.end());
                 not_read_ = st.not_read;
@@ -781,7 +854,7 @@ void Library::run()
                 answer_ = st.status;
                 answer_ok_ = st.status == ScanStatus::Done && st.error.empty();
             }
-            fails_ += !again && st.status == ScanStatus::Failed;
+            fails_ += !again && now_card && st.status == ScanStatus::Failed;
             rebuilding_ = 0;
             if (again) {
                 this->want(so.confirm);
@@ -805,6 +878,38 @@ void Library::run()
         if (fresh)
             publish_index(next);
     }
+}
+
+std::shared_ptr<const AlbumArtistList> Library::artists_for(const std::shared_ptr<const Snapshot>& s)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!artists_on_)
+            return nullptr;
+    }
+    auto t0 = std::chrono::steady_clock::now();
+    std::shared_ptr<const AlbumArtistList> a = album_artist_list(s);
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    log_info("funeos: album artists %zu rows of %u in %lld ms\n", a->rows.size(), s->artists(), (long long)ms);
+    return a;
+}
+
+void Library::publish_artists(const std::shared_ptr<const Snapshot>& s)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        artists_want_ = false;
+    }
+    std::shared_ptr<const AlbumArtistList> a = artists_for(s);
+    if (!a)
+        return;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!artists_on_)
+            return;
+        artists_ = std::move(a);
+    }
+    signal_fd(efd_);
 }
 
 void Library::publish_index(const std::shared_ptr<const Snapshot>& s)
@@ -1057,6 +1162,151 @@ std::vector<uint32_t> artist_albums(const Snapshot& s, uint32_t artist)
             out.push_back(al);
     }
     return out;
+}
+
+std::shared_ptr<const AlbumArtistList> album_artist_list(const std::shared_ptr<const Snapshot>& s)
+{
+    auto l = std::make_shared<AlbumArtistList>();
+    l->snap = s;
+    if (!s)
+        return l;
+    const Snapshot& sn = *s;
+    uint32_t nr = sn.artists(), na = sn.albums();
+    std::unordered_map<uint64_t, uint32_t> rows;
+    rows.reserve(nr);
+    for (uint32_t i = 0; i < nr; i++)
+        rows.emplace(artist_key(sn.str(sn.artist(i).name)), i);
+    uint64_t various = artist_key(kVariousArtists);
+    std::vector<uint32_t> order(sn.music_albums());
+    for (uint32_t i = 0; i < order.size(); i++)
+        order[i] = sn.album_order(i);
+    std::sort(order.begin(), order.end(), [&](uint32_t x, uint32_t y) {
+        uint16_t xy = sn.album(x).year, yy = sn.album(y).year;
+        return xy != yy ? xy < yy : x < y;
+    });
+    std::unordered_map<uint32_t, uint32_t> head_of;
+    std::vector<std::pair<uint32_t, uint32_t>> pairs;
+    pairs.reserve(order.size());
+    for (uint32_t a : order) {
+        const LibAlbum& al = sn.album(a);
+        if (!al.count)
+            continue;
+        auto it = head_of.find(al.artist);
+        if (it == head_of.end()) {
+            uint64_t k = artist_key(sn.str(al.artist));
+            auto r = rows.find(k);
+            it = head_of.emplace(al.artist, r != rows.end() ? r->second : k == various ? kVariousRow : kNone).first;
+        }
+        if (it->second != kNone) {
+            pairs.push_back({it->second, a});
+            continue;
+        }
+        size_t from = pairs.size();
+        for (uint32_t k = 0; k < al.count; k++) {
+            uint32_t t = sn.album_track(al.first + k);
+            for (uint32_t j = sn.track(t).artist_first; j < sn.track_artists_end(t); j++) {
+                uint32_t row = sn.track_artist(j);
+                if (std::none_of(pairs.begin() + (long)from, pairs.end(),
+                                 [&](const auto& p) { return p.first == row; }))
+                    pairs.push_back({row, a});
+            }
+        }
+    }
+    std::vector<uint8_t> held(nr, 0);
+    bool vheld = false;
+    for (const auto& p : pairs) {
+        if (p.first == kVariousRow)
+            vheld = true;
+        else
+            held[p.first] = 1;
+    }
+    size_t music = 0;
+    for (uint32_t i = 0; i < nr; i++) {
+        uint32_t r = sn.artist_order(i);
+        if (held[r])
+            l->rows.push_back(r);
+        if (i + 1 == sn.music_artists())
+            music = l->rows.size();
+    }
+    if (vheld) {
+        SectionKey vk = section_key(kVariousArtists, true);
+        l->various_section = (uint8_t)vk.letter;
+        auto at = std::upper_bound(l->rows.begin(), l->rows.begin() + (long)music, vk.sort,
+                                   [&](const std::string& v, uint32_t r) {
+                                       return v < section_key(sn.str(sn.artist(r).name), true).sort;
+                                   });
+        l->rows.insert(at, kVariousRow);
+    }
+    l->pos.assign(nr, kNone);
+    for (uint32_t i = 0; i < l->rows.size(); i++)
+        if (l->rows[i] == kVariousRow)
+            l->various = i;
+        else
+            l->pos[l->rows[i]] = i;
+    l->first.assign(l->rows.size() + 1, 0);
+    l->head_first.assign((size_t)na + 1, 0);
+    for (const auto& p : pairs) {
+        l->first[l->at(p.first) + 1]++;
+        l->head_first[p.second + 1]++;
+    }
+    for (size_t i = 1; i < l->first.size(); i++)
+        l->first[i] += l->first[i - 1];
+    for (size_t i = 1; i < l->head_first.size(); i++)
+        l->head_first[i] += l->head_first[i - 1];
+    l->albums.resize(pairs.size());
+    l->heads.resize(pairs.size());
+    std::vector<uint32_t> at(l->first.begin(), l->first.end() - 1);
+    std::vector<uint32_t> head_at(l->head_first.begin(), l->head_first.end() - 1);
+    for (const auto& p : pairs) {
+        l->albums[at[l->at(p.first)]++] = p.second;
+        l->heads[head_at[p.second]++] = p.first;
+    }
+    return l;
+}
+
+const char* artist_name(const Snapshot& s, uint32_t artist)
+{
+    return artist == kVariousRow ? kVariousArtists : artist < s.artists() ? s.str(s.artist(artist).name) : "";
+}
+
+std::vector<uint32_t> artist_albums(const Snapshot& s, const AlbumArtistList* l, uint32_t artist)
+{
+    uint32_t at = l ? l->at(artist) : kNone;
+    if (at == kNone)
+        return artist_albums(s, artist);
+    return std::vector<uint32_t>(l->albums.begin() + l->first[at], l->albums.begin() + l->first[at + 1]);
+}
+
+std::vector<uint32_t> artist_songs(const Snapshot& s, const AlbumArtistList* l, uint32_t artist)
+{
+    std::vector<uint32_t> out;
+    uint32_t at = l ? l->at(artist) : kNone;
+    if (at != kNone) {
+        for (uint32_t i = l->first[at]; i < l->first[at + 1]; i++) {
+            const LibAlbum& a = s.album(l->albums[i]);
+            for (uint32_t k = 0; k < a.count; k++)
+                out.push_back(s.album_track(a.first + k));
+        }
+        return out;
+    }
+    if (artist >= s.artists())
+        return out;
+    const LibArtist& a = s.artist(artist);
+    for (uint32_t k = 0, n = s.artist_music(artist); k < n; k++)
+        out.push_back(s.artist_track(a.first + k));
+    return out;
+}
+
+std::vector<uint32_t> album_heads(const AlbumArtistList& l, uint32_t album)
+{
+    if ((uint64_t)album + 1 >= l.head_first.size())
+        return {};
+    return std::vector<uint32_t>(l.heads.begin() + l.head_first[album], l.heads.begin() + l.head_first[album + 1]);
+}
+
+bool artist_row(const Snapshot& s, const AlbumArtistList* l, uint32_t artist)
+{
+    return artist < s.artists() || (l && l->has(artist));
 }
 
 std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path, int* genre_row,

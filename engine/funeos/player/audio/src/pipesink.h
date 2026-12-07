@@ -19,8 +19,10 @@ struct PipeTarget {
 
 class PipeSink : public Sink {
 public:
-    PipeSink();
     ~PipeSink() override;
+    size_t reserve();
+    bool ready() const { return ready_.load(std::memory_order_acquire); }
+    void require(bool on) { required_ = on; }
     void attach(const PipeTarget& t);
     void detach();
     void set_gain(int32_t q29) { gain_ = q29; }
@@ -33,6 +35,7 @@ public:
     bool dac() const override { return false; }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool open_refused() const override { return open_refused_; }
+    int lock(bool required, const char*& what, size_t& size) override;
     bool attached() const { return attached_.load(); }
     uint64_t sent() const { return sent_; }
 
@@ -57,13 +60,14 @@ private:
     void command(const char* c);
     bool push(const uint8_t* p, size_t n);
     Tpdf* dither(int32_t gain, uint32_t frames);
+    int lock_parts(const char*& what, size_t& size, size_t& bytes);
 
     std::mutex mu_;
     std::atomic<uint32_t> seq_{0};
     PipeTarget next_;
     uint32_t applied_ = 0;
     PipeTarget cur_;
-    Resampler rs_;
+    Resampler rs_{kRsCoefCap, false, false, true};
     int32_t* q27_ = nullptr;
     int32_t* res_ = nullptr;
     uint8_t* bytes_ = nullptr;
@@ -74,6 +78,8 @@ private:
     std::atomic<uint32_t> pcm_delay_{0}, frames_{0};
     std::atomic<bool> lost_{false};
     std::atomic<bool> attached_{false};
+    std::atomic<bool> ready_{false};
+    bool required_ = false;
     bool open_ = false, drained_ = false, holding_ = false, gone_ = false, open_refused_ = false, lost_said_ = false;
     uint32_t held_ = 0, unsent_ = 0, dropped_ = 0;
     uint64_t sent_ = 0, bound_at_ = 0;
@@ -129,6 +135,20 @@ public:
     void waiting(Wait kind) override { cur_->waiting(kind); }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool open_refused() const override { return cur_->open_refused(); }
+    bool open_waits() const override { return cur_->open_waits(); }
+    bool node_free() const override { return (want_alt_.load() ? b_ : a_)->node_free(); }
+    int lock(bool required, const char*& what, size_t& size) override
+    {
+        const char* w = nullptr;
+        size_t n = 0;
+        int e = a_->lock(required, what, size);
+        int f = b_->lock(required, w, n);
+        if (!e && f) {
+            what = w;
+            size = n;
+        }
+        return e ? e : f;
+    }
     bool dac() const override { return cur_->dac(); }
     uint32_t dropped() const override { return cur_->dropped(); }
     bool codec_paths() const override { return cur_->codec_paths(); }
@@ -141,8 +161,11 @@ public:
     bool own_dac() const override { return (want_alt_.load() ? b_ : a_)->own_dac(); }
     bool lpa() const override { return (want_alt_.load() ? b_ : a_)->lpa(); }
     bool native_rate(const PcmFormat& f) const override { return (want_alt_.load() ? b_ : a_)->native_rate(f); }
+    uint32_t down_ratio(const PcmFormat& f) override { return (want_alt_.load() ? b_ : a_)->down_ratio(f); }
     int poll_fd() const override { return cur_->poll_fd(); }
     bool broken() const override { return cur_->broken(); }
+    int stream_state() const override { return cur_->stream_state(); }
+    int last_errno() const override { return cur_->last_errno(); }
     void time_start(StartCost* c) override
     {
         a_->time_start(c);

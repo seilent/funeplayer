@@ -2,7 +2,9 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <sys/syscall.h>
 #include <sys/types.h>
+#include <unistd.h>
 #include <vector>
 
 namespace fd {
@@ -16,6 +18,7 @@ void utf8_put(std::string& out, uint32_t cp);
 std::string latin1_to_utf8(const char* s, size_t n);
 std::string utf16_to_utf8(const uint8_t* s, size_t n, bool big_endian);
 bool utf8_valid(const char* s, size_t n);
+bool text_hidden(uint32_t c);
 std::string trim(std::string_view s);
 bool uuid_ok(std::string_view s);
 
@@ -29,13 +32,25 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
                   mode_t mode = 0644);
 bool fail_record(const std::string& path, const char* area, const std::string& what);
 bool fsync_dir(const std::string& path);
-bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap);
+
+inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at)
+{
+#if defined(__aarch64__)
+    return syscall(SYS_pwrite64, (long)fd, p, n, (long)at);
+#else
+    return ::pwrite(fd, p, n, at);
+#endif
+}
+
+bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags = 0);
 std::string read_small(const std::string& path);
+std::string read_mark(const std::string& path);
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 unsigned leftovers(const std::string& path);
 std::string dir_of(const std::string& path);
 std::string base_of(const std::string& path);
-bool mkdirs(const std::string& path);
+constexpr mode_t dir_mode(mode_t file) { return file | ((file & 0444) >> 2); }
+bool mkdirs(const std::string& path, mode_t mode = 0755);
 
 void lower_priority(int nice_value, bool io_idle);
 pid_t self_tid();

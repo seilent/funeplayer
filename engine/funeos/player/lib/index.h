@@ -5,13 +5,13 @@
 #include <string>
 #include <vector>
 
+#include "../core/ifaces.h"
 #include "util.h"
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 10;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
-constexpr bool kBooksDefault = false;
+constexpr bool kBooksDefault = true;
 
 constexpr const char* kUnknownAlbum = "unknown album";
 constexpr const char* kUnknownArtist = "unknown artist";
@@ -52,7 +52,6 @@ inline void set_track_sub(LibTrack& t, uint16_t n)
 
 bool books_on();
 void set_books_on(bool on);
-void books_init(bool test_key, const std::string& dev_dir);
 
 struct LibAlbum {
     uint32_t title, artist;
@@ -172,7 +171,7 @@ private:
 class PathsWriter {
 public:
     ~PathsWriter();
-    bool open(const std::string& path, uint64_t stamp);
+    bool open(const std::string& path, uint64_t stamp, mode_t mode);
     bool add(const PathRec& r, uint32_t& off);
     bool finish();
     void abort();
