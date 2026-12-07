@@ -1177,6 +1177,22 @@ void Core::usb_gone(const std::string& name)
     slot_.gone(name);
 }
 
+void Core::port_gone(int32_t id)
+{
+    Fact f;
+    f.kind = Fact::PortGone;
+    f.port = id;
+    fact(std::move(f));
+}
+
+void Core::port_back(int32_t id)
+{
+    Fact f;
+    f.kind = Fact::PortBack;
+    f.port = id;
+    fact(std::move(f));
+}
+
 void Core::choose_dop(bool on)
 {
     {
@@ -1311,7 +1327,8 @@ void Core::drain_cmds()
         w::Call::Tag t = c.call.tag;
         if (t == w::Call::Play || t == w::Call::PlayListing || t == w::Call::PlayAt || t == w::Call::Resume ||
             t == w::Call::Toggle || t == w::Call::Stop || t == w::Call::Next || t == w::Call::Prev ||
-            t == w::Call::Seek || (t == w::Call::Pause && session_.status() == fa::Session::Status::Playing))
+            t == w::Call::Seek ||
+            (t == w::Call::Pause && (session_.status() == fa::Session::Status::Playing || replug_.port >= 0)))
             replug_.playing = false;
         try {
             if (leaving_ && deferred(c.call))
@@ -1448,6 +1465,27 @@ void Core::on_fact(const Fact& f)
     case Fact::Gone:
         dac_gone(f.name);
         break;
+    case Fact::PortGone:
+        if (routed() == w::Output::Usb)
+            break;
+        open_replug();
+        replug_.port = f.port;
+        fd::log_info("funeplayer: port %d gone, %s\n", int(f.port), replug_.playing ? "paused" : "idle");
+        break;
+    case Fact::PortBack: {
+        if (!replug_.on || replug_.port < 0) {
+            fd::log_info("funeplayer: port %d back, no window\n", int(f.port));
+            break;
+        }
+        int64_t after = now_ms() - replug_.gone_ms;
+        bool quick = replug_.port == f.port && after <= kReplugMs && replug_.playing && routed() != w::Output::Usb;
+        replug_ = Replug{};
+        if (quick)
+            resume();
+        fd::log_info("funeplayer: port %d back after %lld ms, %s\n", int(f.port), static_cast<long long>(after),
+                     quick ? "resumed" : "not resumed");
+        break;
+    }
     }
 }
 
@@ -1621,7 +1659,7 @@ void Core::apply_level()
     }
 }
 
-void Core::unplugged(const Dac& d, int level)
+void Core::open_replug()
 {
     bool playing = session_.status() == fa::Session::Status::Playing;
     if (playing) {
@@ -1632,10 +1670,15 @@ void Core::unplugged(const Dac& d, int level)
     }
     replug_ = Replug{};
     replug_.on = true;
-    replug_.dac = d;
     replug_.gone_ms = now_ms();
     replug_.playing = playing || lost_play_;
     lost_play_ = false;
+}
+
+void Core::unplugged(const Dac& d, int level)
+{
+    open_replug();
+    replug_.dac = d;
     no_output_ = false;
     if (level >= 0)
         gate_.cap_next(volume_percent(level));

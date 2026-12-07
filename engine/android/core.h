@@ -284,6 +284,8 @@ public:
     void usb_gone(const std::string& name);
     void usb_attached(const std::string& name);
     void usb_granted(const std::string& name, bool take);
+    void port_gone(int32_t id);
+    void port_back(int32_t id);
     void sinks(const Sinks& s);
     void choose_dop(bool on);
     bool release_dac(int64_t wait_ms);
@@ -324,10 +326,11 @@ private:
         bool on;
     };
     struct Fact {
-        enum Kind : uint8_t { Attach, Grant, Outs, Gone } kind = Attach;
+        enum Kind : uint8_t { Attach, Grant, Outs, Gone, PortGone, PortBack } kind = Attach;
         std::string name;
         bool take = false;
         Sinks outs;
+        int32_t port = -1;
     };
     enum class Newest : uint8_t { None, Usb, Bt, Wired };
     struct Replug {
@@ -335,6 +338,7 @@ private:
         Dac dac;
         std::string name;
         int64_t gone_ms = -1;
+        int32_t port = -1;
     };
 
     void ctl_main();
@@ -358,6 +362,7 @@ private:
     void place();
     void apply_level();
     void arm_back();
+    void open_replug();
     void unplugged(const Dac& d, int level);
     void drain_eq();
     void drain_dels();
