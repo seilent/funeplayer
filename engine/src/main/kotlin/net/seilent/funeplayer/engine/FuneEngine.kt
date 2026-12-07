@@ -1,12 +1,5 @@
 package net.seilent.funeplayer.engine
 
-import android.os.Binder
-import android.os.CancellationSignal
-import android.os.DeadObjectException
-import android.os.IBinder
-import android.os.Process
-import android.os.RemoteException
-import android.os.SystemClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -29,40 +22,38 @@ import net.seilent.funekit.api.PlayerState
 import net.seilent.funekit.api.Repeat
 import net.seilent.funekit.api.TrackSet
 import net.seilent.funekit.api.engine.Sound
+import net.seilent.funeplayer.engine.Push.Attached
+import net.seilent.funeplayer.engine.Push.Changed
+import net.seilent.funeplayer.engine.Push.Evented
+import net.seilent.funeplayer.engine.Push.Replied
+import net.seilent.funeplayer.engine.Push.Stated
 import net.seilent.funeplayer.wire.Answer
 import net.seilent.funeplayer.wire.Call
-import net.seilent.funeplayer.wire.CallP
-import net.seilent.funeplayer.wire.EventP
 import net.seilent.funeplayer.wire.Fault
-import net.seilent.funeplayer.wire.IFune
-import net.seilent.funeplayer.wire.IFuneListener
 import net.seilent.funeplayer.wire.Item
-import net.seilent.funeplayer.wire.ItemP
 import net.seilent.funeplayer.wire.Query
 import net.seilent.funeplayer.wire.Reply
-import net.seilent.funeplayer.wire.ReplyP
-import net.seilent.funeplayer.wire.StateP
 import net.seilent.funeplayer.wire.live
-import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.Volatile
 import kotlin.reflect.KClass
 
 class FuneEngine(
     private val native: Native,
     private val scope: CoroutineScope,
     val clock: () -> Long,
+    private val mono: () -> Long,
     private val command: CoroutineDispatcher,
     private val publish: CoroutineDispatcher,
     leaseMs: Long,
     private val start: Long,
     private val boot: String? = null,
-    private val sleepStore: SyncedFile? = null,
+    private val sleepStore: SleepStore? = null,
     private val wait: suspend (Long) -> Unit = { delay(it) },
     val log: (String) -> Unit = {},
 ) {
     private sealed interface Asker
 
-    private class Peer(val to: IBinder, val id: Long) : Asker
+    private class Peer(val to: Any, val id: Long) : Asker
 
     private class Own(val reply: CompletableDeferred<Reply>) : Asker
 
@@ -72,40 +63,24 @@ class FuneEngine(
 
     private data object Due : Work
 
-    private sealed interface Push
-
-    private class Attached(val seq: Long) : Push
-
-    private class Replied(val id: Long, val reply: Reply) : Push
-
-    private class Stated(val state: PlayerState) : Push
-
-    private class Evented(val seq: Long, val event: EngineEvent) : Push
-
-    private class Changed(val item: Item) : Push
-
     private data class EventKey(val seq: Long)
 
     private data class ReplyKey(val id: Long)
 
-    private inner class Entry(val listener: IFuneListener) : IBinder.DeathRecipient {
-        val binder: IBinder = listener.asBinder()
+    private class Entry(val peer: Any, val sink: PeerSink) {
         val pending = LinkedHashMap<Any, Push>()
         var seq = 0L
         var events = 0
         var waiting = false
-
-        override fun binderDied() {
-            out.trySend(Out.Died(binder))
-        }
     }
 
     private sealed interface Out {
-        class Attach(val listener: IFuneListener) : Out
-        class Detach(val binder: IBinder) : Out
-        class Died(val binder: IBinder) : Out
-        class Retry(val binder: IBinder) : Out
-        class Answered(val to: IBinder, val id: Long, val reply: Reply) : Out
+        class Attach(val peer: Any, val sink: PeerSink) : Out
+        class Detach(val peer: Any) : Out
+        class Died(val peer: Any) : Out
+        class Retry(val peer: Any) : Out
+        class Answered(val to: Any, val id: Long, val reply: Reply) : Out
+        class Route(val id: Long, val asker: Asker) : Out
         class From(val event: NativeEvent) : Out
         class Slept(val at: Long?, val asker: Asker?) : Out
     }
@@ -113,9 +88,8 @@ class FuneEngine(
     private val leaseNanos = leaseMs * MILLI
     private val cmds = Channel<Work>(Channel.UNLIMITED)
     private val out = Channel<Out>(Channel.UNLIMITED)
-    private val routes = ConcurrentHashMap<Long, Asker>()
-    private val superseded = ConcurrentHashMap<Long, Long>()
-    private val entries = HashMap<IBinder, Entry>()
+    private val routes = HashMap<Long, Asker>()
+    private val entries = HashMap<Any, Entry>()
     private val items = LinkedHashMap<KClass<out Item>, Item>()
     private val _state = MutableStateFlow(native.state())
     private val _sound = MutableStateFlow<Sound?>(null)
@@ -128,9 +102,10 @@ class FuneEngine(
     private var sleepShown: Long? = null
 
     @Volatile
-    private var current = 0L
+    private var superseded = emptyMap<Long, Long>()
 
-    val binder: IBinder = Host()
+    @Volatile
+    private var current = 0L
 
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -161,6 +136,22 @@ class FuneEngine(
         val reply = CompletableDeferred<Reply>()
         cmds.send(Cmd(Own(reply), call))
         return reply.await()
+    }
+
+    fun attach(peer: Any, sink: PeerSink) {
+        out.trySend(Out.Attach(peer, sink))
+    }
+
+    fun detach(peer: Any) {
+        out.trySend(Out.Detach(peer))
+    }
+
+    fun gone(peer: Any) {
+        out.trySend(Out.Died(peer))
+    }
+
+    fun ask(peer: Any, id: Long, call: Call) {
+        cmds.trySend(Cmd(Peer(peer, id), call))
     }
 
     fun duck(on: Boolean) = native.duck(on)
@@ -198,10 +189,10 @@ class FuneEngine(
         }
     }
 
-    fun photo(generation: Long, id: String, crc: Long, w: Int, h: Int, signal: CancellationSignal?): ArtFile? {
+    fun photo(generation: Long, id: String, crc: Long, w: Int, h: Int, cut: () -> Boolean): ArtFile? {
         val n = local(null, generation)
         return try {
-            native.photo(n, id, crc, w, h, signal)
+            native.photo(n, id, crc, w, h, cut)
         } catch (e: Expired) {
             throw Expired(generation)
         }
@@ -252,7 +243,7 @@ class FuneEngine(
         if (call is Call.Sleep) return sleep(c.asker, call.minutes)
         if (c.asker is Peer && (call is Call.Pause || call is Call.Toggle || call is Call.Stop)) _pauses.tryEmit(Unit)
         val id = ++nextId
-        routes[id] = c.asker
+        out.trySend(Out.Route(id, c.asker))
         native.post(id, call)
     }
 
@@ -291,26 +282,22 @@ class FuneEngine(
         _pauses.tryEmit(Unit)
         native.post(++nextId, Call.Pause)
         saveSleep()
-        log("sleep timer paused, boot ${clock() / MILLI} mono ${SystemClock.uptimeMillis()}")
+        log("sleep timer paused, boot ${clock() / MILLI} mono ${mono()}")
     }
 
     private fun saveSleep() {
         val f = sleepStore ?: return
-        if (!f.write("${boot ?: NO_BOOT} ${sleepAt ?: 0}")) log("${f.file.name} not written")
+        if (!f.write("${boot ?: NO_BOOT} ${sleepAt ?: 0}")) log("${f.name} not written")
     }
 
     private fun restoreSleep() {
         val f = sleepStore ?: return
         f.sweep()
-        val text = try {
-            if (f.file.exists()) f.file.readText() else null
-        } catch (e: IOException) {
-            return log("${f.file.name} unreadable: ${e.message}, no sleep timer")
-        }
-        if (text == null) return log("${f.file.name} missing, no sleep timer")
+        val text = f.read().getOrElse { return log("${f.name} unreadable: ${it.message}, no sleep timer") }
+        if (text == null) return log("${f.name} missing, no sleep timer")
         val parts = text.trim().split(' ')
         val at = parts.getOrNull(1)?.toLongOrNull()
-        if (parts.size != 2 || parts[0].isEmpty() || at == null) return log("${f.file.name} not parsed: \"${text.take(TEXT_SHOWN)}\", no sleep timer")
+        if (parts.size != 2 || parts[0].isEmpty() || at == null) return log("${f.name} not parsed: \"${text.take(TEXT_SHOWN)}\", no sleep timer")
         if (at == 0L) return
         val why = when {
             boot == null || parts[0] == NO_BOOT -> "no boot id"
@@ -337,8 +324,8 @@ class FuneEngine(
 
     private fun advance(n: Long): Long {
         if (n != current) {
-            if (current != 0L) superseded[current] = clock()
-            superseded.entries.removeIf { clock() - it.value >= leaseNanos }
+            val kept = if (current != 0L) superseded + (current to clock()) else superseded
+            superseded = kept.filterValues { clock() - it < leaseNanos }
             current = n
         }
         return global(n)
@@ -346,14 +333,15 @@ class FuneEngine(
 
     private fun handle(o: Out) {
         when (o) {
-            is Out.Attach -> attach(o.listener)
-            is Out.Detach -> entries.remove(o.binder)?.let { unlink(it) }
-            is Out.Died -> entries.remove(o.binder)?.let { unlink(it) }
-            is Out.Retry -> entries[o.binder]?.let {
+            is Out.Attach -> join(o.peer, o.sink)
+            is Out.Detach -> entries.remove(o.peer)?.sink?.unlink()
+            is Out.Died -> entries.remove(o.peer)?.sink?.unlink()
+            is Out.Retry -> entries[o.peer]?.let {
                 it.waiting = false
                 flush(it)
             }
             is Out.Answered -> entries[o.to]?.let { push(it, ReplyKey(o.id), Replied(o.id, o.reply)) }
+            is Out.Route -> routes[o.id] = o.asker
             is Out.From -> from(o.event)
             is Out.Slept -> slept(o)
         }
@@ -407,23 +395,14 @@ class FuneEngine(
     private fun atEnd(s: PlayerState, track: Long): Boolean =
         !s.playing && s.track == track && s.repeat == Repeat.Off && s.index == s.queueSize - 1 && s.anchor.frame == 0L
 
-    private fun attach(listener: IFuneListener) {
-        val b = listener.asBinder()
-        val entry = entries[b] ?: Entry(listener).also {
-            try {
-                b.linkToDeath(it, 0)
-            } catch (x: RemoteException) {
-                return
-            }
-            entries[b] = it
+    private fun join(peer: Any, sink: PeerSink) {
+        val entry = entries[peer] ?: Entry(peer, sink).also {
+            if (!sink.link()) return
+            entries[peer] = it
         }
         push(entry, STATED, Stated(_state.value))
         for (item in items.values) push(entry, item::class, Changed(item))
         push(entry, ATTACHED, Attached(entry.seq))
-    }
-
-    private fun unlink(e: Entry) {
-        runCatching { e.binder.unlinkToDeath(e, 0) }
     }
 
     private fun push(e: Entry, key: Any, p: Push) {
@@ -442,55 +421,24 @@ class FuneEngine(
         val walk = e.pending.values.iterator()
         while (walk.hasNext()) {
             val p = walk.next()
-            try {
-                send(e.listener, p)
-            } catch (x: RemoteException) {
-                if (x is DeadObjectException && !e.binder.isBinderAlive) {
-                    entries.remove(e.binder)
-                    unlink(e)
+            when (e.sink.send(p)) {
+                Sent.Ok -> Unit
+                Sent.Gone -> {
+                    entries.remove(e.peer)
+                    e.sink.unlink()
                     return
                 }
-                e.waiting = true
-                scope.launch(publish) {
-                    delay(RETRY_MS)
-                    out.send(Out.Retry(e.binder))
+                Sent.Retry -> {
+                    e.waiting = true
+                    scope.launch(publish) {
+                        delay(RETRY_MS)
+                        out.send(Out.Retry(e.peer))
+                    }
+                    return
                 }
-                return
             }
             walk.remove()
             if (p is Evented) e.events--
-        }
-    }
-
-    private fun send(l: IFuneListener, p: Push) {
-        when (p) {
-            is Attached -> l.attached(p.seq)
-            is Replied -> l.reply(p.id, ReplyP(p.reply))
-            is Stated -> l.state(StateP(p.state))
-            is Evented -> l.event(p.seq, EventP(p.event))
-            is Changed -> l.flow(ItemP(p.item))
-        }
-    }
-
-    private inner class Host : IFune.Stub() {
-        override fun attach(listener: IFuneListener?) {
-            ours()
-            if (listener != null) out.trySend(Out.Attach(listener))
-        }
-
-        override fun detach(listener: IFuneListener?) {
-            ours()
-            if (listener != null) out.trySend(Out.Detach(listener.asBinder()))
-        }
-
-        override fun call(listener: IFuneListener?, id: Long, call: CallP?) {
-            ours()
-            if (listener != null && call != null) cmds.trySend(Cmd(Peer(listener.asBinder(), id), call.value))
-        }
-
-        private fun ours() {
-            val uid = Binder.getCallingUid()
-            if (uid != Process.myUid()) throw SecurityException("uid $uid refused")
         }
     }
 

@@ -188,7 +188,7 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
         val file = File.createTempFile(ART, null, dir)
         try {
             file.writeBytes(bytes)
-            return ArtFile(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, bytes.size.toLong())
+            return ArtFile(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd(), 0, bytes.size.toLong())
         } finally {
             file.delete()
         }

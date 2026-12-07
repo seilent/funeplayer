@@ -81,11 +81,11 @@ class LibraryProvider : ContentProvider() {
         Wire.pickOf(uri)?.let { return pickFile(it) }
         val at = Wire.photoOf(uri) ?: return openAssetFile(uri, mode)
         val file = try {
-            engine().photo(Wire.generation(uri), at.id, at.crc, at.w, at.h, signal)
+            engine().photo(Wire.generation(uri), at.id, at.crc, at.w, at.h) { signal?.isCanceled == true }
         } catch (e: Expired) {
             throw FileNotFoundException(Wire.expiredMessage(e.generation))
         } ?: return null
-        return AssetFileDescriptor(file.fd, file.offset, file.length)
+        return AssetFileDescriptor(file.adopt(), file.offset, file.length)
     }
 
     private fun pickFile(at: PickAsk): AssetFileDescriptor? {
@@ -112,7 +112,7 @@ class LibraryProvider : ContentProvider() {
         } catch (e: Busy) {
             throw FileNotFoundException(Wire.busyMessage(e.text))
         } ?: return null
-        return AssetFileDescriptor(file.fd, file.offset, file.length)
+        return AssetFileDescriptor(file.adopt(), file.offset, file.length)
     }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null

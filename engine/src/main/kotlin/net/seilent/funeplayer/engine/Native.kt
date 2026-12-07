@@ -1,7 +1,5 @@
 package net.seilent.funeplayer.engine
 
-import android.os.CancellationSignal
-import android.os.ParcelFileDescriptor
 import net.seilent.funekit.api.ArtRef
 import net.seilent.funekit.api.EngineEvent
 import net.seilent.funekit.api.PlayerState
@@ -18,7 +16,7 @@ sealed interface NativeEvent {
     data class Done(val id: Long, val reply: Reply) : NativeEvent
 }
 
-class ArtFile(val fd: ParcelFileDescriptor, val offset: Long, val length: Long)
+class ArtFile(val fd: Int, val offset: Long, val length: Long)
 
 enum class CardTier { Artist, Source }
 
@@ -62,8 +60,8 @@ interface Native {
     fun art(generation: Long, ref: ArtRef, maxSide: Int): ArtFile?
     fun photoArtists(generation: Long, track: Long): PhotoArtists? = null
     fun pickPreview(tile: Boolean, id: Long, n: Int): ByteArray? = null
-    fun photo(generation: Long, id: String, crc: Long, w: Int, h: Int, signal: CancellationSignal?): ArtFile? = null
+    fun photo(generation: Long, id: String, crc: Long, w: Int, h: Int, cut: () -> Boolean): ArtFile? = null
     fun photoKept(id: String, crc: Long, w: Int, h: Int): ArtFile? = null
-    fun photoFile(id: String, crc: Long, w: Int, h: Int, signal: CancellationSignal?): PhotoFile? = null
+    fun photoFile(id: String, crc: Long, w: Int, h: Int, cut: () -> Boolean): PhotoFile? = null
     fun photoCredits(): CardCredits? = null
 }

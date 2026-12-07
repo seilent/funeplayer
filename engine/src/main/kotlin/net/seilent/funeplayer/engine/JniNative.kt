@@ -10,7 +10,6 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
-import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
@@ -42,7 +41,7 @@ internal fun rootAdd(tree: SafTree, uri: String): ByteArray = CoreCodec.encode {
 }
 
 class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, OutputFacts {
-    private val cut = ThreadLocal<CancellationSignal?>()
+    private val cuts = ThreadLocal<(() -> Boolean)?>()
     private val handle: Long
     private val dac: UsbDac
     private val audio: AudioManager
@@ -64,7 +63,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         perfect = BitPerfect(AndroidMixers(audio), gates.bitPerfect) { Log.i(LOG, it) }
         dac = UsbDac(AndroidUsbPort(context), AndroidWake(context), gates.usbDirect) { Log.i(LOG, it) }
         dac.start()
-        handle = JniCore.open(dir.path, context.cacheDir.path, TREE, leaseMs, Host(tree, perfect, dac, audio, cut) { id, w, h, c -> onFetched(id, w, h, c) }, gates.mask())
+        handle = JniCore.open(dir.path, context.cacheDir.path, TREE, leaseMs, Host(tree, perfect, dac, audio, cuts) { id, w, h, c -> onFetched(id, w, h, c) }, gates.mask())
         check(handle != 0L) { "native core did not start" }
         dac.onAttached = { name, granted ->
             JniCore.usbAttached(handle, name)
@@ -150,20 +149,27 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
 
     override fun photoKept(id: String, crc: Long, w: Int, h: Int): ArtFile? = fileOf(JniCore.photoKept(handle, id, crc, w, h), 0)
 
-    override fun photoFile(id: String, crc: Long, w: Int, h: Int, signal: CancellationSignal?): PhotoFile {
-        cut.set(signal)
+    override fun photoFile(id: String, crc: Long, w: Int, h: Int, cut: () -> Boolean): PhotoFile {
+        cuts.set(cut)
         val r = try {
             JniCore.photoFile(handle, id, crc, w, h)
         } finally {
-            cut.remove()
+            cuts.remove()
         }
-        return PhotoFile(PhotoRes.entries[r[0].toInt()], r[1] != 0L, fileOf(r, 2))
+        val file = fileOf(r, 2)
+        val res = try {
+            PhotoRes.entries[r[0].toInt()]
+        } catch (t: Throwable) {
+            file?.close()
+            throw t
+        }
+        return PhotoFile(res, r[1] != 0L, file)
     }
 
     override fun photoCredits(): CardCredits = CoreCodec.photoCreditsOf(JniCore.photoCredits(handle))
 
     private fun fileOf(r: LongArray, at: Int): ArtFile? =
-        if (r[at] < 0) null else ArtFile(ParcelFileDescriptor.adoptFd(r[at].toInt()), r[at + 1], r[at + 2])
+        if (r[at] < 0) null else ArtFile(r[at].toInt(), r[at + 1], r[at + 2])
 
     override fun duck(on: Boolean) = JniCore.duck(handle, on)
 
@@ -181,7 +187,7 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
     override fun art(generation: Long, ref: ArtRef, maxSide: Int): ArtFile? {
         val r = JniCore.art(handle, generation, CoreCodec.artBytes(ref), maxSide) ?: throw Expired(generation)
         if (r[0] < 0) return null
-        return ArtFile(ParcelFileDescriptor.adoptFd(r[0].toInt()), r[1], r[2])
+        return ArtFile(r[0].toInt(), r[1], r[2])
     }
 
     private inner class Added : AudioDeviceCallback() {
@@ -222,10 +228,10 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
         private val bitPerfect: BitPerfect,
         private val dac: UsbDac,
         private val audio: AudioManager,
-        private val cut: ThreadLocal<CancellationSignal?>,
+        private val cuts: ThreadLocal<(() -> Boolean)?>,
         private val fetched: (String, Int, Int, () -> Boolean) -> ArtScale.Shot,
     ) : JniHost {
-        override fun route(route: Int, rate: Int, bits: Int, channels: Int): ByteArray? = bitPerfect.request(rate, bits, channels)?.let { CoreCodec.routeBytes(it) }
+        override fun route(route: Int, rate: Int, bits: Int, channels: Int): ByteArray? = bitPerfect.request(rate, bits, channels)?.let { HostBytes.routeBytes(it) }
 
         override fun clearRoute() = bitPerfect.clear()
 
@@ -277,8 +283,8 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
             val was = Process.getThreadPriority(Process.myTid())
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             val shot = try {
-                val signal = cut.get()
-                ArtScale.photo(ParcelFileDescriptor.fromFd(fd), size, crc, fx, fy, w, h, whole) { signal?.isCanceled == true }
+                val stop = cuts.get()
+                ArtScale.photo(ParcelFileDescriptor.fromFd(fd), size, crc, fx, fy, w, h, whole) { stop?.invoke() == true }
             } catch (e: IOException) {
                 ArtScale.Shot(PhotoRes.Io, error = e)
             } finally {
@@ -292,8 +298,8 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
             val was = Process.getThreadPriority(Process.myTid())
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             val shot = try {
-                val signal = cut.get()
-                fetched(id, w, h) { signal?.isCanceled == true }
+                val stop = cuts.get()
+                fetched(id, w, h) { stop?.invoke() == true }
             } finally {
                 Process.setThreadPriority(was)
             }
@@ -306,9 +312,9 @@ class JniNative(context: Context, leaseMs: Long, gates: OfferGates) : Native, Ou
             raw(shot.bytes)
         }
 
-        override fun usbProbe(name: String): ByteArray = CoreCodec.dacBytes(dac.probe(name))
+        override fun usbProbe(name: String): ByteArray = HostBytes.dacBytes(dac.probe(name))
 
-        override fun usbHold(name: String, refused: Array<String>): ByteArray = CoreCodec.dacBytes(dac.hold(name, refused.toList()))
+        override fun usbHold(name: String, refused: Array<String>): ByteArray = HostBytes.dacBytes(dac.hold(name, refused.toList()))
 
         override fun usbRelease(name: String): Int = dac.release(name)
 

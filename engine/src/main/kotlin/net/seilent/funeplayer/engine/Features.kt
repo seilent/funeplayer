@@ -1,6 +1,5 @@
 package net.seilent.funeplayer.engine
 
-import android.os.CancellationSignal
 import net.seilent.funekit.artist.ArtPicks
 import net.seilent.funekit.artist.Listen
 import net.seilent.funekit.artist.LyricSources
@@ -231,25 +230,30 @@ class Features(
 
     override fun pickPreview(tile: Boolean, id: Long, n: Int): ByteArray? = photos?.preview(tile, id, n)
 
-    override fun photo(generation: Long, id: String, crc: Long, w: Int, h: Int, signal: CancellationSignal?): ArtFile? {
+    override fun photo(generation: Long, id: String, crc: Long, w: Int, h: Int, cut: () -> Boolean): ArtFile? {
         if (!photoOn) return null
         photos?.window(w, h)
         inner.photoKept(id, crc, w, h)?.let { return it }
-        while (!lane.tryAcquire(LANE_MS, TimeUnit.MILLISECONDS)) if (signal?.isCanceled == true) return null
+        while (!lane.tryAcquire(LANE_MS, TimeUnit.MILLISECONDS)) if (cut()) return null
         try {
-            if (signal?.isCanceled == true) return null
+            if (cut()) return null
             val t0 = now()
-            val r = inner.photoFile(id, crc, w, h, signal) ?: return null
-            val parts = id.split(' ')
-            val hex = parts.getOrNull(CARD_HEX) ?: id
-            val fetched = id.startsWith(Photos.FETCHED)
-            when {
-                fetched && r.res == PhotoRes.Ok -> log("photo fetched ${photos?.source(id).orEmpty()} ${w}x$h ${now() - t0} ms")
-                fetched -> log("photo fetched ${r.res.name.lowercase()}")
-                r.res == PhotoRes.Ok -> log("photo card $hex ${parts.getOrNull(CARD_TIER).orEmpty()} ${w}x$h ${now() - t0} ms")
-                else -> log("photo card $hex ${r.res.name.lowercase()}")
+            val r = inner.photoFile(id, crc, w, h, cut) ?: return null
+            try {
+                val parts = id.split(' ')
+                val hex = parts.getOrNull(CARD_HEX) ?: id
+                val fetched = id.startsWith(Photos.FETCHED)
+                when {
+                    fetched && r.res == PhotoRes.Ok -> log("photo fetched ${photos?.source(id).orEmpty()} ${w}x$h ${now() - t0} ms")
+                    fetched -> log("photo fetched ${r.res.name.lowercase()}")
+                    r.res == PhotoRes.Ok -> log("photo card $hex ${parts.getOrNull(CARD_TIER).orEmpty()} ${w}x$h ${now() - t0} ms")
+                    else -> log("photo card $hex ${r.res.name.lowercase()}")
+                }
+                if (r.marked || r.res == PhotoRes.Stale) photoChanged()
+            } catch (t: Throwable) {
+                r.file?.close()
+                throw t
             }
-            if (r.marked || r.res == PhotoRes.Stale) photoChanged()
             return r.file
         } finally {
             lane.release()

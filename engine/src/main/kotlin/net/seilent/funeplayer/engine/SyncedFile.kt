@@ -4,10 +4,16 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 
-class SyncedFile(private val dir: File, private val name: String) {
+class SyncedFile(private val dir: File, override val name: String) : SleepStore {
     val file = File(dir, name)
 
-    fun write(text: String): Boolean = try {
+    override fun read(): Result<String?> = try {
+        Result.success(if (file.exists()) file.readText() else null)
+    } catch (e: IOException) {
+        Result.failure(e)
+    }
+
+    override fun write(text: String): Boolean = try {
         val tmp = File.createTempFile(name, null, dir)
         FileOutputStream(tmp).use {
             it.write(text.toByteArray())
@@ -20,7 +26,7 @@ class SyncedFile(private val dir: File, private val name: String) {
         false
     }
 
-    fun sweep() {
+    override fun sweep() {
         dir.listFiles { f -> f.name != name && f.name.startsWith(name) && f.name.endsWith(TMP) }?.forEach { it.delete() }
     }
 

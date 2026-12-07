@@ -26,7 +26,7 @@ class FuneService : Service() {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder = Engines.of(this).binder
+    override fun onBind(intent: Intent?): IBinder = Engines.binder(this)
 
     override fun onDestroy() {
         scope.cancel()

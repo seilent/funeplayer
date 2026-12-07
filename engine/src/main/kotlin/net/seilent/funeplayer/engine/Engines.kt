@@ -40,6 +40,9 @@ object Engines {
     private var engine: FuneEngine? = null
 
     @Volatile
+    private var binder: FuneBinder? = null
+
+    @Volatile
     var second: ((File, Http, String, () -> Boolean, (String) -> Unit) -> SecondLyrics)? = null
 
     @Volatile
@@ -60,6 +63,11 @@ object Engines {
         return e
     }
 
+    fun binder(context: Context): FuneBinder {
+        of(context)
+        return checkNotNull(binder)
+    }
+
     fun onBuilt(f: (FuneEngine) -> Unit) = built.on(f)
 
     fun current(): FuneEngine? = built.get()
@@ -77,7 +85,9 @@ object Engines {
         starts.opened()
         val native = if (opened is JniNative) features(context, opened, gates) else opened
         val sleep = SyncedFile(context.filesDir, SLEEP)
-        return FuneEngine(native, scope, clock, thread("fp-cmd"), thread("fp-pub"), LEASE_MS, start.id, boot, sleep, log = { Log.i(TAG, it) })
+        val e = FuneEngine(native, scope, clock, { SystemClock.uptimeMillis() }, thread("fp-cmd"), thread("fp-pub"), LEASE_MS, start.id, boot, sleep, log = { Log.i(TAG, it) })
+        binder = FuneBinder(e)
+        return e
     }
 
     private fun features(context: Context, jni: JniNative, gates: OfferGates): Features {

@@ -49,18 +49,18 @@ import net.seilent.funeplayer.wire.PickOffer
 import net.seilent.funeplayer.wire.PickWindow
 import net.seilent.funeplayer.wire.Query
 import net.seilent.funeplayer.wire.Reply
-import java.io.ByteArrayOutputStream
 
 object CoreCodec {
     class Out {
-        private val b = ByteArrayOutputStream()
+        private var b = ByteArray(SIZE)
+        private var n = 0
 
         fun int(v: Int) {
-            for (i in 0 until INT) b.write(v ushr (BYTE * i))
+            for (i in 0 until INT) put(v ushr (BYTE * i))
         }
 
         fun long(v: Long) {
-            for (i in 0 until LONG) b.write((v ushr (BYTE * i)).toInt())
+            for (i in 0 until LONG) put((v ushr (BYTE * i)).toInt())
         }
 
         fun float(v: Float) = int(v.toRawBits())
@@ -68,21 +68,36 @@ object CoreCodec {
         fun flag(v: Boolean) = int(if (v) 1 else 0)
 
         fun text(s: String) {
-            val u = s.toByteArray(Charsets.UTF_8)
+            val u = s.encodeToByteArray()
             int(u.size)
-            b.write(u)
+            put(u)
         }
 
         fun nullableText(s: String?) = if (s == null) int(NULL) else text(s)
 
-        fun raw(bytes: ByteArray) = b.write(bytes)
+        fun raw(bytes: ByteArray) = put(bytes)
 
         fun <T : Any> nullable(v: T?, write: Out.(T) -> Unit) {
             flag(v != null)
             if (v != null) write(v)
         }
 
-        fun bytes(): ByteArray = b.toByteArray()
+        fun bytes(): ByteArray = b.copyOf(n)
+
+        private fun put(v: Int) {
+            room(1)
+            b[n++] = v.toByte()
+        }
+
+        private fun put(bytes: ByteArray) {
+            room(bytes.size)
+            bytes.copyInto(b, n)
+            n += bytes.size
+        }
+
+        private fun room(more: Int) {
+            if (b.size - n < more) b = b.copyOf(maxOf(b.size * 2, n + more))
+        }
     }
 
     class In(private val b: ByteArray) {
@@ -114,7 +129,7 @@ object CoreCodec {
             val n = int()
             if (n == NULL) return null
             require(n >= 0 && b.size - at >= n) { "bad native text" }
-            val s = String(b, at, n, Charsets.UTF_8)
+            val s = b.decodeToString(at, at + n)
             at += n
             return s
         }
@@ -131,6 +146,7 @@ object CoreCodec {
         fun done(): Boolean = at == b.size
     }
 
+    private const val SIZE = 32
     private const val INT = 4
     private const val LONG = 8
     private const val BYTE = 8
@@ -1439,44 +1455,6 @@ object CoreCodec {
     fun queryBytes(q: Query): ByteArray = encode { query(q) }
 
     fun artBytes(r: ArtRef): ByteArray = encode { artRef(r) }
-
-    fun Out.routeAnswer(a: RouteAnswer) {
-        flag(a.ok)
-        int(a.enc.ordinal)
-        int(a.device)
-        int(a.fmt.enc.ordinal)
-        int(a.fmt.rate)
-        int(a.fmt.channels)
-    }
-
-    fun In.routeAnswer(): RouteAnswer = RouteAnswer(flag(), RouteEnc.entries[int()], int(), RouteFmt(RouteEnc.entries[int()], int(), int()))
-
-    fun routeBytes(a: RouteAnswer): ByteArray = encode { routeAnswer(a) }
-
-    fun routeOf(bytes: ByteArray): RouteAnswer = decode(bytes) { routeAnswer() }
-
-    fun dacBytes(a: DacAnswer): ByteArray = encode {
-        text(a.why)
-        text(a.name)
-        int(a.vendor)
-        int(a.product)
-        text(a.serial)
-        int(a.fd)
-        int(a.desc.size)
-        raw(a.desc)
-        int(a.ifaces.size)
-        for (i in a.ifaces) int(i)
-    }
-}
-
-enum class RouteEnc { None, I16, I24Packed, I32 }
-
-data class RouteFmt(val enc: RouteEnc, val rate: Int, val channels: Int)
-
-data class RouteAnswer(val ok: Boolean, val enc: RouteEnc, val device: Int, val fmt: RouteFmt) {
-    companion object {
-        val MIXER = RouteAnswer(true, RouteEnc.None, -1, RouteFmt(RouteEnc.None, 0, 0))
-    }
 }
 
 class Plays(val log: Long, val more: Boolean, val entries: List<PlayEntry>)
