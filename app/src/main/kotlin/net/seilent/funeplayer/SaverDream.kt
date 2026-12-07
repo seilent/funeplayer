@@ -59,13 +59,13 @@ import net.seilent.funekit.screens.saver.SaverScreen
 import net.seilent.funeplayer.launcher.Prefs
 import net.seilent.funeplayer.launcher.ui.BackdropInputs
 import net.seilent.funeplayer.launcher.ui.artistBackdrop
-import net.seilent.funeplayer.launcher.ui.barsSeen
 import net.seilent.funeplayer.launcher.ui.laidNav
 import net.seilent.funeplayer.launcher.ui.navHidden
 import net.seilent.funeplayer.launcher.ui.noPhone
 import net.seilent.funeplayer.launcher.ui.offAfter
 import net.seilent.funeplayer.launcher.ui.pageScaleKey
 import net.seilent.funeplayer.launcher.ui.rowOn
+import net.seilent.funeplayer.launcher.ui.watchInsets
 import net.seilent.funeplayer.ui.settings.AppOffers
 import net.seilent.funeplayer.ui.settings.Look
 
@@ -295,7 +295,7 @@ class SaverDream : DreamService() {
         val view = LocalView.current
         val config = LocalConfiguration.current
         val density = LocalDensity.current
-        val bars = barsSeen(density)
+        watchInsets(density)
         val insets = ViewCompat.getRootWindowInsets(view)
         if (insets == null) {
             Box(Modifier.fillMaxSize().hostGround())
@@ -307,7 +307,7 @@ class SaverDream : DreamService() {
         val w = Platform.window(window, insets, dpi)
         val raw = navMode(w)
         val nav = laidNav(raw, navHidden(rowOn(look.navBar, raw), false))
-        val s = remember(pageScaleKey(w, nav, bars, config.screenWidthDp, config.screenHeightDp, dpi)) { scale(w, nav, Surface.NowPlaying) }
+        val s = remember(pageScaleKey(w, nav, config.screenWidthDp, config.screenHeightDp, dpi)) { scale(w, nav, Surface.NowPlaying) }
         val scope = rememberCoroutineScope()
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val music = remember { PlayerLink.music(this) }

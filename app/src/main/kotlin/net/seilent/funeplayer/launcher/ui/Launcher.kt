@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,7 +60,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModel
@@ -88,7 +88,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import net.seilent.funekit.Dpi
 import net.seilent.funekit.FuneTheme
-import net.seilent.funekit.Insets
 import net.seilent.funekit.Nav
 import net.seilent.funekit.Platform
 import net.seilent.funekit.Roles
@@ -462,18 +461,18 @@ internal fun rememberNpSplit(activity: ComponentActivity, w: Window, nav: Nav, n
     return remember(npScale, fold, left) { fold?.let { NpSplit.of(w, nav, it, left) } }
 }
 
-fun pageScaleKey(w: Window, nav: Nav, bars: Insets, widthDp: Int, heightDp: Int, dpi: Dpi): List<Any> = listOf(
+fun pageScaleKey(w: Window, nav: Nav, widthDp: Int, heightDp: Int, dpi: Dpi): List<Any> = listOf(
     w.widthPx, w.heightPx, w.statusBars.top, w.navigationBars.left, w.navigationBars.right, w.navigationBars.bottom,
     w.cutout.left, w.cutout.right, w.cutout.top, w.systemGestures.left, w.systemGestures.right, nav,
-    bars.left, bars.top, bars.right, bars.bottom, widthDp, heightDp,
+    widthDp, heightDp,
     dpi.x, dpi.y, dpi.stable, dpi.modeW, dpi.modeH, dpi.modeSizes, dpi.logicalW, dpi.logicalH,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun barsSeen(density: Density): Insets {
-    val b = WindowInsets.systemBarsIgnoringVisibility
-    return Insets(b.getLeft(density, LayoutDirection.Ltr), b.getTop(density), b.getRight(density, LayoutDirection.Ltr), b.getBottom(density))
+@NonRestartableComposable
+fun watchInsets(density: Density) {
+    WindowInsets.systemBarsIgnoringVisibility.getBottom(density)
 }
 
 fun rowOn(row: Boolean, raw: Nav): Boolean = row || raw != Nav.Buttons
@@ -527,7 +526,7 @@ internal fun Launcher(
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     var rowLaid by remember { mutableStateOf(Look.of(Prefs.of(activity).values.value).navBar) }
-    val bars = barsSeen(density)
+    watchInsets(density)
     val dpi = remember(config) { Platform.dpi(activity) }
     val w = seam.read(activity, view, dpi)
     if (w == null) {
@@ -537,7 +536,7 @@ internal fun Launcher(
     val raw = navMode(w)
     val row = rowOn(rowLaid, raw)
     val nav = laidNav(raw, navHidden(row, inMultiWindow))
-    val key = pageScaleKey(w, nav, bars, config.screenWidthDp, config.screenHeightDp, dpi)
+    val key = pageScaleKey(w, nav, config.screenWidthDp, config.screenHeightDp, dpi)
     val home = remember(key) { scale(w, nav, Surface.Home) }
     val page = remember(key) { scale(w, nav, Surface.Page) }
     val npScale = remember(key) { scale(w, nav, Surface.NowPlaying) }

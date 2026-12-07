@@ -46,10 +46,10 @@ import net.seilent.funeplayer.launcher.Prefs
 import net.seilent.funeplayer.launcher.ui.BackdropInputs
 import net.seilent.funeplayer.launcher.ui.VolumeKeys
 import net.seilent.funeplayer.launcher.ui.artistBackdrop
-import net.seilent.funeplayer.launcher.ui.barsSeen
 import net.seilent.funeplayer.launcher.ui.clockText
 import net.seilent.funeplayer.launcher.ui.noPhone
 import net.seilent.funeplayer.launcher.ui.pageScaleKey
+import net.seilent.funeplayer.launcher.ui.watchInsets
 import net.seilent.funeplayer.ui.music.VolumeSource
 import net.seilent.funeplayer.ui.settings.Look
 
@@ -210,7 +210,7 @@ class LockActivity : ComponentActivity() {
         val view = LocalView.current
         val config = LocalConfiguration.current
         val density = LocalDensity.current
-        val bars = barsSeen(density)
+        watchInsets(density)
         val insets = ViewCompat.getRootWindowInsets(view)
         if (insets == null) {
             Box(Modifier.fillMaxSize().hostGround())
@@ -219,7 +219,7 @@ class LockActivity : ComponentActivity() {
         val dpi = remember(config) { Platform.dpi(this) }
         val w = Platform.window(this, insets, dpi)
         val nav = navMode(w)
-        val s = remember(pageScaleKey(w, nav, bars, config.screenWidthDp, config.screenHeightDp, dpi)) { scale(w, nav, Surface.Saver) }
+        val s = remember(pageScaleKey(w, nav, config.screenWidthDp, config.screenHeightDp, dpi)) { scale(w, nav, Surface.Saver) }
         val scope = rememberCoroutineScope()
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val music = remember { PlayerLink.music(this) }
