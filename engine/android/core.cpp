@@ -573,7 +573,7 @@ void Router::route(Job& j, std::unique_lock<std::mutex>& l)
     untag_at_ = now_ms_() + kRerouteTagMs;
     started_.erase(j.ticket);
     held_ = Held{};
-    if (a.ok && a.enc != w::RouteEnc::None) {
+    if (a.ok && a.enc != w::RouteEnc::None && j.req.route == Route::BitPerfect) {
         held_.on = held_.fast = true;
         held_.fmt = j.req.fmt;
         held_.a = a;
@@ -756,7 +756,7 @@ bool Gate::hold(const fa::PcmFormat& in, FailRecord& f)
     return true;
 }
 
-bool Gate::ask(const fa::PcmFormat& in, w::RouteAnswer& a, FailRecord& f)
+bool Gate::ask(const fa::PcmFormat& in, Route route, w::RouteAnswer& a, FailRecord& f)
 {
     if (router_.fast(in, a))
         return true;
@@ -765,7 +765,7 @@ bool Gate::ask(const fa::PcmFormat& in, w::RouteAnswer& a, FailRecord& f)
         return false;
     }
     RouteReq r;
-    r.route = want_.load();
+    r.route = route;
     r.fmt = in;
     uint64_t t = router_.ask(r);
     asking_ = true;
@@ -798,6 +798,8 @@ bool Gate::ask(const fa::PcmFormat& in, w::RouteAnswer& a, FailRecord& f)
             f.timed = true;
         return false;
     }
+    if (!a.ok && route == Route::System)
+        f.sink = kRouteRefused;
     return a.ok;
 }
 
@@ -809,8 +811,9 @@ bool Gate::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkReque
     f.fmt = in;
     if (aborted_)
         return fail(f);
-    bool usb = want_.load() == Route::Usb;
-    bool asked = want_.load() == Route::BitPerfect;
+    Route route = want_.load();
+    bool usb = route == Route::Usb;
+    bool asked = route == Route::BitPerfect;
     opened_ = asked;
     auto shut = [&]() {
         opened_ = false;
@@ -824,9 +827,11 @@ bool Gate::open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkReque
     }
     w::RouteAnswer a;
     if (asked) {
-        if (!ask(in, a, f))
+        if (!ask(in, route, a, f))
             return shut();
         primary_.set_route_enc(a.enc != w::RouteEnc::None, enc_of(a.enc));
+    } else if (system_ask_ && !usb && !ask(in, route, a, f)) {
+        return shut();
     }
     if (usb && !hold(in, f))
         return shut();
@@ -984,6 +989,8 @@ Core::Core(CoreConfig c)
       del_(shelf_.remover(), [this]() { return shelf_.card_seq(); }, [this]() { wake(); })
 {
     offers_ = c_.offers;
+    primary_.set_keep_rate(c_.rate_policy == RatePolicy::Keep);
+    gate_.set_system_ask(c_.system_ask);
     session_.set_gain([this](uint32_t row) { return gain_of(row); });
     session_.set_tube([this](uint32_t row) { return tube_of(row); });
     session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });

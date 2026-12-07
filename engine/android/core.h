@@ -42,6 +42,7 @@ constexpr int64_t kPollMs = kScanPollMs;
 constexpr int64_t kLeaveSettleMs = 2500;
 constexpr int32_t kNoCheck = INT32_MIN;
 constexpr char kReplugDac[] = "replug the dac";
+constexpr char kRouteRefused[] = "route refused";
 constexpr size_t kFailsKept = 64;
 constexpr int32_t kBalanceLimit = 20;
 constexpr int64_t kReplugMs = 10000;
@@ -83,6 +84,8 @@ public:
     virtual Scaled scale(int fd, int64_t offset, int64_t length, int side, std::vector<uint8_t>& out) = 0;
 };
 
+enum class RatePolicy : uint8_t { Request, Keep };
+
 struct CoreConfig {
     std::string files;
     std::string cache;
@@ -105,6 +108,8 @@ struct CoreConfig {
     std::function<EqImport(const std::string&, const std::atomic<bool>*)> eq_fit;
     std::function<void(const fa::EqProfile&, bool, fa::EqPeaks&)> eq_scan;
     uint8_t offers = kOffersAll;
+    RatePolicy rate_policy = RatePolicy::Request;
+    bool system_ask = false;
 };
 
 class Router {
@@ -193,6 +198,7 @@ public:
     void settle(bool on) { settle_ = on; }
     void cap_next(int pct) { cap_ = pct; }
     void cap_all(int pct) { max_ = pct; }
+    void set_system_ask(bool on) { system_ask_ = on; }
 
     bool open(const fa::PcmFormat& in, fa::SinkInfo& info, const fa::SinkRequest& req = fa::SinkRequest{}) override;
     bool prepare() override { return route_.prepare(); }
@@ -215,7 +221,7 @@ public:
     bool open_refused() const override { return refused_; }
 
 private:
-    bool ask(const fa::PcmFormat& in, w::RouteAnswer& a, FailRecord& f);
+    bool ask(const fa::PcmFormat& in, Route route, w::RouteAnswer& a, FailRecord& f);
     bool hold(const fa::PcmFormat& in, FailRecord& f);
     bool stopping() const;
     bool fail(const FailRecord& f);
@@ -234,7 +240,7 @@ private:
     std::atomic<bool> settle_{false};
     std::atomic<int> cap_{-1};
     std::atomic<int> max_{100};
-    bool refused_ = false;
+    bool refused_ = false, system_ask_ = false;
     std::mutex fail_mu_;
     std::deque<FailRecord> fails_;
     std::atomic<uint32_t> failed_{0};
