@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2011 Apple Inc. All rights reserved.
+ * Changed by seilent: numSamples is checked against the frame length.
  *
  * @APPLE_APACHE_LICENSE_HEADER_START@
  * 

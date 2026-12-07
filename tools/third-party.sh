@@ -94,9 +94,12 @@ unpack alac-
 alac=(codec/ALACDecoder.cpp codec/ALACBitUtilities.c codec/ag_dec.c codec/dp_dec.c codec/matrix_dec.c codec/EndianPortable.c)
 keep LICENSE "${alac[@]}"
 sed -i -e 's/numSamples |= BitBufferRead( bits, 16 );/&\n\t\t\t\t\tRequireAction( numSamples <= mConfig.frameLength, status = kALAC_ParamError; goto Exit; );/' \
+    -e 's/^ \* Copyright (c) 2011 Apple Inc\. All rights reserved\.$/&\n * Changed by seilent: numSamples is checked against the frame length./' \
     "$dst/codec/ALACDecoder.cpp"
 [ "$(grep -c 'RequireAction( numSamples <= mConfig.frameLength' "$dst/codec/ALACDecoder.cpp")" -eq 2 ] ||
     { echo "third-party: ALACDecoder.cpp patch failed" >&2; exit 1; }
+[ "$(grep -c '^ \* Changed by seilent: numSamples is checked against the frame length\.$' "$dst/codec/ALACDecoder.cpp")" -eq 1 ] ||
+    { echo "third-party: ALACDecoder.cpp change notice failed" >&2; exit 1; }
 sources "${alac[@]}"
 
 unpack libogg-
