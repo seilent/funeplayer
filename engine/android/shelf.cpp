@@ -1211,6 +1211,17 @@ bool View::track_ids(uint64_t id, w::TrackIds& out) const
     for (uint32_t k = tr.artist_first; k < s.track_artists_end(t); k++)
         out.artists.push_back(int64_t(artist_id(s.track_artist(k))));
     out.lit = out.artists;
+    std::string aa = tr.album < s.albums() ? fd::fold_lower(fd::trim(s.str(s.album(tr.album).artist))) : "";
+    auto row = aa != fd::kVariousArtists && aa != fd::kUnknownArtist ? artists_.find(fd::hash64(aa)) : artists_.end();
+    if (row != artists_.end()) {
+        const fd::LibArtist& a = s.artist(row->second);
+        int64_t at = int64_t(artist_id(row->second));
+        bool holds = false;
+        for (uint32_t k = a.first; k < a.first + a.count && !holds; k++)
+            holds = s.artist_track(k) == t;
+        if (holds && std::find(out.lit.begin(), out.lit.end(), at) == out.lit.end())
+            out.lit.push_back(at);
+    }
     if (tr.album < s.albums())
         out.album = int64_t(album_id(tr.album));
     if (tr.genre && *s.str(tr.genre))
