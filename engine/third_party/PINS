@@ -8,6 +8,14 @@ dr_rev=dfe8377631000664666519fdb83da193fd8037f4
 "opusfile-0.12 https://downloads.xiph.org/releases/opus/opusfile-0.12.tar.gz 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b"
 build.sh f0acfbea036389f1076df54a06567812cff9d93d926bcc53376bbae7657da73b
 d82ab1dc1be3807cacf22179d5f35e97c74c69526fcbae35b0239c5341101c31  patches/tremor-rescale64.patch
+own dr_rev=dfe8377631000664666519fdb83da193fd8037f4
+own flac_url=https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_flac.h
+own wav_url=https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_wav.h
+own alac_url=https://github.com/macosforge/alac/archive/c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz
+own ogg_url=https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz
+own tremor_url=https://gitlab.xiph.org/xiph/tremor/-/archive/820fb3237ea81af44c9cc468c8b4e20128e3e5ad/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz
+own opus_url=https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz
+own opusfile_url=https://downloads.xiph.org/releases/opus/opusfile-0.12.tar.gz
 own mp3_sha=997b7ee18de6e6b81e2a83f1ea9fc62aef25c62b28d48db95635f49e65de0a2f
 own mac_ver=13.46
 own mac_url=https://monkeysaudio.com/files/MAC_1346_SDK.zip
@@ -15,3 +23,5 @@ own mac_sha=17359c36099b7e1000da40306905f027088ac798fed1cb5e2405c33aaa030f83
 own usb_ver=1.0.30
 own usb_url=https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
 own usb_sha=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
+own jpeg_pin="libjpeg-turbo-2.1.5.1 61846251941e5791005fb7face196eec24541fce04f12570c308557529e92c75"
+own jpeg_url=https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/2.1.5.1.tar.gz

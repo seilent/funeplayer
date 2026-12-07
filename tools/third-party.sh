@@ -14,6 +14,14 @@ trap 'rm -rf "${tmp:?}" "${out:?}"' EXIT
 dl=${1:-$tmp/dl}
 mkdir -p "$dl" "$tmp/src"
 
+dr_rev=dfe8377631000664666519fdb83da193fd8037f4
+flac_url=https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_flac.h
+wav_url=https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_wav.h
+alac_url=https://github.com/macosforge/alac/archive/c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz
+ogg_url=https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz
+tremor_url=https://gitlab.xiph.org/xiph/tremor/-/archive/820fb3237ea81af44c9cc468c8b4e20128e3e5ad/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz
+opus_url=https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz
+opusfile_url=https://downloads.xiph.org/releases/opus/opusfile-0.12.tar.gz
 mp3_sha=997b7ee18de6e6b81e2a83f1ea9fc62aef25c62b28d48db95635f49e65de0a2f
 mac_ver=13.46
 mac_url=https://monkeysaudio.com/files/MAC_1346_SDK.zip
@@ -21,17 +29,16 @@ mac_sha=17359c36099b7e1000da40306905f027088ac798fed1cb5e2405c33aaa030f83
 usb_ver=1.0.30
 usb_url=https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
 usb_sha=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
-
-rev=$(sed -n 's/^dr_rev=\([0-9a-f]*\)$/\1/p' "$fo/build.sh")
-[ -n "$rev" ] || { echo "third-party: no dr_rev in $fo/build.sh" >&2; exit 1; }
+jpeg_pin="libjpeg-turbo-2.1.5.1 61846251941e5791005fb7face196eec24541fce04f12570c308557529e92c75"
+jpeg_url=https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/2.1.5.1.tar.gz
 
 pin() {
     local line
     line=$(grep -E "^[[:space:]]*\"$1" "$fo/build.sh" || true)
     [ "$(printf '%s\n' "$line" | grep -c .)" -eq 1 ] || { echo "third-party: no single $1 pin in $fo/build.sh" >&2; exit 1; }
-    line=${line//\$dr_rev/$rev}
     line=${line#*\"}
-    echo "${line%\"*}"
+    line=${line%\"*}
+    echo "${line%% *} ${line##* }"
 }
 
 get() {
@@ -47,9 +54,19 @@ get() {
 }
 
 fetch() {
-    local p name url sha
+    local p name sha url
     p=$(pin "$1")
-    read -r name url sha <<< "$p"
+    read -r name sha <<< "$p"
+    case $name in
+        dr_flac.h) url=$flac_url ;;
+        dr_wav.h) url=$wav_url ;;
+        alac-*) url=$alac_url ;;
+        libogg-*) url=$ogg_url ;;
+        tremor-*) url=$tremor_url ;;
+        opus-*) url=$opus_url ;;
+        opusfile-*) url=$opusfile_url ;;
+        *) echo "third-party: no url for $name" >&2; exit 1 ;;
+    esac
     get "$url" "$sha"
     pinned=$name
 }
@@ -81,13 +98,13 @@ mk_list() {
 
 rm -rf "${out:?}"
 
-dst=$out/dr_libs-$rev
+dst=$out/dr_libs-$dr_rev
 mkdir -p "$dst"
 fetch dr_flac.h
 cp "$got" "$dst/dr_flac.h"
 fetch dr_wav.h
 cp "$got" "$dst/dr_wav.h"
-get "https://raw.githubusercontent.com/mackron/dr_libs/$rev/dr_mp3.h" "$mp3_sha"
+get "https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_mp3.h" "$mp3_sha"
 cp "$got" "$dst/dr_mp3.h"
 
 unpack alac-
@@ -171,6 +188,71 @@ usb=(libusb/core.c libusb/descriptor.c libusb/hotplug.c libusb/io.c libusb/sync.
 } | sort -u > "$tmp/keep"
 (cd "$src" && xargs -d '\n' -a "$tmp/keep" cp --parents -t "$root/$dst")
 sources "${usb[@]}"
+
+read -r jpeg_name jpeg_hash <<< "$jpeg_pin"
+jpeg_version=${jpeg_name#libjpeg-turbo-}
+get "$jpeg_url" "$jpeg_hash"
+src=$tmp/src/$jpeg_name
+dst=$out/$jpeg_name
+tar -C "$tmp/src" -xzf "$got"
+[ -d "$src" ] || { echo "third-party: $got has no $jpeg_name" >&2; exit 1; }
+mkdir -p "$dst"
+jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
+    jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
+    jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
+    jcprepct jcsample jfdctflt jfdctfst jfdctint)
+jpeg_gen=(jconfig.h jconfigint.h jversion.h)
+queue=()
+for c in "${jpeg_c[@]}"; do
+    queue+=("t $c.c")
+done
+for f in jmemarena.c jpegio.h render.cpp; do
+    if [ -f "engine/funeos/player/lib/$f" ]; then
+        queue+=("s engine/funeos/player/lib/$f")
+    fi
+done
+declare -A seen
+jpeg_lic=(LICENSE.md README.ijg simd/nasm/jsimdext.inc)
+printf '%s\n' "${jpeg_lic[@]}" > "$tmp/keep"
+i=0
+while [ "$i" -lt "${#queue[@]}" ]; do
+    read -r k p <<< "${queue[$i]}"
+    i=$((i + 1))
+    [ -z "${seen["$k $p"]:-}" ] || continue
+    seen["$k $p"]=1
+    f=$p
+    if [ "$k" = t ]; then
+        [ -f "$src/$p" ] || { echo "third-party: $jpeg_name has no $p" >&2; exit 1; }
+        echo "$p" >> "$tmp/keep"
+        f=$src/$p
+    fi
+    d=$(dirname "$p")
+    while read -r n; do
+        if [ "$k" = s ] && [ -f "$d/$n" ]; then
+            queue+=("s $(realpath -m -s --relative-to=. "$d/$n")")
+        elif printf '%s\n' "${jpeg_gen[@]}" | grep -qxF "$n"; then
+            :
+        elif [ "$k" = t ] && [ -f "$src/$d/$n" ]; then
+            queue+=("t $(cd "$src" && realpath -m -s --relative-to=. "$d/$n")")
+        elif [ "$k" = s ] && [ -f "$src/$n" ]; then
+            queue+=("t $n")
+        else
+            echo "third-party: $n, included by $p, is in neither $jpeg_name, its generated headers nor $d" >&2
+            exit 1
+        fi
+    done < <(sed -nE 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"([^"]+)".*/\1/p' "$f")
+done
+sort -u "$tmp/keep" -o "$tmp/keep"
+(cd "$src" && xargs -a "$tmp/keep" cp --parents -t "$root/$dst")
+sed -e "s/@JPEG_LIB_VERSION@/62/" -e "s/@VERSION@/$jpeg_version/" -e "s/@LIBJPEG_TURBO_VERSION_NUMBER@/2001005/" \
+    -e "s/@BITS_IN_JSAMPLE@/8/" -e "s/#cmakedefine D_ARITH_CODING_SUPPORTED 1/#define D_ARITH_CODING_SUPPORTED 1/" \
+    -e "/#cmakedefine/d" "$src/jconfig.h.in" > "$dst/jconfig.h"
+sed -e "s/@BUILD@/funeos/" -e "s/@INLINE@/__inline__ __attribute__((always_inline))/" \
+    -e "s/@THREAD_LOCAL@/__thread/" -e "s/@CMAKE_PROJECT_NAME@/libjpeg-turbo/" -e "s/@VERSION@/$jpeg_version/" \
+    -e "s/@SIZE_T@/__SIZEOF_SIZE_T__/" -e "s/#cmakedefine HAVE_BUILTIN_CTZL/#define HAVE_BUILTIN_CTZL/" \
+    -e "/#cmakedefine/d" "$src/jconfigint.h.in" > "$dst/jconfigint.h"
+sed -e "s/@COPYRIGHT_YEAR@/2023/" "$src/jversion.h.in" > "$dst/jversion.h"
+sources "${jpeg_c[@]/%/.c}" simd/nasm/jsimdext.inc
 
 (cd "$out" && find . -type f | sed 's|^\./||' | sort | xargs sha256sum) > "$tmp/SHA256SUMS"
 mv "$tmp/SHA256SUMS" "$out/SHA256SUMS"

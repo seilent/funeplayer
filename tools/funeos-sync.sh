@@ -143,6 +143,18 @@ engine() {
         stop=1
     fi
 
+    git -C "$funeos" show "$full:player/build.sh" > "$tmp/build.sh" 2>/dev/null || true
+    a=$(grep -c '^jpeg_ver=' "$tmp/build.sh" || true)
+    b=$(grep -c '^jpeg_sha=' "$tmp/build.sh" || true)
+    if [ "$a" -ne 1 ] || [ "$b" -ne 1 ]; then
+        echo "funeos-sync: player/build.sh at $full holds $a jpeg_ver= and $b jpeg_sha= lines: the jpeg pin form changed, review and rewrite this read"
+        fail=1
+    else
+        a="libjpeg-turbo-$(sed -n 's/^jpeg_ver=//p' "$tmp/build.sh") $(sed -n 's/^jpeg_sha=//p' "$tmp/build.sh")"
+        b=$(sed -n 's/^own jpeg_pin="\(.*\)"$/\1/p' engine/third_party/PINS)
+        [ "$a" = "$b" ] || { echo "funeos-sync: player/build.sh at $full pins $a, engine/third_party/PINS own jpeg_pin ${b:-missing}"; fail=1; }
+    fi
+
     if [ "$fail" -ne 0 ]; then
         echo "funeos-sync: stopped, pins unchanged" >&2
         exit 1

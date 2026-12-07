@@ -12,4 +12,4 @@ rules=$(awk '/^tubegen\(\) \{/, /alsalib\.cpp/' "$b")
 [[ ${rules##*$'\n'} == *alsalib.cpp* ]] || { echo "pins: no alsalib.cpp line ends the tubegen block in $b" >&2; exit 1; }
 echo "build.sh $(printf '%s\n%s\n' "$srcs" "$rules" | sha256sum | cut -d' ' -f1)"
 (cd "$1" && find patches -type f | sort | xargs -r sha256sum)
-grep -E '^[a-z0-9]+_(sha|ver|url)=' "$2" | sed 's/^/own /'
+grep -E '^[a-z0-9]+_(sha|ver|url|rev|pin)=' "$2" | sed 's/^/own /'
