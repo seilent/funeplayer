@@ -7,8 +7,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import net.seilent.funekit.core.Host
-import net.seilent.funekit.core.JvmSys
+import net.seilent.funekit.AndroidKit
 import net.seilent.funekit.kit.Ink
 import net.seilent.funekit.kit.Scheme
 import net.seilent.funekit.screens.host.IdleClock
@@ -36,7 +35,7 @@ open class FuneApp : Application() {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        Host.install(JvmSys)
+        AndroidKit.install(this)
     }
 
     override fun onCreate() {
