@@ -1,5 +1,6 @@
 package net.seilent.funeplayer
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,7 @@ import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -26,6 +28,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.CoroutineScope
 import net.seilent.funekit.Platform
+import net.seilent.funekit.kit.Toast
 import net.seilent.funekit.kit.stack.InputGate
 import net.seilent.funekit.screens.host.IdleClock
 import net.seilent.funeplayer.client.Deletes
@@ -63,6 +66,9 @@ class MainActivity : ComponentActivity() {
     private var multi by mutableStateOf(false)
     private var input: Window.Callback? = null
     private var screens: BroadcastReceiver? = null
+    private var toast: Toast? = null
+    private val update: AppUpdate? get() = (application as FuneApp).update
+    private val notifyAsk = registerForActivityResult(ActivityResultContracts.RequestPermission()) { update?.notifyAnswered(it) }
     private val root = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             idle.stamp(SystemClock.uptimeMillis())
@@ -110,7 +116,7 @@ class MainActivity : ComponentActivity() {
             val deletes: suspend () -> Deletes = remember { { PlayerLink.of(this).deletes } }
             val scans: suspend () -> Scans = remember { { PlayerLink.of(this).scans } }
             val lyricFetch: suspend () -> LyricFetch = remember { { PlayerLink.of(this).lyricFetch } }
-            Launcher(remember { Apps.get(this) }, homes, safe, quickplay, music, photos, deletes, scans, lyricFetch, npAsk = npAsk, onNpTop = { npTop = it }, lyricsOther = otherAsk, onOther = { other = it }, started = started, gate = gate, volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, inMultiWindow = multi, onBars = {
+            Launcher(remember { Apps.get(this) }, homes, safe, quickplay, music, photos, deletes, scans, lyricFetch, npAsk = npAsk, onNpTop = { npTop = it }, lyricsOther = otherAsk, onOther = { other = it }, started = started, gate = gate, volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, inMultiWindow = multi, onToast = { toast = it }, onBars = {
                 if (bars.take(it)) Platform.systemBars(this, bars.shown)
             }) {
                 SafeHome.retry(this)
@@ -128,6 +134,7 @@ class MainActivity : ComponentActivity() {
                     return
                 }
                 idle.screen(intent.action == Intent.ACTION_SCREEN_ON, SystemClock.uptimeMillis())
+                if (intent.action == Intent.ACTION_SCREEN_ON) update?.due()
                 if (intent.action == Intent.ACTION_SCREEN_OFF) land()
             }
         }
@@ -180,6 +187,10 @@ class MainActivity : ComponentActivity() {
         started = app.started
         expire()
         check()
+        update?.let { u ->
+            u.due()
+            u.shown { a, b -> runOnUiThread { toast?.show(SystemClock.uptimeMillis(), a, b) } }
+        }
     }
 
     override fun onResume() {
@@ -190,12 +201,32 @@ class MainActivity : ComponentActivity() {
         Platform.systemBars(this, bars.shown)
         expire()
         check()
+        update?.let { u ->
+            u.front = { open(it) }
+            u.askNotify = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !bars.scene && askNotice() }
+            u.resumed(packageManager.canRequestPackageInstalls())
+        }
     }
 
     override fun onPause() {
         idle.resumed(false, SystemClock.uptimeMillis())
         land()
+        update?.let { u ->
+            u.front = null
+            u.askNotify = null
+        }
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        update?.left()
+    }
+
+    private fun askNotice(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        notifyAsk.launch(Manifest.permission.POST_NOTIFICATIONS)
+        return true
     }
 
     private fun land() {

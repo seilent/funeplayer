@@ -3,8 +3,14 @@ package net.seilent.funeplayer
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Process
+import android.util.Log
 import net.seilent.funeplayer.engine.CoreFile
+import net.seilent.funekit.artist.Http
+import net.seilent.funekit.artist.HttpRun
+import net.seilent.funekit.artist.Response
+import net.seilent.funekit.artist.UrlHttp
 import net.seilent.funekit.fake.FakeSet
 import net.seilent.funekit.fake.SetFile
 import net.seilent.funekit.fake.read
@@ -12,9 +18,12 @@ import net.seilent.funekit.fake.write
 import net.seilent.funeplayer.ui.settings.MADE_HUGE
 import net.seilent.funeplayer.ui.settings.MADE_MAIN
 import net.seilent.funeplayer.ui.settings.MADE_OFF
+import java.io.IOException
 
 private const val PLAYER = ":player"
 private const val CORE_EXTRA = "core"
+private const val UPDATE_PREFS = "updlocal"
+private const val UPDATE_BASE = "base"
 
 val coreExtra: (Context, Intent) -> Unit = { context, intent ->
     val core = intent.getStringExtra(CORE_EXTRA)
@@ -48,4 +57,24 @@ private fun useCore(context: Context, core: String) {
 private fun killPlayer(context: Context) {
     val pid = context.getSystemService(ActivityManager::class.java).runningAppProcesses?.firstOrNull { it.processName == context.packageName + PLAYER }?.pid ?: return
     Process.killProcess(pid)
+}
+
+fun updateHttp(context: Context): Http? {
+    val b = context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE).getString(UPDATE_BASE, null)?.trim()?.removeSuffix("/")?.takeIf { it.isNotEmpty() } ?: return null
+    Log.w(AppUpdate.TAG, "update list $b")
+    return UpdateLocal(b)
+}
+
+private class UpdateLocal(private val base: String) : Http {
+    private val http = UrlHttp(timeoutMs = 30_000)
+    private val loopback = Regex("http://(127\\.0\\.0\\.1|localhost):[0-9]{1,5}(/[A-Za-z0-9._-]+)*").matches(base)
+
+    private fun local(url: String): String {
+        if (!loopback) throw IOException("local list: $base refused")
+        return "$base/${Uri.parse(url).lastPathSegment.orEmpty()}"
+    }
+
+    override fun get(url: String, headers: Map<String, String>, run: HttpRun?): Response = http.get(local(url), headers, run)
+
+    override fun download(url: String, headers: Map<String, String>, run: HttpRun?, sink: (Int, ByteArray, Int) -> Boolean): Response = http.download(local(url), headers, run, sink)
 }

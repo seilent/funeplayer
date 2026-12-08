@@ -517,6 +517,7 @@ internal fun Launcher(
     saverKeys: SaverKeys? = null,
     playKeys: PlayKeys? = null,
     inMultiWindow: Boolean = false,
+    onToast: (Toast) -> Unit = {},
     onBars: (Bars) -> Unit = {},
     seam: LauncherSeam = LauncherSeam.Root,
     onRetry: () -> Unit,
@@ -554,7 +555,7 @@ internal fun Launcher(
                     apps, quickplay, home, page, homes, safe, onRetry, music = music, photos = photos, deletes = deletes, scans = scans,
                     lyricFetch = lyricFetch, npScale = npScale,
                     npSplit = npSplit, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, started = started, gate = gate, volumeKeys = volumeKeys,
-                    idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = raw, rowLaid = row, onLaid = { rowLaid = it }, onBars = onBars,
+                    idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = raw, rowLaid = row, onLaid = { rowLaid = it }, onToast = onToast, onBars = onBars,
                     bottomBar = w.navigationBars.bottom > 0, onMenu = seam.menu, onStack = seam.stack, homeScales = homeScales,
                 )
             }

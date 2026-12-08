@@ -4,7 +4,9 @@ import net.seilent.funeplayer.engine.Engines
 
 object Flavor {
     fun install(app: FuneApp) {
-        if (!SafeHome.player(app.packageName, SafeHome.process())) return
+        val process = SafeHome.process()
+        if (SafeHome.main(app.packageName, process)) app.update = Updates(app, updateHttp(app))
+        if (!SafeHome.player(app.packageName, process)) return
         Engines.second = lyricOffer()
         Engines.extensions = ::artExtensions
     }

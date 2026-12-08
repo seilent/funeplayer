@@ -6,7 +6,7 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <application>
+    <application android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".probe.ProbeActivity"
             android:exported="true"

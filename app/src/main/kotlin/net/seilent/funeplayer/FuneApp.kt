@@ -28,6 +28,8 @@ open class FuneApp : Application() {
 
     var started by mutableIntStateOf(0)
 
+    var update: AppUpdate? = null
+
     val prefs: Prefs by lazy { Prefs.at(this) }
 
     val idle: IdleClock by lazy { IdleClock(SystemClock.uptimeMillis()) }

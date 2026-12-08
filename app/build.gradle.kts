@@ -34,6 +34,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("boolean", "SAVER_ON", "true")
+        buildConfigField("boolean", "UPDATE_ON", "true")
     }
 
     flavorDimensions += "store"
@@ -54,6 +55,7 @@ android {
         create("benchmark") {
             initWith(getByName("release"))
             buildConfigField("boolean", "SAVER_ON", "false")
+            buildConfigField("boolean", "UPDATE_ON", "false")
             isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
@@ -61,6 +63,7 @@ android {
         create("flip") {
             initWith(getByName("benchmark"))
             buildConfigField("boolean", "SAVER_ON", "true")
+            buildConfigField("boolean", "UPDATE_ON", "false")
             matchingFallbacks += listOf("release")
         }
     }

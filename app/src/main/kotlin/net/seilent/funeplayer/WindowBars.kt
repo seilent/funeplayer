@@ -8,7 +8,8 @@ data class Bars(val row: Boolean, val scene: Boolean, val ime: Boolean = false)
 
 class WindowBars {
     private var row = true
-    private var scene = false
+    var scene = false
+        private set
     var ime = false
         private set
 
