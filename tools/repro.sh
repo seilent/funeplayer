@@ -37,7 +37,7 @@ gradlew() {
     mkdir -p "$REPRO_HOME"
     env HOME="$REPRO_HOME" JAVA_HOME=/usr/lib/jvm/java-17-openjdk \
         ANDROID_USER_HOME="$REPRO_HOME/.android" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$tmp -Duser.home=$REPRO_HOME" \
-        ./gradlew --no-daemon --max-workers=2 -PnoLastFm -Pandroid.builder.sdkDownload=false "$@"
+        ./gradlew --no-daemon --offline --max-workers=2 -PnoLastFm -Pandroid.builder.sdkDownload=false "$@"
 }
 
 repro_one() {
