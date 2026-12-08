@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.seilent.funeplayer.AppUpdate
 import net.seilent.funeplayer.BuildConfig
 import net.seilent.funeplayer.DreamSettings
 import net.seilent.funeplayer.HomeRole
@@ -102,12 +103,16 @@ import net.seilent.funeplayer.ui.settings.SOURCE_KEYS
 import net.seilent.funeplayer.ui.settings.sourceWords
 import net.seilent.funeplayer.ui.settings.SettingsSource
 import net.seilent.funeplayer.ui.settings.SettingsUse
+import net.seilent.funeplayer.ui.settings.BUSY
+import net.seilent.funeplayer.ui.settings.UPDATE_APP
+import net.seilent.funeplayer.ui.settings.UpdateView
 import net.seilent.funeplayer.ui.settings.aboutSheet
 import net.seilent.funeplayer.ui.settings.artistsSheet
 import net.seilent.funeplayer.ui.settings.blockedSheet
 import net.seilent.funeplayer.ui.settings.clearSheet
 import net.seilent.funeplayer.ui.settings.creditsSheet
 import net.seilent.funeplayer.ui.settings.dopWarning
+import net.seilent.funeplayer.ui.settings.downloadSheet
 import net.seilent.funeplayer.ui.settings.eqValue
 import net.seilent.funeplayer.ui.settings.rebuildSheet
 import net.seilent.funeplayer.ui.settings.foldersSheet
@@ -139,6 +144,8 @@ import net.seilent.funeplayer.ui.settings.sleepSheet
 import net.seilent.funeplayer.ui.settings.sourceSheet
 import net.seilent.funeplayer.ui.settings.throughSheet
 import net.seilent.funeplayer.ui.settings.unblockSheet
+import net.seilent.funeplayer.ui.settings.updateAsk
+import net.seilent.funeplayer.ui.settings.updateSheet
 import net.seilent.funeplayer.ui.settings.withPick
 import net.seilent.funeplayer.ui.settings.withheldRows
 import net.seilent.funeplayer.ui.settings.withheldSheet
@@ -191,6 +198,7 @@ private val noEq = MutableStateFlow(EqView())
 private val noSleep = MutableStateFlow<Long?>(null)
 private val noModes = MutableStateFlow(PlayPrefs())
 private val noArt = MutableStateFlow(ArtView())
+private val noUpdate = MutableStateFlow(UpdateView())
 
 @Composable
 private fun sleepLeft(player: Player?): Int {
@@ -225,6 +233,7 @@ fun rememberSettingsInfo(
     hidden: List<SettingsApp> = emptyList(),
     homeEntries: List<SettingsHome> = emptyList(),
     offered: Offered = Offered(),
+    update: AppUpdate? = null,
 ): SettingsInfo {
     val context = LocalContext.current
     val facts = rememberSettingsFacts()
@@ -248,6 +257,7 @@ fun rememberSettingsInfo(
     val photoRev by (photos?.revision ?: noGeneration).collectAsStateWithLifecycle()
     val left = sleepLeft(source?.player)
     val play by (source?.modes?.prefs ?: noModes).collectAsStateWithLifecycle()
+    val updateView by remember(update) { (update?.view ?: noUpdate).map { it.copy(got = 0) }.distinctUntilChanged() }.collectAsStateWithLifecycle(UpdateView())
     val usbAsk = remember(context) { context.resources.getBoolean(R.bool.usb_ask_offered) }
     val logNow by rememberUpdatedState(log)
     var songs by remember { mutableIntStateOf(-1) }
@@ -316,6 +326,7 @@ fun rememberSettingsInfo(
         hidden = hidden,
         homeEntries = homeEntries,
         offered = offered,
+        update = updateView.takeIf { update != null },
     )
 }
 
@@ -377,8 +388,9 @@ class SettingsActs(
     private val removeEntry: (String) -> Unit = {},
     private val withheld: () -> Unit = {},
     private val overlay: () -> Overlay? = { null },
+    private val update: () -> AppUpdate? = { null },
 ) {
-    private enum class Live { Sleep, Lists, About }
+    private enum class Live { Sleep, Lists, About, Update }
 
     private val opened = AtomicBoolean(false)
     private var shown = 0
@@ -390,6 +402,7 @@ class SettingsActs(
     private var heldTitle = ""
     private var targets: List<ArtTarget> = emptyList()
     private var target: ArtTarget? = null
+    private var aboutCard: CardSpace? = null
 
     private fun show(sh: ActSheet, kind: Live? = null) {
         shown++
@@ -424,6 +437,21 @@ class SettingsActs(
         val (o, kind) = live ?: return
         if (kind != Live.Sleep) return
         relive(o, sleepSheet(info(), false))
+    }
+
+    fun updateChanged() {
+        val (o, kind) = live ?: return
+        val sh = when (kind) {
+            Live.Update -> info().update?.let(::updateSheet)
+            Live.About -> aboutSheet(info().copy(card = aboutCard), fits)
+            else -> null
+        } ?: return
+        relive(o, sh)
+    }
+
+    fun updateHeld(up: Overlay?): Boolean {
+        val (o, kind) = live ?: return false
+        return kind == Live.Update && o === up && !o.closing && info().update?.holds == true
     }
 
     private fun lists(m: PlayModes) {
@@ -469,8 +497,8 @@ class SettingsActs(
     }
 
     private fun about() = run {
-        var space = card()
-        show(aboutSheet(info().copy(card = space), fits), Live.About)
+        aboutCard = card()
+        show(aboutSheet(info().copy(card = aboutCard), fits), Live.About)
         val mine = live?.first ?: return@run
         while (true) {
             delay(CARD_MS)
@@ -480,8 +508,8 @@ class SettingsActs(
                 return@run
             }
             val next = card()
-            if (next == space) continue
-            space = next
+            if (next == aboutCard) continue
+            aboutCard = next
             relive(mine, aboutSheet(info().copy(card = next), fits))
         }
     }
@@ -641,6 +669,22 @@ class SettingsActs(
             is SettingsAct.RemoveEntry -> removeEntry(a.key)
             SettingsAct.Withheld -> withheld()
             is SettingsAct.Word -> set(a.key, a.word)
+            SettingsAct.Update -> info().update?.let { v ->
+                show(updateSheet(v), Live.Update)
+                update()?.check()
+            }
+            SettingsAct.UpdateCheck -> update()?.let { u -> if (!u.check()) toast(UPDATE_APP, BUSY) }
+            SettingsAct.UpdateAsk -> info().update?.let { v ->
+                if (v.downloading) show(downloadSheet(v)) else if (v.newer == true && !v.holds) show(updateAsk(v))
+            }
+            SettingsAct.UpdateInstall -> update()?.let { u ->
+                u.install()
+                show(updateSheet(u.view.value, onRelease = true), Live.Update)
+            }
+            SettingsAct.UpdateCancel -> update()?.let { u ->
+                u.cancel()
+                show(updateSheet(u.view.value, onRelease = true), Live.Update)
+            }
         }
     }
 
@@ -896,6 +940,10 @@ class SettingsActs(
     fun picked(sheet: ActSheet, i: Int): Boolean {
         val a = sheet.acts.getOrNull(i)
         if (a == SettingsAct.Line) return false
+        if (a == SettingsAct.UpdateCheck) {
+            act(a)
+            return false
+        }
         val before = shown
         if (a is SettingsAct.Pick && a.key == SettingKey.Output) pickOutput(pickedOutput(sheet, i)) else a?.let(::act)
         return shown == before
@@ -1001,6 +1049,7 @@ fun rememberSettingsActs(
     onMoveEntry: (String, Int) -> Unit = { _, _ -> },
     onRemoveEntry: (String) -> Unit = {},
     overlay: () -> Overlay? = { null },
+    update: AppUpdate? = null,
 ): SettingsActs {
     val context = LocalContext.current
     val src by rememberUpdatedState(source)
@@ -1028,6 +1077,7 @@ fun rememberSettingsActs(
     val moveNow by rememberUpdatedState(onMoveEntry)
     val removeNow by rememberUpdatedState(onRemoveEntry)
     val overlayNow by rememberUpdatedState(overlay)
+    val updateNow by rememberUpdatedState(update)
     val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { HomeRole.result(context, it.resultCode) }
     val acts = remember { arrayOfNulls<SettingsActs>(1) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { acts[0]?.added(it) }
@@ -1090,11 +1140,13 @@ fun rememberSettingsActs(
             removeEntry = { removeNow(it) },
             withheld = { AppOffers.onWithheld?.invoke(context) ?: logNow("withheld: no host") },
             overlay = { overlayNow() },
+            update = { updateNow },
         ).also { acts[0] = it }
     }
     val top = overlay()
     LaunchedEffect(built, top) { built.overlayChanged() }
     LaunchedEffect(built, info.sleepLeft) { built.sleepChanged() }
+    LaunchedEffect(built, info.update) { built.updateChanged() }
     val gen by (source?.library?.generation ?: noGeneration).collectAsStateWithLifecycle()
     val listsRev by (source?.playlists?.revision ?: noGeneration).collectAsStateWithLifecycle()
     LaunchedEffect(built, gen, listsRev) { built.libraryChanged() }

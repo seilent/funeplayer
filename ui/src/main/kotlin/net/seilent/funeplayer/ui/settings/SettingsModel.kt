@@ -239,6 +239,7 @@ data class SettingsInfo(
     val hidden: List<SettingsApp> = emptyList(),
     val homeEntries: List<SettingsHome> = emptyList(),
     val offered: Offered = Offered(),
+    val update: UpdateView? = null,
 )
 
 enum class SettingKey {
@@ -419,6 +420,16 @@ sealed interface SettingsAct {
     data object Withheld : SettingsAct
 
     data class Word(val key: SettingKey, val word: String) : SettingsAct
+
+    data object Update : SettingsAct
+
+    data object UpdateCheck : SettingsAct
+
+    data object UpdateAsk : SettingsAct
+
+    data object UpdateInstall : SettingsAct
+
+    data object UpdateCancel : SettingsAct
 }
 
 private val PHOTO_KEYS = mapOf(
@@ -909,7 +920,10 @@ fun aboutSheet(info: SettingsInfo, fits: (String, String) -> Boolean = { _, _ ->
     val lines = listOfNotNull("funeplayer ${info.version}", "seilent", card?.let { CARD }, out?.let { "output" })
     val values = listOfNotNull("", "", card, out?.let(::outputWord))
     val mixed = listOfNotNull(true, true, card?.let { false }, out?.let { false })
-    return ActSheet(MenuForm.Sheet, "about", lines + "donate", lines.map { null } + SettingsAct.Donate, values + "", mixed + false, lead = lines.size)
+    val update = info.update?.let(::updateItem)
+    val items = listOfNotNull(update?.first, "donate")
+    val acts = listOfNotNull(update?.let { SettingsAct.Update }, SettingsAct.Donate)
+    return ActSheet(MenuForm.Sheet, "about", lines + items, lines.map { null } + acts, values + listOfNotNull(update?.second, ""), mixed + items.map { false }, lead = lines.size)
 }
 
 fun photoVerbs(block: Boolean, wrong: Boolean, pick: Boolean = false, picked: Boolean = false): List<Pair<String, SettingsAct>> = listOfNotNull(

@@ -30,16 +30,18 @@ import net.seilent.funekit.artist.HttpRun
 import net.seilent.funekit.artist.UrlHttp
 import net.seilent.funekit.gen.Tok
 import net.seilent.funeplayer.AppUpdate.Companion.TAG
+import net.seilent.funeplayer.ui.settings.BUSY
 import net.seilent.funeplayer.ui.settings.CHECKING
 import net.seilent.funeplayer.ui.settings.CHECKING_FILE
 import net.seilent.funeplayer.ui.settings.INSTALLING
+import net.seilent.funeplayer.ui.settings.NOT_INSTALLED
 import net.seilent.funeplayer.ui.settings.UPDATE
 import net.seilent.funeplayer.ui.settings.UPDATE_APP
-import net.seilent.funeplayer.ui.settings.UPDATE_NOT_INSTALLED
 import net.seilent.funeplayer.ui.settings.UpdateNote
 import net.seilent.funeplayer.ui.settings.UpdateView
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.Executors
 
 class UpdateStatus : BroadcastReceiver() {
@@ -120,10 +122,10 @@ class Updates(private val app: FuneApp, http: Http?) : AppUpdate {
             if (n != null && noticed != null && state.value.downloading && now - postedAt < NOTICE_MS) return
             val was = noticed
             noticed = n
-            val tag = state.value.tag
-            if (n != null && tag != null) {
+            val version = state.value.version
+            if (n != null && version != null) {
                 postedAt = now
-                UpdateNotice.progress(app, tag, n)
+                UpdateNotice.progress(app, version, n, nonce())
             } else if (was != null) {
                 UpdateNotice.clear(app)
             }
@@ -145,11 +147,12 @@ class Updates(private val app: FuneApp, http: Http?) : AppUpdate {
 
     private fun end(why: String) {
         if (why.isNotEmpty()) Log.w(TAG, "update refused: $why")
+        val title = listOfNotNull(UPDATE, state.value.version, NOT_INSTALLED).joinToString(" ")
         val toast = synchronized(this) {
-            onToast.also { t -> if (why.isNotEmpty()) result = if (t == null) "$UPDATE_NOT_INSTALLED, $why" else null }
+            onToast.also { t -> if (why.isNotEmpty()) result = if (t == null) "$NOT_INSTALLED, $why" else null }
         }
         set { it.copy(downloading = false, download = "", got = 0, verifying = false, installing = false, info = why) }
-        if (why.isNotEmpty()) toast?.invoke(UPDATE_NOT_INSTALLED, why)
+        if (why.isNotEmpty()) toast?.invoke(title, why)
     }
 
     override fun due() {
@@ -160,11 +163,16 @@ class Updates(private val app: FuneApp, http: Http?) : AppUpdate {
         }
     }
 
-    override fun check() {
+    override fun check(): Boolean {
         val v = state.value
-        if (v.holds || v.status == CHECKING) return
+        if (v.holds || v.status == CHECKING) return true
+        if (held() != null) {
+            set { it.copy(status = "", info = BUSY, note = UpdateNote.RateLimited) }
+            return false
+        }
         set { it.copy(status = CHECKING, info = "") }
         exec.execute { check(background = false) }
+        return true
     }
 
     private fun check(background: Boolean) {
@@ -189,7 +197,7 @@ class Updates(private val app: FuneApp, http: Http?) : AppUpdate {
             when (r) {
                 null -> it.copy(status = why)
                 is AppReleases.Check.Found -> it.copy(status = done, info = if (it.note == UpdateNote.RateLimited) "" else it.info, tag = r.release.tag, size = r.release.asset.size, newer = r.newer)
-                is AppReleases.Check.RateLimited -> it.copy(status = "", info = RATE_LIMITED, note = UpdateNote.RateLimited)
+                is AppReleases.Check.RateLimited -> it.copy(status = "", info = BUSY, note = UpdateNote.RateLimited)
                 else -> it.copy(status = done, info = NO_RELEASE, tag = null, newer = null)
             }
         }
@@ -229,12 +237,20 @@ class Updates(private val app: FuneApp, http: Http?) : AppUpdate {
             main.post { if (asking == null && askNotify?.invoke() == true) asking = tag }
             return
         }
-        if (UpdateNotice.post(app, tag)) prefs.edit().putString(NOTIFIED, tag).apply()
+        if (UpdateNotice.post(app, tag.removePrefix("v"), nonce())) prefs.edit().putString(NOTIFIED, tag).apply()
     }
 
     private fun asks(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
         !prefs.getBoolean(NOTIFY_ASKED, false)
+
+    private fun nonce(): String = prefs.getString(NONCE, null) ?: UUID.randomUUID().toString().also { prefs.edit().putString(NONCE, it).apply() }
+
+    override fun take(nonce: String?): Boolean {
+        if (nonce == null || nonce != prefs.getString(NONCE, null)) return false
+        prefs.edit().remove(NONCE).apply()
+        return true
+    }
 
     override fun notifyAnswered(granted: Boolean) {
         prefs.edit().putBoolean(NOTIFY_ASKED, true).apply()
@@ -400,6 +416,7 @@ class Updates(private val app: FuneApp, http: Http?) : AppUpdate {
         private const val RESET = "checkReset"
         private const val NOTIFIED = "updateNotified"
         private const val NOTIFY_ASKED = "notifyAsked"
+        private const val NONCE = "nonce"
         private const val DIR = "update"
         private const val APK = "funeplayer.apk"
         private const val REQUEST = 1
@@ -410,7 +427,6 @@ class Updates(private val app: FuneApp, http: Http?) : AppUpdate {
         private const val TIMEOUT_MS = 30_000
         private const val NOTICE_MS = 1000L
         private const val MB_STEP = 100_000L
-        private const val RATE_LIMITED = "busy"
         private const val NO_RELEASE = "no release"
         private const val ALLOW = "not allowed"
         private const val DOWNLOAD_FAILED = "download failed"
@@ -430,15 +446,15 @@ private object UpdateNotice {
     const val ID = 5
     private const val REQUEST = 3
 
-    fun post(c: Context, version: String): Boolean {
+    fun post(c: Context, version: String, nonce: String): Boolean {
         val nm = manager(c) ?: return false
-        nm.notify(ID, notice(c, version, UPDATE_APP).build())
+        nm.notify(ID, notice(c, version, UPDATE_APP, nonce).build())
         return true
     }
 
-    fun progress(c: Context, version: String, text: String) {
+    fun progress(c: Context, version: String, text: String, nonce: String) {
         val nm = manager(c) ?: return
-        nm.notify(ID, notice(c, version, text).setGroup(CHANNEL).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY).build())
+        nm.notify(ID, notice(c, version, text, nonce).setGroup(CHANNEL).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY).build())
     }
 
     fun clear(c: Context) {
@@ -457,8 +473,9 @@ private object UpdateNotice {
         return nm
     }
 
-    private fun notice(c: Context, title: String, text: String): Notification.Builder {
-        val open = PendingIntent.getActivity(c, REQUEST, Intent(c, MainActivity::class.java).setAction(AppUpdate.ACTION_UPDATE), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun notice(c: Context, title: String, text: String, nonce: String): Notification.Builder {
+        val intent = Intent(c, MainActivity::class.java).setAction(AppUpdate.ACTION_UPDATE).putExtra(AppUpdate.EXTRA_NONCE, nonce)
+        val open = PendingIntent.getActivity(c, REQUEST, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(c, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)

@@ -9,7 +9,7 @@ interface AppUpdate {
     var front: ((Intent) -> Boolean)?
     var askNotify: (() -> Boolean)?
 
-    fun check()
+    fun check(): Boolean
 
     fun due()
 
@@ -25,8 +25,11 @@ interface AppUpdate {
 
     fun left()
 
+    fun take(nonce: String?): Boolean
+
     companion object {
         const val ACTION_UPDATE = "net.seilent.funeplayer.UPDATE"
+        const val EXTRA_NONCE = "net.seilent.funeplayer.UPDATE_NONCE"
         const val TAG = "fp-update"
     }
 }

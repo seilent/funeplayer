@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private var npTop = false
     private var otherAsk by mutableLongStateOf(0L)
     private var other = false
+    private var updateAsk by mutableLongStateOf(0L)
     private var started by mutableIntStateOf(0)
     private var shownOn = 0
     private var marked = false
@@ -91,6 +92,7 @@ class MainActivity : ComponentActivity() {
         if (forwards && CoverLaunch.onCover(this)) marked = true
         if (CoverLaunch.asked(intent, savedInstanceState != null)) npAsk = CoverLaunch.clock()
         if (CoverLaunch.other(intent, savedInstanceState != null)) otherAsk = CoverLaunch.clock()
+        if (updating(intent, savedInstanceState != null)) updateAsk = CoverLaunch.clock()
         val start = SafeHome.start(this)
         val cold = !app.launched
         app.launched = true
@@ -116,7 +118,7 @@ class MainActivity : ComponentActivity() {
             val deletes: suspend () -> Deletes = remember { { PlayerLink.of(this).deletes } }
             val scans: suspend () -> Scans = remember { { PlayerLink.of(this).scans } }
             val lyricFetch: suspend () -> LyricFetch = remember { { PlayerLink.of(this).lyricFetch } }
-            Launcher(remember { Apps.get(this) }, homes, safe, quickplay, music, photos, deletes, scans, lyricFetch, npAsk = npAsk, onNpTop = { npTop = it }, lyricsOther = otherAsk, onOther = { other = it }, started = started, gate = gate, volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, inMultiWindow = multi, onToast = { toast = it }, onBars = {
+            Launcher(remember { Apps.get(this) }, homes, safe, quickplay, music, photos, deletes, scans, lyricFetch, npAsk = npAsk, onNpTop = { npTop = it }, lyricsOther = otherAsk, onOther = { other = it }, updateAsk = updateAsk, started = started, gate = gate, volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, inMultiWindow = multi, onToast = { toast = it }, onBars = {
                 if (bars.take(it)) Platform.systemBars(this, bars.shown)
             }) {
                 SafeHome.retry(this)
@@ -170,6 +172,7 @@ class MainActivity : ComponentActivity() {
         coreExtra(this, intent)
         if (intent.action == CoverLaunch.NOW_PLAYING) npAsk = CoverLaunch.clock()
         if (CoverLaunch.other(intent, false)) otherAsk = CoverLaunch.clock()
+        if (updating(intent, false)) updateAsk = CoverLaunch.clock()
         if (CoverLaunch.forwards(intent) && CoverLaunch.onCover(this)) {
             forwarded = false
             mark()
@@ -281,4 +284,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun home(i: Intent?): Boolean = i?.action == Intent.ACTION_MAIN && i.hasCategory(Intent.CATEGORY_HOME)
+
+    private fun updating(i: Intent?, saved: Boolean): Boolean =
+        !saved && i?.action == AppUpdate.ACTION_UPDATE && i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
+            update?.take(i.getStringExtra(AppUpdate.EXTRA_NONCE)) == true
 }

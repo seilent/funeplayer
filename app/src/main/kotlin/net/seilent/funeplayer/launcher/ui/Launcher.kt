@@ -244,6 +244,7 @@ import net.seilent.funeplayer.ui.settings.Look
 import net.seilent.funeplayer.ui.settings.SettingsAct
 import net.seilent.funeplayer.ui.settings.SettingsApp
 import net.seilent.funeplayer.ui.settings.SettingsHome
+import net.seilent.funeplayer.ui.settings.SYSTEM
 import net.seilent.funeplayer.ui.settings.settingRows
 import net.seilent.funeplayer.useMadeUp
 import net.seilent.funeplayer.windowCarry
@@ -279,7 +280,7 @@ sealed interface Screen {
         override val page: MusicPage get() = music.page
     }
 
-    data class Settings(override val entry: Long, override val page: SettingsId = SettingsId(SETTINGS)) : Paged
+    data class Settings(override val entry: Long, override val page: SettingsId = SettingsId(SETTINGS), val pivot: String? = null) : Paged
 
     data class Eq(override val entry: Long, override val page: EqId = EqId(EQ_HEADER), val pivot: String? = null) : Paged
 
@@ -358,6 +359,7 @@ class LauncherModels : ViewModel() {
     val pages = pageModels { entry, page -> pageModel(entry, page, music.hub) }
     var npHandled = 0L
     var otherHandled = 0L
+    var updateHandled = 0L
 
     override fun onCleared() = pages.retain(emptySet())
 }
@@ -510,6 +512,7 @@ internal fun Launcher(
     onNpTop: (Boolean) -> Unit = {},
     lyricsOther: Long = 0L,
     onOther: (Boolean) -> Unit = {},
+    updateAsk: Long = 0L,
     started: Int = 0,
     gate: InputGate? = null,
     volumeKeys: VolumeKeys? = null,
@@ -554,8 +557,8 @@ internal fun Launcher(
                 LauncherPages(
                     apps, quickplay, home, page, homes, safe, onRetry, music = music, photos = photos, deletes = deletes, scans = scans,
                     lyricFetch = lyricFetch, npScale = npScale,
-                    npSplit = npSplit, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, started = started, gate = gate, volumeKeys = volumeKeys,
-                    idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = raw, rowLaid = row, onLaid = { rowLaid = it }, onToast = onToast, onBars = onBars,
+                    npSplit = npSplit, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, updateAsk = updateAsk, started = started, gate = gate,
+                    volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = raw, rowLaid = row, onLaid = { rowLaid = it }, onToast = onToast, onBars = onBars,
                     bottomBar = w.navigationBars.bottom > 0, onMenu = seam.menu, onStack = seam.stack, homeScales = homeScales,
                 )
             }
@@ -669,6 +672,7 @@ internal fun LauncherPages(
     onNpTop: (Boolean) -> Unit = {},
     lyricsOther: Long = 0L,
     onOther: (Boolean) -> Unit = {},
+    updateAsk: Long = 0L,
     started: Int = 0,
     gate: InputGate? = null,
     volumeKeys: VolumeKeys? = null,
@@ -758,7 +762,8 @@ internal fun LauncherPages(
     var noBrowser by remember { mutableStateOf(false) }
     val hiddenApps = remember(ds?.hidden) { ds?.hidden?.map { SettingsApp(it.key, it.name) }.orEmpty() }
     val homeEntries = remember(stored) { appHomes(stored).map { SettingsHome(it.first, it.second) } }
-    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps, homeEntries, offered = offered)
+    val update = remember(owner) { (owner.application as? FuneApp)?.update }
+    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps, homeEntries, offered = offered, update = update)
     val settingsPivots = rememberUpdatedState(remember(settingsInfo) { settingRows(settingsInfo) })
     val sheetActs = remember { arrayOfNulls<SettingsActs>(1) }
     val actSheet = remember { arrayOfNulls<Overlay>(1) }
@@ -932,7 +937,7 @@ internal fun LauncherPages(
 
         override fun log(line: String) = launcherLog(line)
 
-        override fun settings(s: Screen): SettingsScreen? = (s as? Screen.Settings)?.let { SettingsScreen(it.entry, it.page) }
+        override fun settings(s: Screen): SettingsScreen? = (s as? Screen.Settings)?.let { SettingsScreen(it.entry, it.page, it.pivot) }
 
         override val settingsPages: List<SettingsPage> = listOf(settingsPage)
 
@@ -1150,6 +1155,7 @@ internal fun LauncherPages(
         onMoveEntry = { k, by -> appActs?.moveEntry(k, by) },
         onRemoveEntry = { appActs?.removeEntry(it) },
         overlay = { stack.overlay },
+        update = update,
     )
     SideEffect {
         pickArt[0] = { p, n, w ->
@@ -1190,10 +1196,10 @@ internal fun LauncherPages(
     }
     if (onLists != null && ds != null) SideEffect { onLists(ds.touch, ds.state, ::openDrawer) }
 
-    fun openSettings() {
+    fun openSettings(pivot: String? = null) {
         homeState.land()
         poke()
-        stack.push(Screen.Settings(stack.entry()), MoveKind.T2)
+        stack.push(Screen.Settings(stack.entry(), pivot = pivot), MoveKind.T2)
     }
 
     DisposableEffect(volumeKeys) {
@@ -1265,6 +1271,28 @@ internal fun LauncherPages(
             if (downs == start) musicHost.openNp(npOpenForm(stack.top == null, homeState.front))
         }
         holder.npHandled = stamp
+    }
+    LaunchedEffect(updateAsk) {
+        val stamp = updateAsk
+        if (stamp <= holder.updateHandled) return@LaunchedEffect
+        holder.updateHandled = stamp
+        if (safe || settingsActs.updateHeld(stack.overlay)) return@LaunchedEffect
+        val left = CompletableDeferred<Int?>()
+        musicHost.leaveEntry({
+            if (stack.top != null || stack.overlay != null) {
+                musicHost.home()
+                fromItem = false
+                if (stack.top == null) homeState.leave() else homeState.cut()
+                stack.home(musicHost.homeKind)
+            }
+            left.complete(downs)
+        }) { left.complete(null) }
+        val start = left.await() ?: return@LaunchedEffect
+        snapshotFlow { downs != start || (stack.top == null && stack.phase == Phase.Rest && stack.overlay == null) }.first { it }
+        if (downs != start) return@LaunchedEffect
+        openSettings(SYSTEM)
+        snapshotFlow { downs != start || (stack.top is Screen.Settings && stack.phase == Phase.Rest) }.first { it }
+        if (downs == start) settingsActs.act(SettingsAct.Update)
     }
     LaunchedEffect(lyricsOther) {
         if (lyricsOther <= holder.otherHandled) return@LaunchedEffect
