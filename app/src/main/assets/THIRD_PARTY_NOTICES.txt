@@ -679,7 +679,8 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 ================================================================================
 ALAC c38887c5
 
-engine/third_party/alac-c38887c5c5e64a4b31108733bd79ca9b2496d987.
+engine/third_party/alac-c38887c5c5e64a4b31108733bd79ca9b2496d987, built into lib/*/libfuneplayer.so.
+codec/ALACDecoder.cpp is changed to check numSamples against the frame length, as its header says.
 
 Copyright (c) 2011 Apple Inc. All rights reserved.
 
