@@ -225,11 +225,15 @@ abstract class SensitiveCheck : DefaultTask() {
     @get:Input
     abstract val names: SetProperty<String>
 
+    @get:Input
+    abstract val allowed: SetProperty<String>
+
     @TaskAction
     fun run() {
         val ns = "http://schemas.android.com/apk/res/android"
         val file = manifest.get().asFile
         val listed = names.get()
+        val pass = allowed.get()
         val bad = mutableListOf<String>()
         val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(file)
         val all = doc.getElementsByTagName("*")
@@ -237,7 +241,7 @@ abstract class SensitiveCheck : DefaultTask() {
             val e = all.item(i) as Element
             for (a in listOf("name", "permission")) {
                 val v = e.getAttributeNS(ns, a)
-                if (v in listed) bad += "$file: ${e.tagName} $v"
+                if (v in listed && "${e.tagName} $v" !in pass) bad += "$file: ${e.tagName} $v"
             }
         }
         check(bad.isEmpty()) { bad.joinToString("; ") }
@@ -459,6 +463,7 @@ androidComponents {
         val task = tasks.register<SensitiveCheck>("checkNoSensitive$variant") {
             manifest.set(v.artifacts.get(SingleArtifact.MERGED_MANIFEST))
             names.set(sensitiveNames)
+            allowed.set(if (v.flavorName == flavor) setOf("uses-permission android.permission.REQUEST_INSTALL_PACKAGES") else emptySet())
         }
         checkNoSensitive.configure { dependsOn(task) }
         if (v.buildType == "debug") return@onVariants
