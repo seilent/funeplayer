@@ -963,7 +963,7 @@ fun clearSheet(source: SettingsSource?, use: SettingsUse?): ActSheet {
     val u = use?.takeIf { if (source == null) it.bytes > 0 else it.photos > 0 }
         ?: return ActSheet(MenuForm.Dlg, title, listOf(NO_PHOTOS, keep), listOf(null, null), lead = 1, mixedRow = 0)
     val items = listOf(photosText(u), if (source == null) CLEAR_CACHE else CLEAR_PHOTOS, keep)
-    return ActSheet(MenuForm.Dlg, title, items, listOf(null, SettingsAct.Clear(source?.id), null), lead = 1, mixedRow = 0, focus = items.lastIndex, confirm = true)
+    return ActSheet(MenuForm.Dlg, title, items, listOf(null, SettingsAct.Clear(source?.id), null), lead = 1, mixedRow = 0, focus = items.lastIndex, confirm = true, wrapLead = true)
 }
 
 fun blockedSheet(rows: List<SettingsBlock>): ActSheet {
