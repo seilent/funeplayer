@@ -1149,6 +1149,7 @@ internal fun LauncherPages(
         onEditEntry = { appActs?.editEntry(it) == true },
         onMoveEntry = { k, by -> appActs?.moveEntry(k, by) },
         onRemoveEntry = { appActs?.removeEntry(it) },
+        overlay = { stack.overlay },
     )
     SideEffect {
         pickArt[0] = { p, n, w ->

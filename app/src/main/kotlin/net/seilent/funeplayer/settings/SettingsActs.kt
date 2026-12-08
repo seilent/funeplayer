@@ -376,12 +376,14 @@ class SettingsActs(
     private val moveEntry: (String, Int) -> Unit = { _, _ -> },
     private val removeEntry: (String) -> Unit = {},
     private val withheld: () -> Unit = {},
+    private val overlay: () -> Overlay? = { null },
 ) {
     private enum class Live { Sleep, Lists, About }
 
     private val opened = AtomicBoolean(false)
     private var shown = 0
     private var live: Pair<Overlay, Live>? = null
+    private var owed: ActSheet? = null
     private var listsOwed = false
     private var heldRef: PhotoRef? = null
     private var heldTrack: Long? = null
@@ -393,6 +395,25 @@ class SettingsActs(
         shown++
         val o = open(sh)
         live = if (kind != null && o != null) o to kind else null
+        owed = null
+    }
+
+    private fun gone(o: Overlay): Boolean = o.closing || (o.start > 0L && overlay() !== o)
+
+    private fun relive(o: Overlay, sh: ActSheet) {
+        owed = null
+        if (reopen(o, sh) { i -> picked(sh, i) }) return
+        if (gone(o)) live = null else owed = sh
+    }
+
+    fun overlayChanged() {
+        val (o, _) = live ?: return
+        if (gone(o)) {
+            live = null
+            owed = null
+            return
+        }
+        owed?.let { relive(o, it) }
     }
 
     private fun entry(ask: TypedAsk) {
@@ -402,8 +423,7 @@ class SettingsActs(
     fun sleepChanged() {
         val (o, kind) = live ?: return
         if (kind != Live.Sleep) return
-        val sh = sleepSheet(info(), false)
-        if (!reopen(o, sh) { i -> picked(sh, i) }) live = null
+        relive(o, sleepSheet(info(), false))
     }
 
     private fun lists(m: PlayModes) {
@@ -426,8 +446,7 @@ class SettingsActs(
             }
             val (o, kind) = live ?: return@run
             if (kind != Live.Lists) return@run
-            val sh = throughSheet(rows, m.prefs.value.list)
-            if (!reopen(o, sh) { i -> picked(sh, i) }) live = null
+            relive(o, throughSheet(rows, m.prefs.value.list))
         }
     }
 
@@ -455,15 +474,15 @@ class SettingsActs(
         val mine = live?.first ?: return@run
         while (true) {
             delay(CARD_MS)
-            if (live?.first !== mine || mine.closing) return@run
-            val next = card()
-            if (next == space) continue
-            space = next
-            val sh = aboutSheet(info().copy(card = next), fits)
-            if (!reopen(mine, sh) { i -> picked(sh, i) }) {
+            if (live?.first !== mine) return@run
+            if (gone(mine)) {
                 live = null
                 return@run
             }
+            val next = card()
+            if (next == space) continue
+            space = next
+            relive(mine, aboutSheet(info().copy(card = next), fits))
         }
     }
 
@@ -981,6 +1000,7 @@ fun rememberSettingsActs(
     onEditEntry: (String) -> Boolean = { false },
     onMoveEntry: (String, Int) -> Unit = { _, _ -> },
     onRemoveEntry: (String) -> Unit = {},
+    overlay: () -> Overlay? = { null },
 ): SettingsActs {
     val context = LocalContext.current
     val src by rememberUpdatedState(source)
@@ -1007,6 +1027,7 @@ fun rememberSettingsActs(
     val editNow by rememberUpdatedState(onEditEntry)
     val moveNow by rememberUpdatedState(onMoveEntry)
     val removeNow by rememberUpdatedState(onRemoveEntry)
+    val overlayNow by rememberUpdatedState(overlay)
     val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { HomeRole.result(context, it.resultCode) }
     val acts = remember { arrayOfNulls<SettingsActs>(1) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { acts[0]?.added(it) }
@@ -1068,8 +1089,11 @@ fun rememberSettingsActs(
             moveEntry = { k, by -> moveNow(k, by) },
             removeEntry = { removeNow(it) },
             withheld = { AppOffers.onWithheld?.invoke(context) ?: logNow("withheld: no host") },
+            overlay = { overlayNow() },
         ).also { acts[0] = it }
     }
+    val top = overlay()
+    LaunchedEffect(built, top) { built.overlayChanged() }
     LaunchedEffect(built, info.sleepLeft) { built.sleepChanged() }
     val gen by (source?.library?.generation ?: noGeneration).collectAsStateWithLifecycle()
     val listsRev by (source?.playlists?.revision ?: noGeneration).collectAsStateWithLifecycle()
