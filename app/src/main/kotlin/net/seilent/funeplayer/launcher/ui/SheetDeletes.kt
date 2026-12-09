@@ -16,12 +16,16 @@ internal const val NO_WRITE_HINT = "settings > library > library folders"
 internal suspend fun sheetDeleteOf(t: SheetTarget, d: Deletes): SheetDelete? = when (t.kind) {
     SheetKind.Song -> t.track?.let { track -> SheetDelete(0, null) { deleted { d.delete(Kind.Song, track, t.generation, 1) } } }
     SheetKind.Album -> d.offer(t.id, t.generation)?.let { o -> SheetDelete(o.songs, o.artist) { deleted { d.delete(Kind.Album, t.id, t.generation, o.songs) } } }
+    SheetKind.Book -> d.offer(t.id, t.generation)?.let { o -> SheetDelete(o.songs, o.artist, o.files) { deleted { d.delete(Kind.Album, t.id, t.generation, o.songs) } } }
+    SheetKind.Chapter -> t.track?.let { track ->
+        d.chapterOffer(track, t.generation)?.let { o -> SheetDelete(0, null, file = o.file, chapters = o.chapters) { deleted { d.delete(Kind.Song, track, t.generation, o.chapters) } } }
+    }
     else -> null
 }
 
 internal suspend fun sheetDeletingOf(t: SheetTarget, d: Deletes): Boolean = when (t.kind) {
-    SheetKind.Song -> t.track?.let { track -> d.deleting(Kind.Song, track, t.generation) } == true
-    SheetKind.Album -> d.deleting(Kind.Album, t.id, t.generation)
+    SheetKind.Song, SheetKind.Chapter -> t.track?.let { track -> d.deleting(Kind.Song, track, t.generation) } == true
+    SheetKind.Album, SheetKind.Book -> d.deleting(Kind.Album, t.id, t.generation)
     else -> false
 }
 
