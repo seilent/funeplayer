@@ -25,6 +25,7 @@ const val NAME_TOO_LONG = "name too long"
 
 enum class HomeKey(override val word: String, override val sub: String) : HomeEntry {
     Music("music", "albums artists playlists songs genres"),
+    Books("books", ""),
     Playlists("playlists", "now playing saved"),
     History("history", "recent new"),
     Apps("apps", NO_APPS),
@@ -35,10 +36,13 @@ enum class HomeKey(override val word: String, override val sub: String) : HomeEn
     override val ring: Boolean get() = this == Music
 }
 
-fun homeKeys(safe: Boolean, cover: Boolean = false): List<HomeKey> = when {
+fun homeKeys(safe: Boolean, cover: Boolean = false, books: Boolean = false): List<HomeKey> = when {
     cover -> listOf(HomeKey.Music, HomeKey.Playlists, HomeKey.History)
-    else -> listOf(HomeKey.Music, HomeKey.Playlists, HomeKey.History, HomeKey.Apps, HomeKey.Settings) + if (safe) listOf(HomeKey.Retry) else emptyList()
+    else -> listOf(HomeKey.Music) + (if (books) listOf(HomeKey.Books) else emptyList()) +
+        listOf(HomeKey.Playlists, HomeKey.History, HomeKey.Apps, HomeKey.Settings) + if (safe) listOf(HomeKey.Retry) else emptyList()
 }
+
+fun booksSub(n: Int): String = "$n " + if (n == 1) "book" else "books"
 
 fun homeList(keys: List<HomeKey>, apps: List<AppHome>, log: (String) -> Unit): List<HomeEntry> {
     val seen = keys.map { cased(it.word, Roles.homeItem) }.toMutableSet()
@@ -95,10 +99,11 @@ private fun asciiLower(n: String): String = buildString { for (c in n) append(if
 
 fun appsSubMax64(s: Scale): Int = pen64(s.canvasW, s.stdPpu) - pen64(s.homeLay.textX + Tok.homeSubtitleX, s.stdPpu)
 
-fun homeSub(apps: String, lists: Int? = 0, fit: (String) -> String = { it }): (HomeEntry) -> String = {
+fun homeSub(apps: String, lists: Int? = 0, books: Int? = 0, fit: (String) -> String = { it }): (HomeEntry) -> String = {
     when (it) {
         HomeKey.Apps -> apps
         HomeKey.Playlists -> lists?.let { n -> playlistsSub(n, HomeKey.Playlists) } ?: ""
+        HomeKey.Books -> books?.let(::booksSub) ?: ""
         is AppHome -> fit(it.sub)
         else -> it.sub
     }

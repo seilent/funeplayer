@@ -743,7 +743,9 @@ internal fun LauncherPages(
     val artistPhoto = remember(context, lifecycle) { artistBackdrop(lifecycle, scope, backdropIn, ::launcherLog) }
     SideEffect { backdropIn.value = BackdropInputs(photoSource, musicSource?.player?.state, npScale.widthPx, npScale.heightPx, safe) }
 
-    val keys = remember(safe, cover) { homeKeys(safe, cover) }
+    var booksShown by remember { mutableStateOf(false) }
+    var booksLast by remember { mutableStateOf<Int?>(null) }
+    val keys = remember(safe, cover, booksShown) { homeKeys(safe, cover, booksShown) }
     val items = remember(keys, ds?.home, cover) { if (cover) keys else homeList(keys, ds?.home.orEmpty(), ::launcherLog) }
     val homeFits = remember(homeScales, density, fonts) {
         val checks = homeScales.map { itemWidth64(fonts, it, density) to homeItemMax64(it) }
@@ -763,6 +765,20 @@ internal fun LauncherPages(
                 launcherLog("lists: ${e.message}")
             } catch (e: Busy) {
                 launcherLog("lists: ${e.message}")
+            }
+        }
+    }
+    val booksN by produceState<Int?>(null, musicSource) {
+        value = null
+        val src = musicSource ?: return@produceState
+        src.library.generation.collectLatest {
+            try {
+                value = src.viewed { v -> v.page(Listing.Books, 0, 0).total }
+            } catch (e: Disconnected) {
+                value = null
+                launcherLog("books: ${e.message}")
+            } catch (e: Busy) {
+                launcherLog("books: ${e.message}")
             }
         }
     }
@@ -878,10 +894,10 @@ internal fun LauncherPages(
     }
     val homeState = rememberHomeState(
         items,
-        remember(sub, listsN, home, density, fonts) {
+        remember(sub, listsN, booksLast, home, density, fonts) {
             val width = subWidth64(m, fonts, home, density)
             val room = appsSubMax64(home)
-            homeSub(sub, listsN) { subWords(it, room, width) }
+            homeSub(sub, listsN, booksLast) { subWords(it, room, width) }
         },
         home, source, look.quickplay, now, poke, toast, covers, m, fonts, density, ::launcherLog,
     )
@@ -1238,6 +1254,11 @@ internal fun LauncherPages(
 
     val atHome = stack.top == null
     val rest = stack.phase == Phase.Rest
+    LaunchedEffect(booksN, rest) {
+        val n = booksN ?: 0
+        if (n > 0) booksLast = n
+        if (stack.phase == Phase.Rest) booksShown = n > 0
+    }
     val turn = stack.turn
     val still = rest && stack.overlay == null && !stack.moving
     LaunchedEffect(look.navBar, still) { if (still && look.navBar != rowLaid) onLaid(look.navBar) }
@@ -1436,6 +1457,7 @@ internal fun LauncherPages(
                 when (k) {
                     HomeKey.Apps -> openDrawer(true)
                     HomeKey.Music -> musicHost.openPage(MusicPage.Hub)
+                    HomeKey.Books -> musicHost.openPage(MusicPage.Books)
                     HomeKey.Playlists -> musicHost.openPage(MusicPage.Playlists)
                     HomeKey.History -> musicHost.openPage(MusicPage.History)
                     HomeKey.Settings -> openSettings()
