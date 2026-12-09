@@ -143,7 +143,6 @@ import net.seilent.funekit.kit.touch.arbiter
 import net.seilent.funekit.kit.touch.rememberListTouch
 import net.seilent.funekit.kit.touch.rememberPlatformFling
 import net.seilent.funekit.navMode
-import net.seilent.funekit.px
 import net.seilent.funekit.scale
 import net.seilent.funeplayer.R
 import net.seilent.funekit.api.Busy
@@ -202,6 +201,7 @@ import net.seilent.funekit.screens.music.MusicPage
 import net.seilent.funekit.screens.music.MusicSource
 import net.seilent.funekit.screens.music.PageId
 import net.seilent.funekit.screens.music.PageModels
+import net.seilent.funekit.screens.music.hub.HubGrid
 import net.seilent.funeplayer.ui.eq.CORRECTION_HEADER
 import net.seilent.funeplayer.ui.eq.EQ_HEADER
 import net.seilent.funeplayer.ui.eq.EngineEq
@@ -1133,7 +1133,7 @@ internal fun LauncherPages(
         onBrowseArt = { t ->
             photoSource?.let { ph ->
                 val e = stack.entry()
-                browses[e] = BrowseRun(ph, scope, t, px(Tok.gridTile, page.stdPpu), ::launcherLog).also { it.start("") }
+                browses[e] = BrowseRun(ph, scope, t, HubGrid(page).tile, ::launcherLog).also { it.start("") }
                 stack.pushAtRest(Screen.ArtBrowse(e, t), MoveKind.T3)
             }
         },
