@@ -9,8 +9,11 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <tuple>
 #include <unistd.h>
+#include <unordered_set>
 
+#include "../funeos/player/audio/src/stretch.h"
 #include "../funeos/player/core/log.h"
 #include "../funeos/player/lib/index.h"
 #include "../funeos/player/lib/lrc.h"
@@ -26,6 +29,11 @@ namespace {
 
 constexpr char kPinsFile[] = "pins.bin";
 constexpr char kHistoryFile[] = "history.bin";
+constexpr char kBooksFile[] = "books.bin";
+constexpr int32_t kBooksVersion = 1;
+constexpr size_t kBooksHead = 24, kBookRec = 76, kBooksMax = kBooksHead + kBooksCap * kBookRec + 4;
+constexpr uint32_t kSaveMax = 0x7fffffff;
+constexpr int kAsideTries = 100;
 constexpr char kFavoritesFile[] = "favorites.bin";
 constexpr char kListsFile[] = "lists.bin";
 constexpr char kNamesFile[] = "list-names.bin";
@@ -432,6 +440,117 @@ std::vector<uint8_t> seal_store(w::Writer& o)
     for (int i = 0; i < 4; i++)
         b.push_back(uint8_t(crc >> (8 * i)));
     return b;
+}
+
+namespace {
+
+enum class BooksAt { Ok, Bad, Newer, Absent, Unread };
+
+void settle_books(std::vector<BookSpot>& books)
+{
+    std::sort(books.begin(), books.end(), [](const BookSpot& a, const BookSpot& b) {
+        return a.key != b.key ? a.key < b.key : a.seq > b.seq;
+    });
+    books.erase(std::unique(books.begin(), books.end(),
+                            [](const BookSpot& a, const BookSpot& b) { return a.key == b.key; }),
+                books.end());
+}
+
+BooksAt read_books(const std::string& path, std::vector<BookSpot>& out, uint32_t& save, uint8_t& repeat,
+                   uint64_t& queue, int& err)
+{
+    out.clear();
+    err = 0;
+    uint8_t head[4];
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        err = errno;
+        return err == ENOENT ? BooksAt::Absent : BooksAt::Unread;
+    }
+    struct stat st;
+    ssize_t got = ::fstat(fd, &st) == 0 ? ::read(fd, head, sizeof head) : -1;
+    err = got < 0 ? errno : 0;
+    ::close(fd);
+    if (got < 0)
+        return BooksAt::Unread;
+    if (size_t(got) != sizeof head)
+        return BooksAt::Bad;
+    int32_t version = w::Reader(head, sizeof head).i32();
+    if (version > kBooksVersion && version <= 0xff)
+        return BooksAt::Newer;
+    if (st.st_size > off_t(kBooksMax))
+        return BooksAt::Bad;
+    std::vector<uint8_t> b;
+    errno = 0;
+    if (!fd::read_file(path, b, kBooksMax)) {
+        err = errno ? errno : EIO;
+        return BooksAt::Unread;
+    }
+    if (b.size() < 4)
+        return BooksAt::Bad;
+    uint32_t crc = 0;
+    for (int i = 0; i < 4; i++)
+        crc |= uint32_t(b[b.size() - 4 + size_t(i)]) << (8 * i);
+    if (crc != fd::crc32(b.data(), b.size() - 4))
+        return BooksAt::Bad;
+    w::Reader in(b.data(), b.size() - 4);
+    bool current = in.i32() == kBooksVersion;
+    int32_t n = in.i32();
+    uint32_t saved = std::min(uint32_t(in.i32()), kSaveMax);
+    uint8_t rep = uint8_t(in.i32());
+    uint64_t qkey = uint64_t(in.i64());
+    if (!current || !in.ok() || n < 0 || size_t(n) > kBooksCap)
+        return BooksAt::Bad;
+    out.resize(size_t(n));
+    for (BookSpot& s : out) {
+        s.key = uint64_t(in.i64());
+        s.name = uint64_t(in.i64());
+        s.path = uint64_t(in.i64());
+        s.size = uint64_t(in.i64());
+        s.mtime = in.i64();
+        s.base = uint64_t(in.i64());
+        s.file_ms = uint32_t(in.i32());
+        s.book_ms = uint32_t(in.i32());
+        uint32_t speed = uint32_t(in.i32());
+        s.speed = uint16_t(speed >= fa::kStretchMin && speed <= fa::kStretchMax ? speed : fa::kStretchUnity);
+        s.flags = uint8_t(in.i32());
+        s.paused = in.i64();
+        s.seq = std::min(uint32_t(in.i32()), kSaveMax);
+    }
+    if (!in.done()) {
+        out.clear();
+        return BooksAt::Bad;
+    }
+    save = saved;
+    repeat = rep;
+    queue = qkey;
+    settle_books(out);
+    return BooksAt::Ok;
+}
+
+bool keep_aside(fd::Persist& p, const std::string& dir, std::string& name, int& err)
+{
+    std::string from = dir + "/" + kBooksFile;
+    std::string stamp = std::string(kBooksFile) + "." + std::to_string(int64_t(::time(nullptr)));
+    for (int n = 1; n < kAsideTries; n++) {
+        name = stamp + (n > 1 ? "-" + std::to_string(n) : "");
+        if (p.rename_at(AT_FDCWD, from.c_str(), (dir + "/" + name).c_str(), true) == 0) {
+            fd::fsync_dir(dir);
+            return true;
+        }
+        err = errno;
+        if (err != EEXIST)
+            return false;
+    }
+    return false;
+}
+
+}
+
+uint64_t book_name(const fd::Snapshot& s, uint32_t album)
+{
+    const fd::LibAlbum& a = s.album(album);
+    return fd::hash64_join(s.str(a.title), '\n', s.str(a.artist));
 }
 
 uint64_t write_store(fd::Persist* persist, const std::string& path, std::vector<uint8_t> b)
@@ -1360,6 +1479,7 @@ void Shelf::load()
                 live_.history.push_back(id);
         }
     }
+    load_books();
     read_favorites(c_.dir + "/" + kFavoritesFile, live_.fav_rev, live_.favorites);
     read_lists(c_.dir + "/" + kListsFile, live_.lists_rev, live_.next_list, live_.lists);
     read_names(c_.dir + "/" + kNamesFile, live_.list_names);
@@ -1417,6 +1537,308 @@ void Shelf::save_pins()
         o.i64(int64_t(p.id));
     }
     write_store(persist_, c_.dir + "/" + kPinsFile, seal_store(o));
+}
+
+void Shelf::load_books()
+{
+    books_.clear();
+    books_save_ = 0;
+    books_repeat_ = 0;
+    book_key_ = 0;
+    books_ro_ = false;
+    books_unread_ = false;
+    rekey_seen_ = 0;
+    int err = 0;
+    std::string kept;
+    std::string path = c_.dir + "/" + kBooksFile;
+    BooksAt at = read_books(path, books_, books_save_, books_repeat_, book_key_, err);
+    if (at == BooksAt::Bad && persist_ && keep_aside(*persist_, c_.dir, kept, err)) {
+        fd::log_info("funeplayer: %s is bad, kept as %s, book spots start empty\n", path.c_str(), kept.c_str());
+    } else if (at == BooksAt::Bad && persist_) {
+        books_ro_ = books_unread_ = true;
+        fd::log_info("funeplayer: %s is bad, not kept aside: %s, no book spots loaded and nothing written over it\n",
+                     path.c_str(), strerror(err));
+    } else if (at == BooksAt::Bad) {
+        books_ro_ = books_unread_ = true;
+        fd::log_info("funeplayer: %s is bad, no book spots loaded and nothing written over it\n", path.c_str());
+    } else if (at == BooksAt::Unread) {
+        books_ro_ = books_unread_ = true;
+        fd::log_info("funeplayer: %s: %s, no book spots loaded and nothing written over it\n", path.c_str(),
+                     strerror(err));
+    } else if (at == BooksAt::Newer) {
+        books_ro_ = true;
+        fd::log_info("funeplayer: %s is a newer version, book spots kept in memory only\n", path.c_str());
+    }
+}
+
+void Shelf::save_books()
+{
+    if (!persist_ || books_ro_)
+        return;
+    w::Writer o;
+    o.i32(kBooksVersion);
+    o.i32(int32_t(books_.size()));
+    o.i32(int32_t(books_save_));
+    o.i32(books_repeat_);
+    o.i64(int64_t(book_key_));
+    for (const BookSpot& b : books_) {
+        o.i64(int64_t(b.key));
+        o.i64(int64_t(b.name));
+        o.i64(int64_t(b.path));
+        o.i64(int64_t(b.size));
+        o.i64(b.mtime);
+        o.i64(int64_t(b.base));
+        o.i32(int32_t(b.file_ms));
+        o.i32(int32_t(b.book_ms));
+        o.i32(b.speed);
+        o.i32(b.flags);
+        o.i64(b.paused);
+        o.i32(int32_t(b.seq));
+    }
+    write_store(persist_, c_.dir + "/" + kBooksFile, seal_store(o));
+}
+
+BookSpot* Shelf::find_book(uint64_t key)
+{
+    auto it = std::lower_bound(books_.begin(), books_.end(), key,
+                               [](const BookSpot& b, uint64_t k) { return b.key < k; });
+    return it != books_.end() && it->key == key ? &*it : nullptr;
+}
+
+std::optional<BookSpot> Shelf::book(uint64_t key) const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (const BookSpot* b = const_cast<Shelf*>(this)->find_book(key))
+        return *b;
+    return std::nullopt;
+}
+
+void Shelf::set_book(BookSpot b, uint32_t save)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    put_book(b, save);
+}
+
+void Shelf::put_book(BookSpot b, uint32_t save)
+{
+    b.seq = save;
+    books_save_ = std::max(books_save_, save);
+    if (BookSpot* was = find_book(b.key)) {
+        b.flags = uint8_t((b.flags & ~kBookPinned) | (was->flags & kBookPinned));
+        *was = b;
+    } else {
+        books_.insert(std::lower_bound(books_.begin(), books_.end(), b.key,
+                                       [](const BookSpot& x, uint64_t k) { return x.key < k; }),
+                      b);
+        if (books_.size() > kBooksCap) {
+            auto low = books_.end();
+            for (auto it = books_.begin(); it != books_.end(); ++it)
+                if (!(it->flags & kBookPinned) && (low == books_.end() || it->seq < low->seq))
+                    low = it;
+            if (low == books_.end())
+                low = std::min_element(books_.begin(), books_.end(),
+                                       [](const BookSpot& x, const BookSpot& y) { return x.seq < y.seq; });
+            books_.erase(low);
+        }
+    }
+    save_books();
+}
+
+uint32_t Shelf::books_save() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return books_save_;
+}
+
+uint8_t Shelf::kept_repeat() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return books_repeat_;
+}
+
+void Shelf::set_kept_repeat(uint8_t r, uint32_t save)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (r == books_repeat_)
+        return;
+    books_repeat_ = r;
+    books_save_ = std::max(books_save_, save);
+    save_books();
+}
+
+uint64_t Shelf::book_queue() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return book_key_;
+}
+
+void Shelf::set_book_queue(uint64_t key, uint32_t save)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (key == book_key_)
+        return;
+    book_key_ = key;
+    books_save_ = std::max(books_save_, save);
+    save_books();
+}
+
+bool Shelf::books_unread() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return books_unread_;
+}
+
+bool Shelf::book_open(const fd::Snapshot& s, uint32_t album) const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    const char* scope = s.str(s.album(album).scope);
+    return !not_read_.empty() && scope[0] == '/' && fd::not_read_scope(not_read_, scope + 1);
+}
+
+void Shelf::repin_books(const fd::Snapshot& s)
+{
+    auto pinned = [this](uint64_t key) {
+        return std::any_of(live_.pins.begin(), live_.pins.end(),
+                           [&](const PinRec& p) { return p.kind == w::Kind::Album && p.id == key; });
+    };
+    auto owed = [&](const BookSpot& b) { return (b.flags & kBookPinned) && !pinned(b.key); };
+    if (!fd::books_on() || std::none_of(books_.begin(), books_.end(), owed))
+        return;
+    std::unordered_set<uint64_t> keys;
+    for (uint32_t i = s.music_albums(); i < s.albums(); i++)
+        keys.insert(fd::album_key(s, s.album_order(i)));
+    bool moved = false;
+    for (const BookSpot& b : books_)
+        if (owed(b) && keys.count(b.key)) {
+            live_.pins.push_back({w::Kind::Album, b.key});
+            moved = true;
+        }
+    if (!moved)
+        return;
+    shared_.reset();
+    live_.qp_rev++;
+    save_pins();
+}
+
+void Shelf::rekey_books(const fd::Snapshot& s, const fd::Snapshot* was, const std::vector<std::string>& not_read)
+{
+    if (!fd::books_on() || books_.empty() || s.music_albums() >= s.albums())
+        return;
+    std::unordered_map<uint64_t, uint32_t> keys, before;
+    for (uint32_t i = s.music_albums(); i < s.albums(); i++) {
+        uint32_t a = s.album_order(i);
+        keys.emplace(fd::album_key(s, a), a);
+    }
+    for (uint32_t i = was ? was->music_albums() : 0; !not_read.empty() && was && i < was->albums(); i++) {
+        uint32_t a = was->album_order(i);
+        before.emplace(fd::album_key(*was, a), a);
+    }
+    std::unordered_set<uint64_t> waits;
+    for (const BookSpot& b : books_) {
+        if (not_read.empty() || keys.count(b.key))
+            continue;
+        auto it = before.find(b.key);
+        std::vector<uint32_t> tracks;
+        for (uint32_t j = 0; it != before.end() && j < was->album(it->second).count; j++)
+            tracks.push_back(was->album_track(was->album(it->second).first + j));
+        if (it == before.end() || fd::not_read_tracks(*was, tracks, not_read))
+            waits.insert(b.key);
+    }
+    bool named = false;
+    std::unordered_set<uint64_t> held;
+    std::vector<uint64_t> sig;
+    for (BookSpot& b : books_) {
+        held.insert(b.key);
+        auto it = keys.find(b.key);
+        if (it == keys.end()) {
+            if (!waits.count(b.key))
+                sig.push_back(b.key);
+            continue;
+        }
+        uint64_t n = book_name(s, it->second);
+        if (n != b.name) {
+            b.name = n;
+            named = true;
+        }
+    }
+    std::vector<uint32_t> open;
+    for (const auto& [k, a] : keys)
+        if (!held.count(k)) {
+            open.push_back(a);
+            sig.push_back(k);
+        }
+    std::sort(sig.begin(), sig.end());
+    uint64_t seen = sig.empty() ? 0 : fd::hash64(std::string_view((const char*)sig.data(), sig.size() * sizeof sig[0]));
+    if (open.empty() || sig.size() == open.size() || seen == rekey_seen_) {
+        rekey_seen_ = seen;
+        if (named)
+            save_books();
+        return;
+    }
+    std::map<std::tuple<uint64_t, int64_t, uint64_t>, std::vector<uint32_t>> files;
+    std::unordered_map<uint64_t, std::vector<uint32_t>> names;
+    for (uint32_t a : open) {
+        names[book_name(s, a)].push_back(a);
+        const fd::LibAlbum& al = s.album(a);
+        uint32_t last = fd::kNone;
+        fd::PathRec pr;
+        for (uint32_t j = 0; j < al.count; j++) {
+            uint32_t t = s.album_track(al.first + j);
+            if (s.track(t).path == last)
+                continue;
+            if (!s.path(t, pr)) {
+                fd::log_info("funeplayer: books re-key skipped this time, a path record could not be read\n");
+                if (named)
+                    save_books();
+                return;
+            }
+            last = s.track(t).path;
+            std::vector<uint32_t>& at = files[{uint64_t(pr.size), pr.mtime, fd::hash64(fd::base_of(pr.path))}];
+            if (at.empty() || at.back() != a)
+                at.push_back(a);
+        }
+    }
+    rekey_seen_ = seen;
+    std::unordered_set<uint32_t> taken;
+    bool moved = false;
+    for (int pass = 0; pass < 2; pass++)
+        for (BookSpot& b : books_) {
+            if (keys.count(b.key) || waits.count(b.key))
+                continue;
+            uint32_t hit = fd::kNone;
+            auto f = pass == 0 && b.size ? files.find({b.size, b.mtime, b.base}) : files.end();
+            auto n = pass == 1 && b.name ? names.find(b.name) : names.end();
+            if (f != files.end() && f->second.size() == 1)
+                hit = f->second[0];
+            else if (n != names.end() && n->second.size() == 1)
+                hit = n->second[0];
+            if (hit == fd::kNone || !taken.insert(hit).second)
+                continue;
+            uint64_t k = fd::album_key(s, hit);
+            for (PinRec& p : live_.pins)
+                if (p.kind == w::Kind::Album && p.id == b.key)
+                    p.id = k;
+            if (book_key_ == b.key)
+                book_key_ = k;
+            b.key = k;
+            b.name = book_name(s, hit);
+            moved = true;
+        }
+    if (!moved) {
+        if (named)
+            save_books();
+        return;
+    }
+    settle_books(books_);
+    std::vector<PinRec> kept;
+    for (const PinRec& p : live_.pins)
+        if (std::none_of(kept.begin(), kept.end(), [&](const PinRec& k) { return k.kind == p.kind && k.id == p.id; }))
+            kept.push_back(p);
+    live_.pins.swap(kept);
+    shared_.reset();
+    live_.qp_rev++;
+    save_pins();
+    save_books();
 }
 
 void Shelf::save_history()
@@ -1588,13 +2010,27 @@ void Shelf::prune_pins(const View& v, const View* was, const std::vector<std::st
 void Shelf::move_albums(const fd::AlbumMoves& moves)
 {
     std::lock_guard<std::mutex> l(mu_);
-    bool moved = false;
-    for (const auto& m : moves)
+    bool moved = false, books = false;
+    for (const auto& m : moves) {
         for (PinRec& p : live_.pins)
             if (p.kind == w::Kind::Album && p.id == m.first) {
                 p.id = m.second;
                 moved = true;
             }
+        for (BookSpot& b : books_)
+            if (fd::books_on() && b.key == m.first) {
+                b.key = m.second;
+                books = true;
+            }
+        if (fd::books_on() && book_key_ == m.first) {
+            book_key_ = m.second;
+            books = true;
+        }
+    }
+    if (books) {
+        settle_books(books_);
+        save_books();
+    }
     if (!moved)
         return;
     shared_.reset();
@@ -1630,8 +2066,10 @@ bool Shelf::take()
         return false;
     }
     ghost_.set_snapshot(s);
-    if (card.scanned)
+    if (card.scanned) {
+        std::lock_guard<std::mutex> l(mu_);
         not_read_ = not_read;
+    }
     std::shared_ptr<const View> was = current();
     refresh_names();
     uint32_t gen = generation() + 1;
@@ -1643,6 +2081,11 @@ bool Shelf::take()
         ready_ = true;
     }
     move_albums(moves);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        rekey_books(*s, was ? &was->snap() : nullptr, not_read_);
+        repin_books(*s);
+    }
     if (card.scanned && s->tracks() > 0)
         prune_pins(*v, was.get(), not_read);
     if (card.scanned && v->lists())
@@ -2081,18 +2524,36 @@ w::Reply Shelf::pin(w::Kind k, int64_t id, bool on)
 {
     if (on && k == w::Kind::Service)
         return w::Reply::failed(w::Fault::Argument, "service cannot be pinned");
+    std::shared_ptr<const View> v = current();
     std::lock_guard<std::mutex> l(mu_);
     shared_.reset();
     auto it = std::find_if(live_.pins.begin(), live_.pins.end(),
                            [&](const PinRec& p) { return p.kind == k && p.id == uint64_t(id); });
-    if (on == (it != live_.pins.end()))
-        return w::Reply::done();
-    if (on)
-        live_.pins.push_back({k, uint64_t(id)});
-    else
-        live_.pins.erase(it);
-    live_.qp_rev++;
-    save_pins();
+    if (on != (it != live_.pins.end())) {
+        if (on)
+            live_.pins.push_back({k, uint64_t(id)});
+        else
+            live_.pins.erase(it);
+        live_.qp_rev++;
+        save_pins();
+    }
+    if (k == w::Kind::Album && fd::books_on()) {
+        uint32_t a = v->album_of(uint64_t(id));
+        BookSpot* b = find_book(uint64_t(id));
+        if (b) {
+            uint8_t f = uint8_t(on ? b->flags | kBookPinned : b->flags & ~kBookPinned);
+            if (f != b->flags) {
+                b->flags = f;
+                save_books();
+            }
+        } else if (on && a != fd::kNone && v->snap().book_album(a)) {
+            BookSpot n;
+            n.key = uint64_t(id);
+            n.name = book_name(v->snap(), a);
+            n.flags = kBookPinned;
+            put_book(n, books_save_);
+        }
+    }
     return w::Reply::done();
 }
 

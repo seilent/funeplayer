@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -154,6 +155,23 @@ struct PinRec {
     uint64_t id;
 };
 
+constexpr uint8_t kBookFinished = 1;
+constexpr uint8_t kBookPinned = 2;
+constexpr size_t kBooksCap = 4096;
+
+struct BookSpot {
+    uint64_t key = 0, name = 0, path = 0, size = 0;
+    int64_t mtime = 0;
+    uint64_t base = 0;
+    uint32_t file_ms = 0, book_ms = 0;
+    uint16_t speed = 100;
+    uint8_t flags = 0;
+    int64_t paused = 0;
+    uint32_t seq = 0;
+};
+
+uint64_t book_name(const fd::Snapshot& s, uint32_t album);
+
 struct UserList {
     int64_t id = 0;
     std::string name;
@@ -270,6 +288,15 @@ public:
     void ejected();
     void mounted();
     w::Reply pin(w::Kind k, int64_t id, bool on);
+    std::optional<BookSpot> book(uint64_t key) const;
+    void set_book(BookSpot b, uint32_t save);
+    uint32_t books_save() const;
+    uint8_t kept_repeat() const;
+    void set_kept_repeat(uint8_t r, uint32_t save);
+    uint64_t book_queue() const;
+    void set_book_queue(uint64_t key, uint32_t save);
+    bool books_unread() const;
+    bool book_open(const fd::Snapshot& s, uint32_t album) const;
     w::Reply toggle_favorite(int64_t track);
     w::Reply favorites_add(const std::vector<uint64_t>& tracks);
     w::Reply favorites_remove(int32_t index, int64_t revision);
@@ -374,6 +401,12 @@ private:
     void publish(std::shared_ptr<View> v);
     void prune_pins(const View& v, const View* was, const std::vector<std::string>& not_read);
     void move_albums(const fd::AlbumMoves& moves);
+    void load_books();
+    void save_books();
+    void put_book(BookSpot b, uint32_t save);
+    BookSpot* find_book(uint64_t key);
+    void rekey_books(const fd::Snapshot& s, const fd::Snapshot* was, const std::vector<std::string>& not_read);
+    void repin_books(const fd::Snapshot& s);
     void history_from_log();
     void load();
     void save_pins();
@@ -438,6 +471,13 @@ private:
     std::map<int64_t, RenameWait> renames_;
     std::shared_ptr<const fd::Snapshot> edit_snap_;
     std::vector<std::string> not_read_;
+    std::vector<BookSpot> books_;
+    uint32_t books_save_ = 0;
+    uint8_t books_repeat_ = 0;
+    uint64_t book_key_ = 0;
+    uint64_t rekey_seen_ = 0;
+    bool books_ro_ = false;
+    bool books_unread_ = false;
 };
 
 int section_first(const std::vector<uint8_t>& sections, int letter);
