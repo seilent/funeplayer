@@ -801,6 +801,9 @@ class FuneClient(
         override suspend fun offer(album: Long, generation: Long): DeleteOffer? =
             expiring { (ask(generation, Query.DeleteOffer(album)) as Answer.Offer).offer }
 
+        override suspend fun chapterOffer(track: Long, generation: Long): DeleteOffer? =
+            expiring { (ask(generation, Query.ChapterOffer(track)) as Answer.Offer).offer }
+
         override suspend fun deleting(kind: Kind, id: Long, generation: Long): Boolean =
             expiring { (ask(generation, Query.Deleting(kind, id)) as Answer.Flag).value }
 

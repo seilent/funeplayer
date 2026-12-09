@@ -1241,6 +1241,7 @@ object CoreCodec {
             is Query.Info -> tagged(4, q.track)
             is Query.Ids -> tagged(5, q.track)
             is Query.Artist -> tagged(20, q.id)
+            is Query.ChapterOffer -> tagged(21, q.track)
             is Query.Pinned -> {
                 int(6)
                 int(q.kind.ordinal)
@@ -1275,6 +1276,7 @@ object CoreCodec {
         14 -> Query.DeleteOffer(long())
         19 -> Query.Deleting(Kind.entries[int()], long())
         20 -> Query.Artist(long())
+        21 -> Query.ChapterOffer(long())
         else -> throw IllegalArgumentException("query $tag")
     }
 
@@ -1332,6 +1334,9 @@ object CoreCodec {
                 nullable(a.offer) {
                     int(it.songs)
                     nullable(it.artist) { v -> long(v) }
+                    int(it.files)
+                    int(it.chapters)
+                    nullableText(it.file)
                 }
             }
             is Answer.Artist -> {
@@ -1352,7 +1357,7 @@ object CoreCodec {
         6 -> Answer.Art(nullable { artRef() })
         7 -> Answer.Number(int())
         8 -> Answer.Text(nullableText())
-        11 -> Answer.Offer(nullable { DeleteOffer(int(), nullable { long() }) })
+        11 -> Answer.Offer(nullable { DeleteOffer(int(), nullable { long() }, int(), int(), nullableText()) })
         16 -> Answer.Artist(nullable { row() })
         else -> throw IllegalArgumentException("answer $tag")
     }

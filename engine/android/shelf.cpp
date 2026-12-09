@@ -964,9 +964,37 @@ bool View::delete_offer(uint64_t id, w::DeleteOffer& out) const
     if (a == fd::kNone || !album_deletable(a))
         return false;
     const fd::Snapshot& s = *snap_;
-    uint64_t artist = fd::artist_key(s.str(s.album(a).artist));
-    out.songs = int32_t(s.album(a).count);
+    const fd::LibAlbum& al = s.album(a);
+    uint64_t artist = fd::artist_key(s.str(al.artist));
+    out.songs = int32_t(al.count);
     out.artist = artist_of(artist) == fd::kNone ? w::Opt<int64_t>{} : w::Opt<int64_t>(int64_t(artist));
+    std::vector<uint32_t> files;
+    for (uint32_t j = 0; j < al.count; j++) {
+        uint32_t path = s.track(s.album_track(al.first + j)).path;
+        if (std::find(files.begin(), files.end(), path) == files.end())
+            files.push_back(path);
+    }
+    out.files = int32_t(files.size());
+    return true;
+}
+
+bool View::chapter_offer(uint64_t id, w::DeleteOffer& out) const
+{
+    const fd::Snapshot& s = *snap_;
+    uint32_t t = track_of(id);
+    fd::PathRec rec;
+    if (!fd::books_on() || t == fd::kNone || !s.track(t).kind || s.track(t).album >= s.albums() ||
+        !s.book_album(s.track(t).album) || !s.path(t, rec))
+        return false;
+    const fd::LibTrack& f = s.track(t);
+    const fd::LibAlbum& a = s.album(f.album);
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < a.count; i++)
+        n += s.track(s.album_track(a.first + i)).path == f.path;
+    out.songs = 1;
+    out.files = 1;
+    out.chapters = int32_t(n);
+    out.file = rec.path.substr(rec.path.rfind('/') + 1);
     return true;
 }
 
@@ -3528,7 +3556,8 @@ bool Shelf::answer(uint32_t gen, const w::Query& q, w::Answer& out)
     bool listed = q.tag == w::Query::Rows || q.tag == w::Query::Sections || q.tag == w::Query::Jump ||
                   q.tag == w::Query::IndexOf;
     bool fixed = q.tag == w::Query::Info || q.tag == w::Query::Ids || q.tag == w::Query::ArtOf ||
-                 q.tag == w::Query::DeleteOffer || q.tag == w::Query::Artist || (listed && !q.listing.live());
+                 q.tag == w::Query::DeleteOffer || q.tag == w::Query::Artist || q.tag == w::Query::ChapterOffer ||
+                 (listed && !q.listing.live());
     std::shared_ptr<const View> v;
     if (fixed) {
         if (!fixed_view(gen, v))
@@ -3649,6 +3678,13 @@ bool Shelf::answer(uint32_t gen, const w::Query& q, w::Answer& out)
         out.tag = w::Answer::Offer;
         w::DeleteOffer o;
         if (v->delete_offer(uint64_t(q.id), o))
+            out.offer = o;
+        return true;
+    }
+    case w::Query::ChapterOffer: {
+        out.tag = w::Answer::Offer;
+        w::DeleteOffer o;
+        if (v->chapter_offer(uint64_t(q.id), o))
             out.offer = o;
         return true;
     }

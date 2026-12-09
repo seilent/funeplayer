@@ -1291,6 +1291,10 @@ fun Parcel.writeQuery(q: Query) {
             writeInt(20)
             writeLong(q.id)
         }
+        is Query.ChapterOffer -> {
+            writeInt(21)
+            writeLong(q.track)
+        }
     }
 }
 
@@ -1315,6 +1319,7 @@ fun Parcel.readQuery(): Query = when (val tag = readInt()) {
     18 -> Query.PickFor(readLong())
     19 -> Query.Deleting(readKind(), readLong())
     20 -> Query.Artist(readLong())
+    21 -> Query.ChapterOffer(readLong())
     else -> throw IllegalArgumentException("query $tag")
 }
 
@@ -1372,6 +1377,9 @@ fun Parcel.writeAnswer(a: Answer) {
             writeNullable(a.offer) {
                 writeInt(it.songs)
                 writeNullable(it.artist) { v -> writeLong(v) }
+                writeInt(it.files)
+                writeInt(it.chapters)
+                writeString(it.file)
             }
         }
         is Answer.ArtLists -> {
@@ -1496,7 +1504,7 @@ fun Parcel.readAnswer(): Answer = when (val tag = readInt()) {
     8 -> Answer.Text(readString())
     9 -> Answer.Photo(readNullable { readPhotoRef() })
     10 -> Answer.Credits(readInt(), readInt(), List(readInt()) { readCredit() })
-    11 -> Answer.Offer(readNullable { DeleteOffer(readInt(), readNullable { readLong() }) })
+    11 -> Answer.Offer(readNullable { DeleteOffer(readInt(), readNullable { readLong() }, readInt(), readInt(), readString()) })
     12 -> Answer.ArtLists(List(readInt()) { readArtRow() }, List(readInt()) { readArtRow() })
     13 -> Answer.ArtUsage(readArtUse(), List(readInt()) { text() to readArtUse() }.toMap())
     14 -> Answer.Browse(readTexts(), List(readInt()) { readTileRef() }, readFlag(), List(readInt()) { text() to text() }.toMap())

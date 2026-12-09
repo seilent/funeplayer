@@ -194,6 +194,9 @@ void put_offer(Writer& o, const DeleteOffer& v)
 {
     o.i32(v.songs);
     put_opt(o, v.artist, put_i64);
+    o.i32(v.files);
+    o.i32(v.chapters);
+    o.nstr(v.file);
 }
 
 void put_scan(Writer& o, const Scan& s)
@@ -902,7 +905,7 @@ bool get(Reader& in, Query& q)
     q = Query{};
     int32_t t = in.i32();
     if (!(t >= 0 && t <= int32_t(Query::LyricText)) && t != int32_t(Query::DeleteOffer) &&
-        t != int32_t(Query::Deleting) && t != int32_t(Query::Artist))
+        t != int32_t(Query::Deleting) && t != int32_t(Query::Artist) && t != int32_t(Query::ChapterOffer))
         in.fail();
     q.tag = in.ok() ? Query::Tag(t) : Query::Rows;
     switch (q.tag) {
@@ -937,6 +940,7 @@ bool get(Reader& in, Query& q)
     case Query::LyricText:
     case Query::DeleteOffer:
     case Query::Artist:
+    case Query::ChapterOffer:
         q.id = in.i64();
         break;
     }

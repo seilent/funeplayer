@@ -131,6 +131,7 @@ public:
     bool pin_tracks(w::Kind k, uint64_t id, std::vector<uint32_t>& out) const;
     bool album_deletable(uint32_t a) const;
     bool delete_offer(uint64_t id, w::DeleteOffer& out) const;
+    bool chapter_offer(uint64_t id, w::DeleteOffer& out) const;
 
 private:
     const fd::SearchIndex& search() const;

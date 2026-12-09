@@ -4137,6 +4137,22 @@ w::Reply Core::delete_tracks(const w::Call& c, int64_t id, bool& owed)
     const fd::Snapshot& s = v->snap();
     std::vector<uint32_t> tracks;
     uint32_t album = target_tracks(*v, c.kind, c.id, tracks);
+    uint32_t book = fd::kNone;
+    bool file = false;
+    if (album != fd::kNone && fd::books_on() && s.book_album(album)) {
+        book = album;
+    } else if (album == fd::kNone && tracks.size() == 1 && chapter_of(s, tracks[0], book) && fd::books_on() &&
+               s.book_album(book)) {
+        file = true;
+        const fd::LibAlbum& a = s.album(book);
+        for (uint32_t i = 0; i < a.count; i++) {
+            uint32_t t = s.album_track(a.first + i);
+            if (t != tracks[0] && s.track(t).path == s.track(tracks[0]).path)
+                tracks.push_back(t);
+        }
+    } else {
+        book = fd::kNone;
+    }
     if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) { return deleting(*v, t); }))
         return w::Reply::deleted(w::DelAnswer::Running, c.value);
     fd::PathRec first;
@@ -4158,7 +4174,10 @@ w::Reply Core::delete_tracks(const w::Call& c, int64_t id, bool& owed)
     }
     if (album != fd::kNone && s.album(album).count != uint32_t(c.value))
         return w::Reply::deleted(w::DelAnswer::Refused, c.value);
-    if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) { return fd::track_sub(s.track(t)) != 0; }))
+    if (file && tracks.size() != uint32_t(c.value))
+        return w::Reply::deleted(w::DelAnswer::Refused, c.value);
+    if (book == fd::kNone &&
+        std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) { return fd::track_sub(s.track(t)) != 0; }))
         return w::Reply::deleted(w::DelAnswer::Cue, c.value);
     if (album != fd::kNone && !v->album_deletable(album))
         return w::Reply::deleted(w::DelAnswer::Refused, c.value);
@@ -4171,7 +4190,9 @@ w::Reply Core::delete_tracks(const w::Call& c, int64_t id, bool& owed)
         uint32_t r = 0;
         if (!s.path(t, p) || !root_of(p.path, r, rel) || r != root || !card_rel(rel))
             return w::Reply::deleted(w::DelAnswer::Refused, c.value);
-        b.paths.push_back(DelPath{c_.tree + "/" + p.path, p.size});
+        std::string at = c_.tree + "/" + p.path;
+        if (std::none_of(b.paths.begin(), b.paths.end(), [&](const DelPath& d) { return d.path == at; }))
+            b.paths.push_back(DelPath{at, p.size});
         b.ids.push_back(v->track_id(t));
     }
     bool hit = false;

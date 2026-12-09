@@ -29,6 +29,7 @@ sealed interface Query {
     data class PickFor(val track: Long) : Query
     data class Deleting(val kind: Kind, val id: Long) : Query
     data class Artist(val id: Long) : Query
+    data class ChapterOffer(val track: Long) : Query
 }
 
 data class PhotoRef(
@@ -45,7 +46,7 @@ data class PhotoRef(
 
 data class PhotoCredit(val name: String, val source: String, val credit: String, val license: String, val page: String)
 
-data class DeleteOffer(val songs: Int, val artist: Long?)
+data class DeleteOffer(val songs: Int, val artist: Long?, val files: Int = 0, val chapters: Int = 0, val file: String? = null)
 
 data class ArtRow(val name: String, val line: String, val key: String, val at: Long, val kind: String) {
     val wrong: Boolean get() = kind == REJECT

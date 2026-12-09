@@ -442,7 +442,7 @@ constexpr int kItems = 11;
 struct Query {
     enum Tag : int32_t {
         Rows, Sections, Jump, IndexOf, Info, Ids, Pinned, ArtOf, Favorite, Offset, LyricText, DeleteOffer = 14,
-        Deleting = 19, Artist = 20
+        Deleting = 19, Artist = 20, ChapterOffer = 21
     } tag = Rows;
     Listing listing;
     int32_t offset = 0, count = 0, letter = 0;
@@ -453,7 +453,13 @@ struct Query {
 struct DeleteOffer {
     int32_t songs = 0;
     Opt<int64_t> artist;
-    bool operator==(const DeleteOffer& o) const { return songs == o.songs && artist == o.artist; }
+    int32_t files = 0;
+    int32_t chapters = 0;
+    Opt<std::string> file;
+    bool operator==(const DeleteOffer& o) const
+    {
+        return songs == o.songs && artist == o.artist && files == o.files && chapters == o.chapters && file == o.file;
+    }
 };
 
 struct Answer {
