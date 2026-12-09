@@ -1,4 +1,5 @@
 #pragma once
+#include <cerrno>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -14,6 +15,8 @@
 #include "../funeos/player/lib/treefs.h"
 
 namespace fp {
+
+constexpr int kDataless = EAGAIN;
 
 class GhostFs : public fd::TreeFs {
 public:

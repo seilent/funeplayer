@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <numeric>
 #include <strings.h>
+#include <sys/stat.h>
 
 #include "../funeos/player/lib/cue.h"
 #include "crashrec.h"
@@ -165,6 +166,10 @@ void GhostFs::mark(const fd::TreeRes& r) const
 {
     if (r.cls == fd::TreeErr::Ok || r.cls == fd::TreeErr::Gone)
         return;
+#ifdef SF_DATALESS
+    if (r.err == kDataless)
+        return;
+#endif
     std::lock_guard<std::mutex> l(mu_);
     if (strict_)
         latched_ = true;

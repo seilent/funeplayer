@@ -59,6 +59,19 @@ fd::TreeRes res_of(int err)
     return fd::TreeRes{fd::tree_class(err), err};
 }
 
+#ifdef SF_DATALESS
+bool dataless(const struct stat& sb)
+{
+    return (sb.st_flags & SF_DATALESS) != 0;
+}
+
+bool dataless_at(const std::string& path)
+{
+    struct stat sb;
+    return stat(path.c_str(), &sb) == 0 && dataless(sb);
+}
+#endif
+
 fd::TreeRes posix_root(const std::string& path)
 {
     struct stat sb;
@@ -90,6 +103,10 @@ fd::TreeRes posix_list(const std::string& dir, std::vector<fd::TreeEnt>& out)
             t.kind = S_ISDIR(sb.st_mode) ? fd::kEntDir : S_ISREG(sb.st_mode) ? fd::kEntFile : fd::kEntOther;
             t.mtime = int64_t(sb.st_mtime);
             t.size = int64_t(sb.st_size);
+#ifdef SF_DATALESS
+            if (t.kind == fd::kEntDir && dataless(sb))
+                t.res = res_of(kDataless);
+#endif
         }
         out.push_back(std::move(t));
     }
@@ -104,6 +121,12 @@ fd::TreeRes posix_list(const std::string& dir, std::vector<fd::TreeEnt>& out)
 
 fd::TreeRes posix_open(const std::string& path, int& fd)
 {
+#ifdef SF_DATALESS
+    if (dataless_at(path)) {
+        fd = -1;
+        return res_of(kDataless);
+    }
+#endif
     fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     return fd >= 0 ? fd::TreeRes{fd::TreeErr::Ok, 0} : res_of(errno);
 }
@@ -111,6 +134,10 @@ fd::TreeRes posix_open(const std::string& path, int& fd)
 fd::TreeRes posix_read(const std::string& path, std::vector<uint8_t>& out, size_t cap)
 {
     out.clear();
+#ifdef SF_DATALESS
+    if (dataless_at(path))
+        return res_of(kDataless);
+#endif
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return res_of(errno);
@@ -2998,6 +3025,12 @@ std::shared_ptr<const Shelf::Live> Shelf::shared() const
 
 int Shelf::open_path(const std::string& path) const
 {
+#ifdef SF_DATALESS
+    if (dataless_at(path)) {
+        errno = kDataless;
+        return -1;
+    }
+#endif
     if (c_.open && path.compare(0, c_.tree.size(), c_.tree) == 0 && c_.tree != "/")
         return c_.open(path);
     return ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
