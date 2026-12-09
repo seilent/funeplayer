@@ -2891,6 +2891,13 @@ std::string stamp_text(int64_t ms, char open, char close)
     return b;
 }
 
+std::string utf8_text(std::string s)
+{
+    if (s.compare(0, 3, "\xEF\xBB\xBF") == 0)
+        s.erase(0, 3);
+    return fd::utf8_valid(s.data(), s.size()) ? std::move(s) : fd::latin1_to_utf8(s.data(), s.size());
+}
+
 }
 
 std::string lrc_text(const std::vector<fd::LrcLine>& lines)
@@ -2978,11 +2985,11 @@ std::string Shelf::lyrics(const View& v, uint64_t id) const
         std::vector<std::string> plain;
         std::vector<fd::LrcLine> lines = fd::lrc_parse(reinterpret_cast<const uint8_t*>(text.data()), text.size(), &plain);
         if (!lines.empty()) {
-            found = std::move(text);
+            found = utf8_text(std::move(text));
             return true;
         }
         if (found.empty() && !plain.empty())
-            found = std::move(text);
+            found = utf8_text(std::move(text));
         return false;
     };
     const fd::LibTrack& tr = v.snap().track(t);
@@ -2996,7 +3003,7 @@ std::string Shelf::lyrics(const View& v, uint64_t id) const
             }))
             return lrc_text(fd::lyrics_span(lines, tr.begin_ms, tr.end_ms));
         if (!plain.empty())
-            found = beside;
+            found = utf8_text(std::move(beside));
         take(std::move(stored));
         return found;
     }
