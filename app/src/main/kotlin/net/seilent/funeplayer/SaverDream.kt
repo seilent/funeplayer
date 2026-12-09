@@ -307,7 +307,7 @@ class SaverDream : DreamService() {
         val w = Platform.window(window, insets, dpi)
         val raw = navMode(w)
         val nav = laidNav(raw, navHidden(rowOn(look.navBar, raw), false))
-        val s = remember(pageScaleKey(w, nav, config.screenWidthDp, config.screenHeightDp, dpi)) { scale(w, nav, Surface.NowPlaying) }
+        val s = remember(pageScaleKey(w, nav, config.screenWidthDp, config.screenHeightDp, dpi)) { scale(w, nav, Surface.NowPlaying, wide = true) }
         val scope = rememberCoroutineScope()
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val music = remember { PlayerLink.music(this) }

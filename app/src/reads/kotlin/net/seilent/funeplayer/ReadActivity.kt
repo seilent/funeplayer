@@ -55,8 +55,8 @@ fun scaleLines(activity: Activity, insets: WindowInsetsCompat): List<String> {
     val d = Platform.dpi(activity)
     val w = Platform.window(activity, insets, d)
     val nav = navMode(w)
-    val home = scale(w, nav, Surface.Home)
-    val page = scale(w, nav, Surface.Page)
+    val home = scale(w, nav, Surface.Home, wide = true)
+    val page = scale(w, nav, Surface.Page, wide = true)
     return listOf(
         "xdpi ${d.x}, ydpi ${d.y}, density ${activity.resources.displayMetrics.densityDpi}, stable ${d.stable}",
         "mode ${d.modeW} x ${d.modeH}, ${d.modeSizes} mode sizes, logical ${d.logicalW} x ${d.logicalH}",
