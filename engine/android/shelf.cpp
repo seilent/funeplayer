@@ -994,16 +994,16 @@ bool View::fixed(const w::Listing& l, std::vector<Ent>& out) const
     out.clear();
     switch (l.tag) {
     case w::Listing::Artists:
-        for (uint32_t i = 0; i < s.artists(); i++)
+        for (uint32_t i = 0; i < s.music_artists(); i++)
             out.push_back({w::Kind::Artist, s.artist_order(i)});
         return true;
     case w::Listing::Albums:
-        for (uint32_t i = 0; i < s.albums(); i++)
+        for (uint32_t i = 0; i < s.music_albums(); i++)
             if (s.album(s.album_order(i)).count)
                 out.push_back({w::Kind::Album, s.album_order(i)});
         return true;
     case w::Listing::Songs:
-        for (uint32_t i = 0; i < s.tracks(); i++)
+        for (uint32_t i = 0; i < s.music_tracks(); i++)
             out.push_back({w::Kind::Song, s.song_order(i)});
         return true;
     case w::Listing::Genres:
@@ -1020,7 +1020,7 @@ bool View::fixed(const w::Listing& l, std::vector<Ent>& out) const
     case w::Listing::ArtistTracks: {
         uint32_t r = artist_of(uint64_t(l.id));
         if (r != fd::kNone)
-            for (uint32_t k = 0; k < s.artist(r).count; k++)
+            for (uint32_t k = 0; k < s.artist_music(r); k++)
                 out.push_back({w::Kind::Song, s.artist_track(s.artist(r).first + k)});
         return true;
     }
@@ -1084,6 +1084,9 @@ bool View::fixed(const w::Listing& l, std::vector<Ent>& out) const
             out.push_back({w::Kind::Album, a});
         return true;
     case w::Listing::Books:
+        for (uint32_t i = s.music_albums(); i < s.albums(); i++)
+            if (s.album(s.album_order(i)).count)
+                out.push_back({w::Kind::Album, s.album_order(i)});
         return true;
     case w::Listing::Playlists:
     case w::Listing::PlaylistTracks:
@@ -1150,6 +1153,7 @@ w::Row View::song_row(uint32_t t) const
             r.year = int32_t(al.year);
         r.album = std::string(s.str(al.title));
     }
+    r.book = fd::books_on() && tr.kind && tr.album < s.albums() && s.book_album(tr.album);
     return r;
 }
 
@@ -1166,6 +1170,7 @@ w::Row View::album_row(uint32_t a) const
     if (al.year)
         r.year = int32_t(al.year);
     r.count = int32_t(al.count);
+    r.book = fd::books_on() && s.book_album(a);
     return r;
 }
 
@@ -1177,7 +1182,7 @@ w::Row View::artist_row(uint32_t a) const
     r.kind = w::Kind::Artist;
     r.title = s.str(s.artist(a).name);
     r.count = int32_t(artist_albums_[a].size());
-    r.count2 = int32_t(s.artist(a).count);
+    r.count2 = int32_t(s.artist_music(a));
     return r;
 }
 
@@ -1278,7 +1283,7 @@ bool View::tracks(const w::Listing& l, std::vector<uint32_t>& out) const
             out.push_back(e.at);
             break;
         case w::Kind::Artist:
-            for (uint32_t k = 0; k < s.artist(e.at).count; k++)
+            for (uint32_t k = 0; k < s.artist_music(e.at); k++)
                 out.push_back(s.artist_track(s.artist(e.at).first + k));
             break;
         case w::Kind::Album:
@@ -3166,16 +3171,26 @@ void Shelf::live_rows(const View& v, const Live& s, const w::Listing& l, Listed&
                 out.rows.push_back(v.song_row(at));
         }
         return;
-    case w::Listing::History:
+    case w::Listing::History: {
         out.revision = s.qp_rev;
+        const fd::Snapshot& snap = v.snap();
+        std::vector<uint32_t> books;
         for (uint64_t id : s.history) {
             if (out.rows.size() >= kHistoryRows)
                 break;
             uint32_t t = v.track_of(id);
-            if (t != fd::kNone)
-                out.rows.push_back(v.song_row(t));
+            if (t == fd::kNone)
+                continue;
+            uint32_t a = snap.track(t).album;
+            bool book = fd::books_on() && a < snap.albums() && snap.book_album(a);
+            if (book && std::find(books.begin(), books.end(), a) != books.end())
+                continue;
+            if (book)
+                books.push_back(a);
+            out.rows.push_back(book ? v.album_row(a) : v.song_row(t));
         }
         return;
+    }
     case w::Listing::Favorites:
         out.revision = s.fav_rev;
         for (uint64_t id : s.favorites) {

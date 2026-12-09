@@ -4211,6 +4211,11 @@ ListingTracks Core::track_set(const w::Call& c, std::vector<uint64_t>& ids)
         ListingTracks got = shelf_.listing_tracks(uint32_t(c.generation), c.listing, rows, v);
         if (got != ListingTracks::Ok)
             return got;
+        if (c.listing.tag == w::Listing::Books)
+            return ListingTracks::Refused;
+        uint32_t album = c.listing.tag == w::Listing::AlbumTracks ? v->album_of(uint64_t(c.listing.id)) : fd::kNone;
+        if (fd::books_on() && album != fd::kNone && v->snap().book_album(album))
+            return ListingTracks::Refused;
     } else {
         v = shelf_.current();
         for (int64_t id : c.ids)
