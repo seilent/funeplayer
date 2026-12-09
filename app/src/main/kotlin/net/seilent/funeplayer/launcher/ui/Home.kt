@@ -59,7 +59,7 @@ fun homeRefusal(text: String, others: List<String>, fits: (String) -> Boolean): 
     }
 }
 
-fun homeItemMax64(s: Scale): Int = pen64(Tok.canvasW, s.stdPpu) - pen64(Tok.homeTextX, s.stdPpu)
+fun homeItemMax64(s: Scale): Int = pen64(s.canvasW, s.stdPpu) - pen64(s.homeLay.textX, s.stdPpu)
 
 fun itemWidth64(fonts: FontFamily.Resolver, s: Scale, density: Density): (String) -> Int {
     val w = textWidth(Roles.homeItem, roleStyle(Roles.homeItem, s, density, Ink.white, ppu = s.stdPpu), fonts, density, null, s.board.fontHanMinPx)
@@ -93,7 +93,7 @@ fun appsNames(rows: List<AppRow>, self: String): List<String> =
 
 private fun asciiLower(n: String): String = buildString { for (c in n) append(if (c in 'A'..'Z') c.lowercaseChar() else c) }
 
-fun appsSubMax64(s: Scale): Int = pen64(Tok.canvasW, s.stdPpu) - pen64(Tok.homeTextX + Tok.homeSubtitleX, s.stdPpu)
+fun appsSubMax64(s: Scale): Int = pen64(s.canvasW, s.stdPpu) - pen64(s.homeLay.textX + Tok.homeSubtitleX, s.stdPpu)
 
 fun homeSub(apps: String, lists: Int? = 0, fit: (String) -> String = { it }): (HomeEntry) -> String = {
     when (it) {
