@@ -16,5 +16,6 @@ inline constexpr int32_t eq_profilesMax = 200 << 16;
 inline constexpr int32_t eq_fileMaxKib = 64 << 16;
 inline constexpr int32_t eq_importMs = 2500 << 16;
 inline constexpr int32_t settings_writeDelay = 500 << 16;
+inline constexpr int32_t settings_clockYearMin = 2025 << 16;
 
 }

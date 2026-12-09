@@ -45,6 +45,10 @@ constexpr char kLoading[] = "library loading";
 constexpr char kDopNotOffered[] = "dop not offered";
 constexpr uint32_t kDsd64Rate = 2822400;
 constexpr uint32_t kDsdFamily = 44100;
+constexpr int64_t kStepBackMs = 5000;
+constexpr int64_t kStepAfterMs = 600000;
+constexpr int64_t kMaxSkipMs = 24 * 60 * 60000;
+constexpr int32_t kSpeedPct[] = {75, 100, 125, 150, 175, 200};
 
 bool root_of(const std::string& path, uint32_t& root, std::string& rel)
 {
@@ -290,6 +294,104 @@ bool unhex(const std::string& s, std::vector<uint8_t>& out)
 std::vector<uint8_t> text_bytes(const std::string& s)
 {
     return std::vector<uint8_t>(s.begin(), s.end());
+}
+
+bool wall_year_ok(int64_t wall)
+{
+    std::tm w{};
+    time_t ws = time_t(wall);
+    gmtime_r(&ws, &w);
+    return w.tm_year + 1900 >= (fd::tok::settings_clockYearMin >> 16);
+}
+
+int64_t wall_now()
+{
+    return int64_t(time(nullptr));
+}
+
+bool book_origin(const std::string& tag)
+{
+    std::vector<uint8_t> raw;
+    w::Listing l;
+    return !tag.empty() && unhex(tag, raw) && w::decode(raw.data(), raw.size(), l) &&
+           l.tag == w::Listing::AlbumTracks;
+}
+
+bool chapter_of(const fd::Snapshot& s, uint32_t t, uint32_t& album)
+{
+    if (t >= s.tracks() || !s.track(t).kind || s.track(t).album >= s.albums())
+        return false;
+    album = s.track(t).album;
+    return true;
+}
+
+std::vector<uint32_t> chapters(const fd::Snapshot& s, uint32_t album)
+{
+    const fd::LibAlbum& a = s.album(album);
+    uint32_t n = a.count;
+    std::vector<uint32_t> out(n);
+    for (uint32_t j = 0; j < n; j++)
+        out[j] = s.album_track(a.first + j);
+    return out;
+}
+
+bool locate(const fd::Snapshot& s, const std::vector<uint32_t>& all, const BookSpot& b, uint32_t& index, uint32_t& ms,
+            bool* unread)
+{
+    fd::PathRec pr;
+    uint32_t last = fd::kNone, file = fd::kNone;
+    bool same = false, bad = false;
+    if (unread)
+        *unread = false;
+    for (int pass = 0; pass < 2 && file == fd::kNone && !bad; pass++) {
+        last = fd::kNone;
+        for (uint32_t j = 0; j < all.size() && file == fd::kNone; j++) {
+            const fd::LibTrack& tr = s.track(all[j]);
+            if (tr.path == last)
+                continue;
+            last = tr.path;
+            if (!s.path(all[j], pr)) {
+                bad = true;
+                continue;
+            }
+            bool size = uint64_t(pr.size) == b.size && pr.mtime == b.mtime;
+            if (pass == 0 ? fd::hash64(pr.path) == b.path : size && fd::hash64(fd::base_of(pr.path)) == b.base) {
+                file = tr.path;
+                same = size;
+            }
+        }
+    }
+    if (bad && file == fd::kNone) {
+        if (unread)
+            *unread = true;
+        return false;
+    }
+    if (file != fd::kNone && same) {
+        uint32_t hit = fd::kNone;
+        for (uint32_t j = 0; j < all.size(); j++) {
+            const fd::LibTrack& tr = s.track(all[j]);
+            bool later = hit == fd::kNone || tr.begin_ms >= s.track(all[hit]).begin_ms;
+            if (tr.path == file && tr.begin_ms <= b.file_ms && later)
+                hit = j;
+        }
+        if (hit != fd::kNone) {
+            const fd::LibTrack& tr = s.track(all[hit]);
+            index = hit;
+            ms = std::min(b.file_ms - tr.begin_ms, tr.dur_ms);
+            return true;
+        }
+    }
+    uint64_t at = 0;
+    for (uint32_t j = 0; j < all.size(); j++) {
+        uint32_t d = s.track(all[j]).dur_ms;
+        if (b.book_ms < at + d) {
+            index = j;
+            ms = uint32_t(b.book_ms - at);
+            return true;
+        }
+        at += d;
+    }
+    return false;
 }
 
 int bits_of(fa::OutFormat f)
@@ -996,6 +1098,7 @@ Core::Core(CoreConfig c)
     gate_.set_system_ask(c_.system_ask);
     session_.set_gain([this](uint32_t row) { return gain_of(row); });
     session_.set_tube([this](uint32_t row) { return tube_of(row); });
+    session_.set_speed([this](uint32_t row) { return speed_of(id_at_row(row)); });
     session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });
 }
 
@@ -1069,6 +1172,7 @@ void Core::stop()
     wake();
     if (ctl_.joinable())
         ctl_.join();
+    write_spot(-1, true);
     save_queue();
     save_state();
     save_play();
@@ -1311,10 +1415,17 @@ void Core::ctl_main()
         if (shelf_.take()) {
             del_viewed();
             resolve_rows();
+            settle_restore();
             edited();
             if (sound_.replay_gain != w::ReplayGain::Off || sound_.tube != w::Tube::Off) {
                 moved_ = true;
                 fed(regain_feeds(), [&]() { session_.regain(); });
+            }
+            if (fd::books_on() && !q_.empty() && !session_.yielded() &&
+                session_.status() != fa::Session::Status::Stopped && stretches() &&
+                speed_of(current_id()) != session_.speed()) {
+                moved_ = true;
+                fed(requeue_feeds(), [&]() { session_.respeed(); });
             }
             sync();
         }
@@ -1348,9 +1459,14 @@ void Core::drain_cmds()
         w::Call::Tag t = c.call.tag;
         if (t == w::Call::Play || t == w::Call::PlayListing || t == w::Call::PlayAt || t == w::Call::Resume ||
             t == w::Call::Toggle || t == w::Call::Stop || t == w::Call::Next || t == w::Call::Prev ||
-            t == w::Call::Seek ||
+            t == w::Call::Seek || t == w::Call::Skip ||
             (t == w::Call::Pause && (session_.status() == fa::Session::Status::Playing || replug_.port >= 0)))
             replug_.playing = false;
+        if (t == w::Call::Toggle || t == w::Call::Resume || t == w::Call::Seek || t == w::Call::Skip ||
+            t == w::Call::Stop || t == w::Call::Prev || t == w::Call::Next || t == w::Call::PlayAt ||
+            t == w::Call::Commit || t == w::Call::Clear ||
+            (t == w::Call::Pause && session_.status() == fa::Session::Status::Playing))
+            book_restore_.on = false;
         try {
             if (leaving_ && deferred(c.call))
                 r = w::Reply::done();
@@ -1416,6 +1532,7 @@ void Core::drain_flush()
         seq = flush_posted_;
     }
     flush_taken_ = seq;
+    write_spot(-1, true);
     save_queue();
     save_state();
     save_play();
@@ -2184,6 +2301,16 @@ void Core::tick(int64_t now)
     uint32_t key = q_.empty() ? 0 : q_.key(q_.current_row());
     bool moved = key != last_key_save_;
     last_key_save_ = key;
+    if (st == fa::Session::Status::Playing || moved)
+        idle_key_ = 0;
+    if (moved)
+        write_spot(-1, false);
+    if (st != last_status_ && last_status_ == fa::Session::Status::Playing) {
+        if (st == fa::Session::Status::Stopped && session_.ended())
+            book_end(current_track());
+        else
+            write_spot(-1, true);
+    }
     if (moved || st != last_status_) {
         last_status_ = st;
         save_state();
@@ -2366,7 +2493,303 @@ bool Core::continues(uint32_t prev, uint32_t row) const
         return false;
     const fd::Snapshot& s = v->snap();
     const fd::LibTrack& tx = s.track(x);
-    return tx.album < s.albums() && album_continues(tx, s.track(y), s.str(s.album(tx.album).title));
+    const fd::LibTrack& ty = s.track(y);
+    if (fd::books_on() && tx.kind && tx.album == ty.album)
+        return true;
+    return tx.album < s.albums() && album_continues(tx, ty, s.str(s.album(tx.album).title));
+}
+
+bool Core::book() const
+{
+    uint32_t album;
+    return fd::books_on() && chapter_of(shelf_.current()->snap(), current_track(), album);
+}
+
+bool Core::book_queue() const
+{
+    return fd::books_on() && !q_.empty() && shelf_.book_queue() && book_origin(q_.origin(q_.current_row()));
+}
+
+bool Core::book_state(const fa::PlayState& st) const
+{
+    return fd::books_on() && shelf_.book_queue() && st.index < st.entry_origin.size() &&
+           st.entry_origin[st.index] < st.origins.size() && book_origin(st.origins[st.entry_origin[st.index]]);
+}
+
+bool Core::stretches() const
+{
+    uint32_t t = current_track();
+    if (t == fd::kNone)
+        return false;
+    const fd::LibTrack& tr = shelf_.current()->snap().track(t);
+    return tr.depth != 1 && tr.rate >= fa::kStretchRateMin && tr.rate <= fa::kStretchRateMax &&
+           (tr.channels == 1 || tr.channels == 2);
+}
+
+uint32_t Core::speed_of(uint64_t id) const
+{
+    std::shared_ptr<const View> v = shelf_.current();
+    uint32_t album;
+    std::optional<BookSpot> b;
+    if (fd::books_on() && id && chapter_of(v->snap(), v->track_of(id), album))
+        b = shelf_.book(v->album_id(album));
+    return b ? b->speed : fa::kStretchUnity;
+}
+
+uint32_t Core::applied_speed() const
+{
+    return session_.status() == fa::Session::Status::Stopped ? speed_of(current_id()) : session_.speed();
+}
+
+bool Core::set_book_speed(uint32_t pct)
+{
+    BookSpot b;
+    if (q_.empty() || !stretches() || !spot_of(*shelf_.current(), current_track(), position_ms(), b))
+        return false;
+    std::optional<BookSpot> was = shelf_.book(b.key);
+    if (was && (session_.status() == fa::Session::Status::Stopped || idle_restore()))
+        b = *was;
+    b.speed = uint16_t(pct);
+    shelf_.set_book(b, ++save_);
+    moved_ = true;
+    seq_++;
+    session_.respeed();
+    return true;
+}
+
+bool Core::spot_of(const View& v, uint32_t t, int64_t pos_ms, BookSpot& out) const
+{
+    const fd::Snapshot& s = v.snap();
+    uint32_t album;
+    fd::PathRec pr;
+    if (!chapter_of(s, t, album))
+        return false;
+    if (!s.path(t, pr)) {
+        fd::log_info("funeplayer: book spot not written, a chapter's path record could not be read\n");
+        return false;
+    }
+    uint64_t key = v.album_id(album);
+    std::optional<BookSpot> was = shelf_.book(key);
+    out = was ? *was : BookSpot{};
+    out.key = key;
+    out.name = book_name(s, album);
+    out.path = fd::hash64(pr.path);
+    out.size = uint64_t(pr.size);
+    out.mtime = pr.mtime;
+    out.base = fd::hash64(fd::base_of(pr.path));
+    const fd::LibTrack& tr = s.track(t);
+    uint32_t pos = uint32_t(std::clamp<int64_t>(pos_ms, 0, tr.dur_ms ? int64_t(tr.dur_ms) : int64_t(INT32_MAX)));
+    out.file_ms = tr.begin_ms + pos;
+    if (!shelf_.book_open(s, album)) {
+        uint64_t before = 0;
+        const fd::LibAlbum& al = s.album(album);
+        for (uint32_t j = 0; j < al.count && s.album_track(al.first + j) != t; j++)
+            before += s.track(s.album_track(al.first + j)).dur_ms;
+        out.book_ms = uint32_t(std::min<uint64_t>(before + pos, UINT32_MAX));
+    }
+    out.flags &= uint8_t(~kBookFinished);
+    return true;
+}
+
+void Core::write_spot(int64_t pos_ms, bool leave)
+{
+    BookSpot b;
+    bool stopped = session_.status() == fa::Session::Status::Stopped;
+    if (!fd::books_on() || q_.empty() ||
+        (pos_ms < 0 && ((stopped && last_status_ != fa::Session::Status::Playing) || idle_restore())) ||
+        !spot_of(*shelf_.current(), current_track(), pos_ms < 0 ? position_ms() : pos_ms, b))
+        return;
+    if (leave && (session_.status() == fa::Session::Status::Playing ||
+                  last_status_ == fa::Session::Status::Playing)) {
+        int64_t w = wall_now();
+        b.paused = wall_year_ok(w) ? w : 0;
+        paused_at_[b.key] = now_ms();
+    }
+    shelf_.set_book(b, ++save_);
+}
+
+uint32_t Core::stepped(const BookSpot& b, uint32_t ms) const
+{
+    bool far = true;
+    auto it = paused_at_.find(b.key);
+    int64_t w = wall_now();
+    if (b.paused && wall_year_ok(b.paused) && wall_year_ok(w) && w >= b.paused)
+        far = w - b.paused >= kStepAfterMs / 1000;
+    else if (it != paused_at_.end())
+        far = now_ms() - it->second >= kStepAfterMs;
+    return far ? uint32_t(std::max<int64_t>(0, int64_t(ms) - kStepBackMs)) : ms;
+}
+
+bool Core::book_spot(uint64_t id, uint64_t& track, uint32_t& ms, uint32_t& speed) const
+{
+    std::shared_ptr<const View> v = shelf_.current();
+    const fd::Snapshot& s = v->snap();
+    uint32_t album = v->album_of(id), a, index = 0, t = current_track();
+    if (!fd::books_on() || album == fd::kNone || !s.book_album(album))
+        return false;
+    std::optional<BookSpot> b = shelf_.book(id);
+    speed = b ? b->speed : fa::kStretchUnity;
+    if (session_.status() == fa::Session::Status::Playing && book_queue() && chapter_of(s, t, a) && a == album) {
+        track = v->track_id(t);
+        ms = uint32_t(std::max<int64_t>(0, position_ms()));
+        return true;
+    }
+    std::vector<uint32_t> all = chapters(s, album);
+    if (!b || !b->path || (b->flags & kBookFinished) || !locate(s, all, *b, index, ms, nullptr))
+        return false;
+    track = v->track_id(all[index]);
+    return true;
+}
+
+bool Core::spot_ahead() const
+{
+    std::shared_ptr<const View> v = shelf_.current();
+    const fd::Snapshot& s = v->snap();
+    uint32_t album, t = current_track();
+    if (!chapter_of(s, t, album))
+        return false;
+    std::optional<BookSpot> b = shelf_.book(v->album_id(album));
+    if (!b)
+        return false;
+    if (b->flags & kBookFinished)
+        return true;
+    const fd::LibAlbum& al = s.album(album);
+    int64_t at = std::max<int64_t>(0, position_ms());
+    for (uint32_t j = 0; j < al.count; j++) {
+        uint32_t c = s.album_track(al.first + j);
+        if (c == t)
+            break;
+        at += s.track(c).dur_ms;
+    }
+    return int64_t(b->book_ms) > at;
+}
+
+bool Core::idle_restore() const
+{
+    return idle_key_ && !q_.empty() && idle_key_ == q_.key(q_.current_row());
+}
+
+void Core::keep_music(fa::Repeat r)
+{
+    music_ = int(r);
+    shelf_.set_kept_repeat(uint8_t(r), ++save_);
+}
+
+fa::Repeat Core::music() const
+{
+    return music_ >= 0 ? fa::Repeat(music_) : fa::Repeat(shelf_.kept_repeat());
+}
+
+void Core::step_back()
+{
+    BookSpot b;
+    int64_t pos = position_ms();
+    if (!fd::books_on() || session_.status() != fa::Session::Status::Paused ||
+        last_status_ == fa::Session::Status::Playing || !spot_of(*shelf_.current(), current_track(), pos, b))
+        return;
+    uint32_t ms = stepped(b, uint32_t(std::max<int64_t>(0, pos)));
+    if (ms != pos)
+        seek_ms(ms);
+}
+
+void Core::book_end(uint32_t t)
+{
+    std::shared_ptr<const View> v = shelf_.current();
+    const fd::Snapshot& s = v->snap();
+    uint32_t album;
+    if (!fd::books_on() || !chapter_of(s, t, album))
+        return;
+    const fd::LibAlbum& al = s.album(album);
+    uint32_t j = 0;
+    while (j < al.count && s.album_track(al.first + j) != t)
+        j++;
+    bool last = j + 1 >= al.count, open = last && shelf_.book_open(s, album);
+    BookSpot b;
+    uint32_t to = open ? t : s.album_track(al.first + (last ? 0 : j + 1));
+    if (!spot_of(*v, to, open ? s.track(t).dur_ms : 0, b))
+        return;
+    if (last && !open)
+        b.flags |= kBookFinished;
+    int64_t w = wall_now();
+    b.paused = wall_year_ok(w) ? w : 0;
+    paused_at_[b.key] = now_ms();
+    shelf_.set_book(b, ++save_);
+}
+
+void Core::skip_to(uint32_t slot, int64_t ms)
+{
+    if (slot == q_.current_slot() && session_.status() != fa::Session::Status::Stopped) {
+        seek_ms(ms);
+        return;
+    }
+    edge(fd::PlayEdge::Seek, q_.key(q_.current_row()), position_ms());
+    bool paused = session_.status() != fa::Session::Status::Playing;
+    refeed_ = false;
+    moved_ = true;
+    fed(true, [&]() { session_.play_slot(slot, uint64_t(std::max<int64_t>(0, ms)), paused, 1000); });
+    seq_++;
+    write_spot(ms, false);
+}
+
+bool Core::skip_ms(int64_t ms)
+{
+    std::shared_ptr<const View> v = shelf_.current();
+    const fd::Snapshot& s = v->snap();
+    uint32_t album, a, t = current_track();
+    if (q_.empty() || !chapter_of(s, t, album))
+        return false;
+    int64_t to = position_ms() + ms, dur = s.track(t).dur_ms;
+    if (!book_queue()) {
+        if (dur && to >= dur) {
+            if (q_.next_slot() < 0)
+                return false;
+            write_spot(dur, false);
+            refeed_ = false;
+            moved_ = true;
+            fed(!session_.yielded(), [&]() { session_.next(); });
+            seq_++;
+        } else {
+            skip_to(q_.current_slot(), std::max<int64_t>(0, to));
+        }
+        return true;
+    }
+    auto track_at = [&](uint32_t slot) {
+        uint64_t id = id_at_row(q_.row_at(slot));
+        return id ? v->track_of(id) : fd::kNone;
+    };
+    auto ours = [&](uint32_t slot) { return slot < q_.count() && chapter_of(s, track_at(slot), a) && a == album; };
+    auto len = [&](uint32_t slot) { return int64_t(s.track(track_at(slot)).dur_ms); };
+    uint32_t at = q_.current_slot();
+    while (to < 0 && at > 0 && ours(at - 1) && len(at - 1)) {
+        at--;
+        to += len(at);
+    }
+    to = std::max<int64_t>(0, to);
+    while (len(at) && to >= len(at) && ours(at + 1)) {
+        to -= len(at);
+        at++;
+    }
+    skip_to(at, len(at) ? std::min(to, len(at)) : to);
+    return true;
+}
+
+w::Opt<int64_t> Core::book_rest() const
+{
+    if (!book_queue() || !shelf_.ready())
+        return {};
+    std::shared_ptr<const View> v = shelf_.current();
+    const fd::Snapshot& s = v->snap();
+    uint32_t album = fd::kNone;
+    int64_t left = 0;
+    for (uint32_t i = q_.current_slot(); i < q_.count(); i++) {
+        uint64_t id = id_at_row(q_.row_at(i));
+        uint32_t t = id ? v->track_of(id) : fd::kNone;
+        if (t >= s.tracks() || !s.track(t).kind || (album != fd::kNone && s.track(t).album != album))
+            break;
+        album = s.track(t).album;
+        left += s.track(t).dur_ms;
+    }
+    return left;
 }
 
 w::Sound Core::sound() const
@@ -2397,6 +2820,7 @@ void Core::rebase()
     anchor_.elapsed_ns = c_.clock();
     anchor_.running = st == fa::Session::Status::Playing && session_.pos_valid();
     anchor_.frame = int64_t(session_.position());
+    anchor_.speed_pct = int32_t(applied_speed());
 }
 
 void Core::sync()
@@ -2416,10 +2840,17 @@ void Core::sync()
                                 int64_t(session_.position_rate()),
                                 session_.ended() ? 1 : 0,
                                 int64_t(seq_),
-                                int64_t(shelf_.generation())};
+                                int64_t(shelf_.generation()),
+                                int64_t(applied_speed())};
     if (sig != sig_) {
         sig_ = sig;
         rebase();
+    }
+    std::vector<int64_t> rest_at = {int64_t(q_.rev()), int64_t(q_.empty() ? 0 : q_.key(q_.current_row())),
+                                    int64_t(shelf_.generation())};
+    if (rest_at != rest_at_) {
+        rest_at_ = rest_at;
+        rest_ = book_rest();
     }
     w::State s;
     s.queue_size = int32_t(q_.count());
@@ -2443,6 +2874,9 @@ void Core::sync()
     s.fails = fails_;
     s.no_output = no_output_;
     s.starts = int32_t(starts_);
+    s.book = book();
+    s.stretch = s.book && stretches();
+    s.book_rest_ms = rest_;
     std::vector<w::Item> items = shelf_.items();
     w::Item snd;
     snd.tag = w::Item::SoundState;
@@ -2676,6 +3110,7 @@ void Core::on_event(const fa::EngineEvent& ev)
             route_dirty_ = false;
             resampled_ = resampled;
             bit_perfect_ = bit_perfect;
+            stretched_ = bit_perfect_ && applied_speed() != fa::kStretchUnity;
             w::Event e;
             e.tag = w::Event::RouteChanged;
             e.route = shown();
@@ -2754,9 +3189,13 @@ void Core::on_event(const fa::EngineEvent& ev)
 
 void Core::unshow()
 {
-    if (!bit_perfect_ || session_.status() == fa::Session::Status::Playing)
+    bool stretched = bit_perfect_ && applied_speed() != fa::kStretchUnity;
+    bool crossed = bit_perfect_ && stretched != stretched_;
+    stretched_ = stretched;
+    if (bit_perfect_ && session_.status() != fa::Session::Status::Playing)
+        bit_perfect_ = false;
+    else if (!crossed)
         return;
-    bit_perfect_ = false;
     w::Event e;
     e.tag = w::Event::RouteChanged;
     e.route = shown();
@@ -2831,7 +3270,7 @@ bool Core::regain_feeds() const
            (session_.status() == fa::Session::Status::Paused || q_.row_of_key(session_.current_key()) < 0);
 }
 
-void Core::seek_ms(int64_t ms)
+void Core::seek_ms(int64_t ms, bool follow)
 {
     if (q_.empty() || session_.status() == fa::Session::Status::Stopped)
         return;
@@ -2848,10 +3287,12 @@ void Core::seek_ms(int64_t ms)
     fed(!session_.yielded(), [&]() { session_.seek(uint64_t(ms) * rate / 1000, rate); });
     moved_ = true;
     seq_++;
+    if (!follow)
+        write_spot(ms, false);
 }
 
 bool Core::build_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index, Build& b,
-                        bool& keep)
+                        bool& keep, bool& refused)
 {
     std::vector<uint32_t> tracks;
     int start = -1;
@@ -2869,20 +3310,95 @@ bool Core::build_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr
     keep = held && tracks.empty();
     if (keep)
         return false;
+    uint32_t album = fd::books_on() && b.origin.on && b.origin.v.tag == w::Listing::AlbumTracks
+                         ? v->album_of(uint64_t(b.origin.v.id))
+                         : fd::kNone;
+    if (album != fd::kNone && !tracks.empty() && v->snap().book_album(album) &&
+        !book_start(*v, album, tracks, start, b)) {
+        refused = true;
+        return false;
+    }
     v->picks(tracks, b.picks);
     if (b.picks.empty())
         return false;
-    b.start = start < int(b.picks.size()) ? start : -1;
+    size_t at = 0;
+    for (int i = 0; i < start && size_t(i) < tracks.size() && at < b.picks.size(); i++)
+        if (b.picks[at].id == v->track_id(tracks[size_t(i)]))
+            at++;
+    b.start = start >= 0 && at < b.picks.size() ? int(at) : -1;
     b.view = v;
     return true;
 }
 
-w::Reply Core::start_build(Build& b, int64_t pos_ms)
+bool Core::book_start(const View& v, uint32_t album, const std::vector<uint32_t>& tracks, int& start, Build& b)
 {
+    const fd::Snapshot& s = v.snap();
+    int64_t given = b.pos_ms;
+    b.book = v.album_id(album);
+    b.pos_ms = 0;
+    if (start >= 0) {
+        b.pos_ms = given;
+        return true;
+    }
+    auto place = [&](uint32_t t) {
+        auto it = std::find(tracks.begin(), tracks.end(), t);
+        return it == tracks.end() ? -1 : int(it - tracks.begin());
+    };
+    uint32_t a, cur = v.track_of(current_id());
+    bool playing = session_.status() == fa::Session::Status::Playing;
+    bool live = session_.status() != fa::Session::Status::Stopped && !idle_restore() && chapter_of(s, cur, a) &&
+                a == album;
+    if (!live && shelf_.books_unread()) {
+        fd::log_info("funeplayer: book play failed, books.bin could not be read\n");
+        return false;
+    }
+    if (live && playing)
+        write_spot(-1, false);
+    std::optional<BookSpot> spot = shelf_.book(b.book);
+    std::vector<uint32_t> all = chapters(s, album);
+    uint32_t index = 0, ms = 0;
+    bool done = spot && (spot->flags & kBookFinished), unread = false;
+    start = 0;
+    if (!done && live) {
+        start = place(cur);
+        uint32_t at = uint32_t(std::max<int64_t>(0, position_ms()));
+        b.pos_ms = playing || !spot ? at : stepped(*spot, at);
+    } else if (!done && spot && locate(s, all, *spot, index, ms, &unread)) {
+        start = place(all[index]);
+        b.pos_ms = stepped(*spot, ms);
+    } else if (unread) {
+        fd::log_info("funeplayer: book play failed, a chapter's path record could not be read\n");
+        return false;
+    }
+    if (start < 0) {
+        start = 0;
+        b.pos_ms = 0;
+    }
+    return true;
+}
+
+w::Reply Core::start_build(Build& b)
+{
+    bool from_book = book_queue();
+    fa::Repeat was = q_.repeat();
+    if (session_.ended() && session_.status() == fa::Session::Status::Stopped &&
+        last_status_ == fa::Session::Status::Playing)
+        book_end(current_track());
+    else
+        write_spot(-1, true);
     start_queue(b.picks, b.start, b.origin, b.shuffle);
+    if (b.book != shelf_.book_queue())
+        shelf_.set_book_queue(b.book, ++save_);
+    if (b.book) {
+        if (!from_book)
+            keep_music(was);
+        q_.set_repeat(fa::Repeat::Off);
+    } else if (from_book) {
+        q_.set_repeat(music());
+    }
     const fd::LibTrack& tr = b.view->snap().track(b.view->track_of(row_ids_[q_.current_row()]));
     uint32_t rate = tr.depth == 1 ? fa::dsd_pcm_rate(tr.rate) : tr.rate;
-    int64_t ms = std::clamp<int64_t>(pos_ms, 0, int64_t(tr.dur_ms));
+    int64_t ms = std::clamp<int64_t>(b.pos_ms, 0, int64_t(tr.dur_ms));
     fed(!q_.empty(), [&]() {
         session_.play_slot(q_.current_slot(), rate ? uint64_t(ms) * rate / 1000 : 0, false, ms ? rate : 0);
     });
@@ -2895,15 +3411,18 @@ w::Reply Core::play_tracks(const std::vector<uint32_t>& rows, const std::shared_
 {
     build_ = Build{};
     Build b;
-    bool keep = false;
-    if (!build_tracks(rows, v, index, b, keep)) {
+    b.origin = origin;
+    b.pos_ms = pos_ms;
+    bool keep = false, refused = false;
+    if (!build_tracks(rows, v, index, b, keep, refused)) {
+        if (refused)
+            return w::Reply::failed(w::Fault::Refused, "");
         if (!keep)
             clear();
         return w::Reply::done();
     }
-    b.origin = origin;
-    b.shuffle = shuffle || q_.shuffle();
-    return start_build(b, pos_ms);
+    b.shuffle = !b.book && (shuffle || q_.shuffle());
+    return start_build(b);
 }
 
 w::Reply Core::request_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index,
@@ -2911,11 +3430,11 @@ w::Reply Core::request_tracks(const std::vector<uint32_t>& rows, const std::shar
 {
     build_ = Build{};
     Build b;
-    bool keep = false;
-    if (!build_tracks(rows, v, index, b, keep))
-        return w::Reply::done();
     b.origin = origin;
-    b.shuffle = shuffle || q_.shuffle();
+    bool keep = false, refused = false;
+    if (!build_tracks(rows, v, index, b, keep, refused))
+        return refused ? w::Reply::failed(w::Fault::Refused, "") : w::Reply::done();
+    b.shuffle = !b.book && (shuffle || q_.shuffle());
     if (b.start < 0 && b.shuffle) {
         if (!rng_)
             rng_ = uint32_t(time(nullptr)) | 1u;
@@ -2965,7 +3484,12 @@ w::Reply Core::add_tracks(const std::vector<uint32_t>& rows, const std::shared_p
         return w::Reply::of_id(0);
     int64_t n = int64_t(picks.size());
     if (q_.empty() || session_.status() == fa::Session::Status::Stopped) {
+        bool from_book = book_queue();
         start_queue(picks, 0, origin, q_.shuffle());
+        if (shelf_.book_queue())
+            shelf_.set_book_queue(0, ++save_);
+        if (from_book)
+            q_.set_repeat(music());
         fed(!session_.yielded(), [&]() { session_.play_slot(q_.current_slot(), 0, true); });
         seq_++;
         return w::Reply::of_id(n);
@@ -3056,7 +3580,13 @@ w::Reply Core::play_next_at(int32_t slot, int64_t revision)
 
 void Core::clear()
 {
+    write_spot(-1, true);
+    bool from_book = book_queue();
     q_.set(std::vector<std::string>{}, 0, false);
+    if (from_book)
+        q_.set_repeat(music());
+    if (shelf_.book_queue())
+        shelf_.set_book_queue(0, ++save_);
     row_ids_.clear();
     origin_ = {};
     refeed_ = false;
@@ -3171,7 +3701,7 @@ w::Output Core::shown() const
     w::Output o = routed();
     if (o != w::Output::BitPerfect)
         return o;
-    return bit_perfect_ ? w::Output::BitPerfect : w::Output::System;
+    return bit_perfect_ && applied_speed() == fa::kStretchUnity ? w::Output::BitPerfect : w::Output::System;
 }
 
 void Core::set_route(w::Output o, bool check, bool resuming)
@@ -3348,7 +3878,7 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
             return w::Reply::of_flag(false);
         Build b = std::move(build_);
         build_ = Build{};
-        start_build(b, 0);
+        start_build(b);
         return w::Reply::of_flag(true);
     }
     case w::Call::Veto:
@@ -3360,6 +3890,7 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
             session_.pause();
         } else {
             session_.lost(eng_.loss_word());
+            step_back();
             resume();
         }
         return w::Reply::done();
@@ -3368,6 +3899,7 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         return w::Reply::done();
     case w::Call::Resume:
         session_.lost(eng_.loss_word());
+        step_back();
         resume();
         return w::Reply::done();
     case w::Call::Next:
@@ -3384,7 +3916,7 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         refeed_ = false;
         moved_ = true;
         if (session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs) {
-            seek_ms(0);
+            seek_ms(0, true);
         } else {
             edge(fd::PlayEdge::Seek, q_.key(q_.current_row()), position_ms());
             bool take = !session_.yielded() &&
@@ -3399,7 +3931,9 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
     case w::Call::Stop:
         if (session_.status() == fa::Session::Status::Playing)
             session_.pause();
-        seek_ms(0);
+        write_spot(-1, true);
+        seek_ms(0, true);
+        idle_key_ = fd::books_on() && !q_.empty() && spot_ahead() ? q_.key(q_.current_row()) : 0;
         return w::Reply::done();
     case w::Call::Enqueue:
     case w::Call::PlayNext:
@@ -3426,6 +3960,8 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         clear();
         return w::Reply::done();
     case w::Call::Shuffle:
+        if (book_queue())
+            return w::Reply::done();
         if (c.on != q_.shuffle() && !q_.empty()) {
             q_.set_shuffle(c.on);
             fed(requeue_feeds(), [&]() { session_.requeue(); });
@@ -3434,6 +3970,8 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         }
         return w::Reply::done();
     case w::Call::SetRepeat:
+        if (book_queue())
+            return w::Reply::done();
         if (fa::Repeat(int(c.mode)) != q_.repeat()) {
             q_.set_repeat(fa::Repeat(int(c.mode)));
             if (!q_.empty())
@@ -3564,9 +4102,25 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
     case w::Call::Delete:
         return delete_tracks(c, id, owed);
     case w::Call::Skip:
+        if (c.pos_ms < -kMaxSkipMs || c.pos_ms > kMaxSkipMs)
+            return w::Reply::failed(w::Fault::Argument, "skip");
+        return skip_ms(c.pos_ms) ? w::Reply::done() : w::Reply::failed(w::Fault::Refused, "");
     case w::Call::Speed:
-    case w::Call::Spot:
-        return w::Reply::failed(w::Fault::Refused, "");
+        if (std::find(std::begin(kSpeedPct), std::end(kSpeedPct), c.value) == std::end(kSpeedPct))
+            return w::Reply::failed(w::Fault::Argument, "speed");
+        return set_book_speed(uint32_t(c.value)) ? w::Reply::done() : w::Reply::failed(w::Fault::Refused, "");
+    case w::Call::Spot: {
+        uint64_t track = 0;
+        uint32_t ms = 0, speed = 0;
+        if (!book_spot(uint64_t(c.id), track, ms, speed))
+            return w::Reply::done();
+        w::Reply r;
+        r.tag = w::Reply::Spot;
+        r.track = int64_t(track);
+        r.ms = int64_t(ms);
+        r.speed = int32_t(speed);
+        return r;
+    }
     }
     return w::Reply::failed(w::Fault::Argument, "unknown call");
 }
@@ -3671,6 +4225,7 @@ ListingTracks Core::track_set(const w::Call& c, std::vector<uint64_t>& ids)
 void Core::restore(w::ResumeMode mode)
 {
     fa::PlayState st;
+    save_ = shelf_.books_save();
     if (mode == w::ResumeMode::Off || !fa::load_state(c_.files, st)) {
         restore_modes(mode == w::ResumeMode::Off);
         return;
@@ -3678,12 +4233,19 @@ void Core::restore(w::ResumeMode mode)
     if (mode == w::ResumeMode::Track) {
         st.position = 0;
         st.rate = 0;
-        save_start_state(st.index, st.shuffle, st.repeat, st.rev);
+        save_start_state(st.index, st.shuffle, st.repeat, st.rev, st.save);
     }
     if (!st.rate && st.position && st.index < st.paths.size())
         st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
     size_t count = st.paths.size();
     uint32_t rev = st.rev;
+    uint32_t saved = st.save;
+    save_ = std::max(save_, saved);
+    if (book_state(st)) {
+        if (music_ < 0)
+            music_ = shelf_.kept_repeat();
+        st.repeat = fa::Repeat::Off;
+    }
     std::vector<uint64_t> ids;
     std::vector<uint8_t> b;
     if (read_store(c_.files + "/" + kIdsFile, b)) {
@@ -3709,8 +4271,80 @@ void Core::restore(w::ResumeMode mode)
     queue_saved_ = true;
     last_status_ = session_.status();
     last_key_save_ = q_.empty() ? 0 : q_.key(q_.current_row());
+    book_restore_ = BookRestore{true, mode == w::ResumeMode::Position, saved, q_.rev(), last_key_save_};
     fd::log_info("funeplayer: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
                  (unsigned long long)pos);
+}
+
+void Core::settle_restore()
+{
+    bool untouched = book_restore_.on && fd::books_on() && !q_.empty() && q_.rev() == book_restore_.rev &&
+                     q_.key(q_.current_row()) == book_restore_.key &&
+                     session_.status() != fa::Session::Status::Playing;
+    if (untouched && current_track() == fd::kNone)
+        return;
+    BookRestore r = std::exchange(book_restore_, BookRestore{});
+    if (!untouched)
+        return;
+    if (r.position && !restore_book(r.saved))
+        return;
+    uint32_t key = q_.key(q_.current_row());
+    idle_key_ = spot_ahead() ? key : 0;
+    last_key_save_ = key;
+    last_status_ = session_.status();
+    save_state();
+}
+
+bool Core::restore_book(uint32_t saved)
+{
+    std::shared_ptr<const View> v = shelf_.current();
+    const fd::Snapshot& s = v->snap();
+    uint32_t album;
+    if (!fd::books_on() || !saved || !chapter_of(s, current_track(), album))
+        return true;
+    auto fail = [&](const char* why) {
+        fd::log_info("funeplayer: book restore failed, %s\n", why);
+        frozen_ = fa::PlayState{};
+        frozen_.index = q_.current_row();
+        frozen_.position = session_.position();
+        frozen_.rate = session_.position_rate();
+        frozen_.shuffle = q_.shuffle();
+        frozen_.repeat = book_queue() ? music() : q_.repeat();
+        frozen_.playing = false;
+        frozen_.rev = q_.rev();
+        frozen_.save = saved;
+        bool from_book = book_queue();
+        q_.set(std::vector<std::string>{}, 0, false);
+        if (from_book)
+            q_.set_repeat(music());
+        row_ids_.clear();
+        origin_ = {};
+        fed(requeue_feeds(), [&]() { session_.requeue(); });
+        seq_++;
+        kept_rev_ = q_.rev();
+        return false;
+    };
+    if (shelf_.books_unread())
+        return fail("books.bin could not be read");
+    std::optional<BookSpot> b = shelf_.book(v->album_id(album));
+    if (!b || b->seq <= saved || (b->flags & kBookFinished))
+        return true;
+    std::vector<uint32_t> all = chapters(s, album);
+    uint32_t index = 0, at = 0, slot = fd::kNone;
+    bool unread = false;
+    if (!locate(s, all, *b, index, at, &unread))
+        return unread ? fail("a chapter's path record could not be read") : true;
+    for (uint32_t i = 0; i < q_.count() && slot == fd::kNone; i++) {
+        uint64_t id = id_at_row(q_.row_at(i));
+        if (id && v->track_of(id) == all[index])
+            slot = i;
+    }
+    if (slot != fd::kNone) {
+        moved_ = true;
+        fed(!session_.yielded(), [&]() { session_.play_slot(slot, at, true, 1000); });
+        seq_++;
+    }
+    return true;
 }
 
 void Core::restore_modes(bool off)
@@ -3727,17 +4361,18 @@ void Core::restore_modes(bool off)
         return;
     persist_.remove(c_.files + "/" + kQueueFile, c_.files);
     persist_.remove(c_.files + "/" + kIdsFile, c_.files);
-    save_start_state(0, q_.shuffle(), q_.repeat(), q_.rev());
+    save_start_state(0, q_.shuffle(), q_.repeat(), q_.rev(), 0);
     fd::log_info("funeplayer: resume off, queue not restored\n");
 }
 
-void Core::save_start_state(uint32_t index, bool shuffle, fa::Repeat repeat, uint32_t rev)
+void Core::save_start_state(uint32_t index, bool shuffle, fa::Repeat repeat, uint32_t rev, uint32_t save)
 {
     fa::PlayState st;
     st.index = index;
     st.shuffle = shuffle;
     st.repeat = repeat;
     st.rev = rev;
+    st.save = save;
     persist_.write(c_.files + "/" + kStateFile, text_bytes(fa::encode_state(st)));
 }
 
@@ -3782,14 +4417,27 @@ void Core::save_state()
 {
     last_save_ = now_ms();
     fa::PlayState st;
-    bool stopped = session_.status() == fa::Session::Status::Stopped;
-    st.index = q_.empty() ? 0 : q_.current_row();
-    st.position = stopped ? 0 : session_.position();
-    st.rate = stopped ? 0 : session_.position_rate();
-    st.shuffle = q_.shuffle();
-    st.repeat = q_.repeat();
-    st.playing = session_.status() == fa::Session::Status::Playing;
-    st.rev = q_.rev();
+    bool kept = frozen_.save && q_.rev() == kept_rev_;
+    if (kept) {
+        st.index = frozen_.index;
+        st.position = frozen_.position;
+        st.rate = frozen_.rate;
+        st.shuffle = frozen_.shuffle;
+        st.repeat = frozen_.repeat;
+        st.playing = frozen_.playing;
+        st.rev = frozen_.rev;
+    } else {
+        bool stopped = session_.status() == fa::Session::Status::Stopped;
+        st.index = q_.empty() ? 0 : q_.current_row();
+        st.position = stopped ? 0 : session_.position();
+        st.rate = stopped ? 0 : session_.position_rate();
+        st.shuffle = q_.shuffle();
+        st.repeat = book_queue() ? music() : q_.repeat();
+        st.playing = session_.status() == fa::Session::Status::Playing;
+        st.rev = q_.rev();
+        frozen_.save = 0;
+    }
+    st.save = kept ? frozen_.save : ++save_;
     persist_.write(c_.files + "/" + kStateFile, text_bytes(fa::encode_state(st)));
     if (c_.boot.empty())
         save_play();
@@ -3915,6 +4563,12 @@ size_t Core::play_through()
     if (tail == through_key_)
         return 0;
     uint32_t last = q_.count() - 1;
+    std::shared_ptr<const View> now = shelf_.current();
+    uint32_t album;
+    if (fd::books_on() && chapter_of(now->snap(), now->track_of(id_at_row(last)), album)) {
+        through_key_ = tail;
+        return 0;
+    }
     w::Listing songs;
     songs.tag = w::Listing::Songs;
     std::string library = hex(w::encode(songs));

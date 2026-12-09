@@ -9,6 +9,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -341,6 +342,10 @@ private:
         int64_t gone_ms = -1;
         int32_t port = -1;
     };
+    struct BookRestore {
+        bool on = false, position = false;
+        uint32_t saved = 0, rev = 0, key = 0;
+    };
 
     void ctl_main();
     void drain_cmds();
@@ -393,10 +398,35 @@ private:
         w::Opt<w::Listing> origin;
         bool shuffle = false;
         std::shared_ptr<const View> view;
+        int64_t pos_ms = 0;
+        uint64_t book = 0;
     };
     bool build_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index, Build& b,
-                      bool& keep);
-    w::Reply start_build(Build& b, int64_t pos_ms);
+                      bool& keep, bool& refused);
+    bool book_start(const View& v, uint32_t album, const std::vector<uint32_t>& tracks, int& start, Build& b);
+    bool book() const;
+    bool book_queue() const;
+    bool book_state(const fa::PlayState& st) const;
+    bool stretches() const;
+    uint32_t speed_of(uint64_t id) const;
+    uint32_t applied_speed() const;
+    bool set_book_speed(uint32_t pct);
+    bool spot_of(const View& v, uint32_t t, int64_t pos_ms, BookSpot& out) const;
+    void write_spot(int64_t pos_ms, bool leave);
+    uint32_t stepped(const BookSpot& b, uint32_t ms) const;
+    bool book_spot(uint64_t id, uint64_t& track, uint32_t& ms, uint32_t& speed) const;
+    bool spot_ahead() const;
+    bool idle_restore() const;
+    void keep_music(fa::Repeat r);
+    fa::Repeat music() const;
+    void step_back();
+    bool restore_book(uint32_t saved);
+    void settle_restore();
+    void book_end(uint32_t t);
+    void skip_to(uint32_t slot, int64_t ms);
+    bool skip_ms(int64_t ms);
+    w::Opt<int64_t> book_rest() const;
+    w::Reply start_build(Build& b);
     w::Reply play_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index,
                          int64_t pos_ms, const w::Opt<w::Listing>& origin, bool shuffle);
     w::Reply request_tracks(const std::vector<uint32_t>& rows, const std::shared_ptr<const View>& v, int index,
@@ -413,7 +443,7 @@ private:
     void fed(bool take, const std::function<void()>& call);
     bool requeue_feeds() const;
     bool regain_feeds() const;
-    void seek_ms(int64_t ms);
+    void seek_ms(int64_t ms, bool follow = false);
     w::Reply update(const w::Sound& s);
     w::Reply volume(int index);
     w::Reply set_dop(bool on);
@@ -448,7 +478,7 @@ private:
     w::Sound sound() const;
     void restore(w::ResumeMode mode);
     void restore_modes(bool off);
-    void save_start_state(uint32_t index, bool shuffle, fa::Repeat repeat, uint32_t rev);
+    void save_start_state(uint32_t index, bool shuffle, fa::Repeat repeat, uint32_t rev, uint32_t save);
     void resolve_rows();
     void save_queue();
     void save_state();
@@ -531,6 +561,7 @@ private:
     w::Opt<w::Format> in_, out_fmt_;
     bool resampled_ = false;
     bool bit_perfect_ = false;
+    bool stretched_ = false;
     bool was_playing_ = false;
     bool route_dirty_ = false;
     bool refeed_ = false;
@@ -584,6 +615,15 @@ private:
     w::PlayPrefs play_;
     uint32_t through_key_ = 0;
     uint32_t through_wait_ = 0;
+    uint32_t save_ = 0;
+    int music_ = -1;
+    uint32_t idle_key_ = 0;
+    std::unordered_map<uint64_t, int64_t> paused_at_;
+    fa::PlayState frozen_;
+    uint32_t kept_rev_ = 0;
+    BookRestore book_restore_;
+    std::vector<int64_t> rest_at_;
+    w::Opt<int64_t> rest_;
 };
 
 }
