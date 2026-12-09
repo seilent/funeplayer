@@ -25,4 +25,5 @@ sealed interface Item {
     data class PlayState(val prefs: PlayPrefs) : Item
     data class ArtState(val view: ArtView) : Item
     data class BrowseState(val session: Long, val revision: Long) : Item
+    data class Books(val on: Boolean) : Item
 }

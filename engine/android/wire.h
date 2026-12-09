@@ -158,10 +158,11 @@ struct Anchor {
     int64_t elapsed_ns = 0;
     bool running = false;
     int64_t duration_ms = 0;
+    int32_t speed_pct = 100;
     bool operator==(const Anchor& o) const
     {
         return frame == o.frame && rate == o.rate && elapsed_ns == o.elapsed_ns && running == o.running &&
-               duration_ms == o.duration_ms;
+               duration_ms == o.duration_ms && speed_pct == o.speed_pct;
     }
 };
 
@@ -248,13 +249,17 @@ struct State {
     Fails fails;
     bool no_output = false;
     int32_t starts = 0;
+    bool book = false;
+    bool stretch = false;
+    Opt<int64_t> book_rest_ms;
     bool operator==(const State& o) const
     {
         return queue_size == o.queue_size && queue_revision == o.queue_revision && index == o.index &&
                track == o.track && origin == o.origin && playing == o.playing && anchor == o.anchor &&
                shuffle == o.shuffle && repeat == o.repeat && route == o.route && resampled == o.resampled &&
                input == o.input && output == o.output && xruns == o.xruns && fails == o.fails &&
-               no_output == o.no_output && starts == o.starts;
+               no_output == o.no_output && starts == o.starts && book == o.book && stretch == o.stretch &&
+               book_rest_ms == o.book_rest_ms;
     }
     bool operator!=(const State& o) const { return !(*this == o); }
 };
@@ -281,7 +286,7 @@ struct Call {
         SetOffset = 32, SetVolumePercent, StepVolume, SetDop = 41, PlayAt, PlayNextAt, FavoritesAdd, FavoritesRemove,
         FavoritesMove, EqOn, EqPick, EqPreamp, EqFilterSet, EqAdd, EqRemove, EqSave, EqReset, EqDelete, EqImport,
         SetPlay = 59, Delete, Rebuild, EqUpdate, EqExport, EqRename, PlaylistRename, Request = 80, Commit, Veto, EqMark,
-        EqRestore
+        EqRestore, Skip, Speed, Spot
     } tag = Toggle;
     std::vector<int64_t> ids;
     bool listed = false;
@@ -307,7 +312,7 @@ struct Call {
 };
 
 struct Reply {
-    enum Tag : int32_t { Done, Flag, Id, Expired, Stale, Failed, Eq, Deleted = 8, Renamed, Requested = 13 } tag = Done;
+    enum Tag : int32_t { Done, Flag, Id, Expired, Stale, Failed, Eq, Deleted = 8, Renamed, Requested = 13, Spot } tag = Done;
     bool flag = false;
     int64_t value = 0;
     Fault fault = Fault::State;
@@ -319,6 +324,8 @@ struct Reply {
     std::vector<std::string> log;
     Opt<std::string> text;
     int64_t track = 0;
+    int64_t ms = 0;
+    int32_t speed = 0;
 
     static Reply done() { return Reply{}; }
     static Reply of_flag(bool v)
@@ -387,7 +394,7 @@ struct Reply {
 struct Item {
     enum Tag : int32_t {
         Generation, Roots, ScanState, QuickplayRevision, FavoritesRevision, PlaylistsRevision, SoundState,
-        DacState = 10, EqState = 12, PlayState = 14
+        DacState = 10, EqState = 12, PlayState = 14, Books = 17
     } tag = Generation;
     int64_t value = 0;
     bool ready = false;
@@ -399,6 +406,7 @@ struct Item {
     Opt<bool> dop;
     Opt<std::string> why;
     PlayPrefs play;
+    bool books = false;
     bool same(const Item& o) const
     {
         if (tag != o.tag)
@@ -422,12 +430,14 @@ struct Item {
             return held == o.held && dop == o.dop && why == o.why;
         case PlayState:
             return play == o.play;
+        case Books:
+            return books == o.books;
         }
         return false;
     }
 };
 
-constexpr int kItems = 10;
+constexpr int kItems = 11;
 
 struct Query {
     enum Tag : int32_t {

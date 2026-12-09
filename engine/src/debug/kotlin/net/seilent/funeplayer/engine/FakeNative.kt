@@ -154,6 +154,7 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
         Item.LyricsState(fake.lyrics.fetch.value, fake.lyrics.revision.value),
         photoState.value,
         Item.PlayState(fake.modes.prefs.value),
+        Item.Books(fake.player.caps.speeds.isNotEmpty()),
     )
 
     override fun query(generation: Long, query: Query): Answer = runBlocking {
@@ -287,6 +288,9 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
             is Call.Veto -> done { fake.player.veto(c.id) }
             is Call.EqMark -> done { marks[c.correction] = c.mark to stage(c.correction).snapshot() }
             is Call.EqRestore -> restore(c)
+            is Call.Skip -> done { fake.player.skip(c.ms) }
+            is Call.Speed -> done { fake.player.speed(c.pct) }
+            is Call.Spot -> fake.player.spot(c.album)?.let { Reply.Spot(it.track, it.ms, it.speed) } ?: Reply.Done
         }
     } catch (e: Expired) {
         Reply.Expired(e.generation)

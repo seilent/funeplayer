@@ -214,6 +214,7 @@ void put_anchor(Writer& o, const Anchor& a)
     o.i64(a.elapsed_ns);
     o.flag(a.running);
     o.i64(a.duration_ms);
+    o.i32(a.speed_pct);
 }
 
 void put_curve(Writer& o, const EqCurve& c)
@@ -395,6 +396,9 @@ void put(Writer& o, const State& s)
     o.flag(s.fails.card);
     o.flag(s.no_output);
     o.i32(s.starts);
+    o.flag(s.book);
+    o.flag(s.stretch);
+    put_opt(o, s.book_rest_ms, put_i64);
 }
 
 void put(Writer& o, const Event& e)
@@ -468,6 +472,11 @@ void put(Writer& o, const Reply& r)
         o.i64(r.value);
         o.i64(r.track);
         break;
+    case Reply::Spot:
+        o.i64(r.track);
+        o.i64(r.ms);
+        o.i32(r.speed);
+        break;
     case Reply::Done:
         break;
     }
@@ -515,6 +524,9 @@ void put(Writer& o, const Item& i)
         o.i32(int32_t(i.play.through));
         put_opt(o, i.play.list, put_listing);
         o.i32(int32_t(i.play.resume));
+        break;
+    case Item::Books:
+        o.flag(i.books);
         break;
     }
 }
@@ -688,7 +700,7 @@ bool get(Reader& in, Call& c)
                  (t >= int32_t(Call::SetOffset) && t <= int32_t(Call::StepVolume)) ||
                  (t >= int32_t(Call::SetDop) && t <= int32_t(Call::EqImport)) || t == int32_t(Call::SetPlay) ||
                  (t >= int32_t(Call::Delete) && t <= int32_t(Call::PlaylistRename)) ||
-                 (t >= int32_t(Call::Request) && t <= int32_t(Call::EqRestore));
+                 (t >= int32_t(Call::Request) && t <= int32_t(Call::Spot));
     if (!known)
         in.fail();
     c.tag = in.ok() ? Call::Tag(t) : Call::Toggle;
@@ -842,6 +854,15 @@ bool get(Reader& in, Call& c)
     case Call::EqRestore:
         c.id = in.i64();
         c.correction = in.flag();
+        break;
+    case Call::Skip:
+        c.pos_ms = in.i64();
+        break;
+    case Call::Speed:
+        c.value = in.i32();
+        break;
+    case Call::Spot:
+        c.id = in.i64();
         break;
     case Call::EqRemove:
     case Call::EqSave:

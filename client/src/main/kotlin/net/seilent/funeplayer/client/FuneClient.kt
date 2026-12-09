@@ -35,6 +35,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.seilent.funekit.api.Anchor
 import net.seilent.funekit.api.ArtRef
+import net.seilent.funekit.api.BookSpot
 import net.seilent.funekit.api.Busy
 import net.seilent.funekit.api.Disconnected
 import net.seilent.funekit.api.EngineEvent
@@ -177,6 +178,9 @@ class FuneClient(
 
     @Volatile
     private var playSeen = false
+
+    @Volatile
+    private var booksOn = false
     private var link: Link? = null
     private var eject: Eject? = null
     private val scanned = AtomicBoolean(!rescan)
@@ -285,6 +289,7 @@ class FuneClient(
             scanLink.value = 0
             binder.unlinkToDeath(l.watch, 0)
             playSeen = false
+            booksOn = false
             _state.update { it.copy(playing = false, anchor = frozen(it.anchor)) }
         }
         for (c in calls.values) c.completeExceptionally(Disconnected())
@@ -293,7 +298,7 @@ class FuneClient(
     private fun frozen(a: Anchor): Anchor {
         if (!a.running || a.rate <= 0) return a
         val ms = a.ms(clock())
-        return Anchor((ms * a.rate + MILLI_UP) / MILLIS, a.rate, clock(), false, a.durationMs)
+        return Anchor((ms * a.rate + MILLI_UP) / MILLIS, a.rate, clock(), false, a.durationMs, a.speedPct)
     }
 
     private fun current(serial: Long): Link? = link?.takeIf { it.serial == serial }
@@ -569,7 +574,7 @@ class FuneClient(
     private inner class ClientPlayer : Player {
         override val state: StateFlow<PlayerState> = _state.asStateFlow()
         override val events: SharedFlow<EngineEvent> = _events.asSharedFlow()
-        override val caps = PlayerCaps(sleep = true)
+        override val caps: PlayerCaps get() = PlayerCaps(sleep = true, speeds = if (booksOn) SPEEDS else emptyList())
 
         override suspend fun play(ids: List<Long>, index: Int, posMs: Long) = done(Call.Play(ids, index, posMs))
 
@@ -613,6 +618,21 @@ class FuneClient(
         override suspend fun repeat(mode: Repeat) = done(Call.SetRepeat(mode))
 
         override suspend fun sleep(minutes: Int) = done(Call.Sleep(minutes))
+
+        override suspend fun skip(ms: Long) {
+            if (!booksOn) throw UnsupportedOperationException()
+            done(Call.Skip(ms))
+        }
+
+        override suspend fun speed(pct: Int) {
+            if (!booksOn) throw UnsupportedOperationException()
+            done(Call.Speed(pct))
+        }
+
+        override suspend fun spot(album: Long): BookSpot? {
+            if (!booksOn) throw UnsupportedOperationException()
+            return (call(Call.Spot(album)) as? Reply.Spot)?.let { BookSpot(it.track, it.ms, it.speed) }
+        }
 
         override suspend fun request(tracks: TrackSet, index: Int, shuffle: Boolean): PlayRequest? =
             (call(Call.Request(tracks, index, shuffle)) as? Reply.Requested)?.let { PlayRequest(it.id, it.track) }
@@ -955,6 +975,7 @@ class FuneClient(
                     }
                     is Item.ArtState -> _art.value = i.view
                     is Item.BrowseState -> _browse.value = i
+                    is Item.Books -> booksOn = i.on
                     is Item.DacState -> {}
                 }
             }
@@ -987,6 +1008,7 @@ class FuneClient(
     companion object {
         const val PAGE_ROWS = 500
         private const val TAG = "fp-player"
+        private val SPEEDS = listOf(75, 100, 125, 150, 175, 200)
         private const val EVENTS = 64
         private const val WIDTH_OFF = 100
         private const val READ = "r"

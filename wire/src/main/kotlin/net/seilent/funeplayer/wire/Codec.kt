@@ -353,9 +353,10 @@ fun Parcel.writeAnchor(a: Anchor) {
     writeLong(a.elapsedNanos)
     writeFlag(a.running)
     writeLong(a.durationMs)
+    writeInt(a.speedPct)
 }
 
-fun Parcel.readAnchor(): Anchor = Anchor(readLong(), readInt(), readLong(), readFlag(), readLong())
+fun Parcel.readAnchor(): Anchor = Anchor(readLong(), readInt(), readLong(), readFlag(), readLong(), readInt())
 
 fun Parcel.writeFails(f: PlayFails) {
     writeInt(f.seq)
@@ -387,6 +388,9 @@ fun Parcel.writeState(s: PlayerState) {
     writeFails(s.fails)
     writeFlag(s.noOutput)
     writeInt(s.starts)
+    writeFlag(s.book)
+    writeFlag(s.stretch)
+    writeNullable(s.bookRestMs) { writeLong(it) }
 }
 
 fun Parcel.readState(): PlayerState = PlayerState(
@@ -408,6 +412,9 @@ fun Parcel.readState(): PlayerState = PlayerState(
     fails = readFails(),
     noOutput = readFlag(),
     starts = readInt(),
+    book = readFlag(),
+    stretch = readFlag(),
+    bookRestMs = readNullable { readLong() },
 )
 
 fun Parcel.writeEvent(e: EngineEvent) {
@@ -834,6 +841,18 @@ fun Parcel.writeCall(c: Call) {
             writeLong(c.mark)
             writeFlag(c.correction)
         }
+        is Call.Skip -> {
+            writeInt(85)
+            writeLong(c.ms)
+        }
+        is Call.Speed -> {
+            writeInt(86)
+            writeInt(c.pct)
+        }
+        is Call.Spot -> {
+            writeInt(87)
+            writeLong(c.album)
+        }
     }
 }
 
@@ -941,6 +960,9 @@ fun Parcel.readCall(): Call = when (val tag = readInt()) {
     82 -> Call.Veto(readLong())
     83 -> Call.EqMark(readLong(), readFlag())
     84 -> Call.EqRestore(readLong(), readFlag())
+    85 -> Call.Skip(readLong())
+    86 -> Call.Speed(readInt())
+    87 -> Call.Spot(readLong())
     else -> throw IllegalArgumentException("call $tag")
 }
 
@@ -1005,6 +1027,12 @@ fun Parcel.writeReply(r: Reply) {
             writeLong(r.id)
             writeLong(r.track)
         }
+        is Reply.Spot -> {
+            writeInt(14)
+            writeLong(r.track)
+            writeLong(r.ms)
+            writeInt(r.speed)
+        }
     }
 }
 
@@ -1022,6 +1050,7 @@ fun Parcel.readReply(): Reply = when (val tag = readInt()) {
     11 -> Reply.Number(readInt())
     12 -> Reply.Offers(readLong(), List(readInt()) { readPickOffer() }, readString())
     13 -> Reply.Requested(readLong(), readLong())
+    14 -> Reply.Spot(readLong(), readLong(), readInt())
     else -> throw IllegalArgumentException("reply $tag")
 }
 
@@ -1113,6 +1142,10 @@ fun Parcel.writeItem(i: Item) {
             writeLong(i.session)
             writeLong(i.revision)
         }
+        is Item.Books -> {
+            writeInt(17)
+            writeFlag(i.on)
+        }
     }
 }
 
@@ -1168,6 +1201,7 @@ fun Parcel.readItem(): Item = when (val tag = readInt()) {
     14 -> Item.PlayState(readPlay())
     15 -> Item.ArtState(ArtView(readInt(), readInt(), readLong(), List(readInt()) { ArtSource(text(), text(), readFlag(), readNullable { readFlag() }) }))
     16 -> Item.BrowseState(readLong(), readLong())
+    17 -> Item.Books(readFlag())
     else -> throw IllegalArgumentException("item $tag")
 }
 

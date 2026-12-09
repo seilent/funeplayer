@@ -396,6 +396,7 @@ object CoreCodec {
         long(s.anchor.elapsedNanos)
         flag(s.anchor.running)
         long(s.anchor.durationMs)
+        int(s.anchor.speedPct)
         flag(s.shuffle)
         int(s.repeat.ordinal)
         int(s.route.ordinal)
@@ -411,6 +412,9 @@ object CoreCodec {
         flag(s.fails.card)
         flag(s.noOutput)
         int(s.starts)
+        flag(s.book)
+        flag(s.stretch)
+        nullable(s.bookRestMs) { long(it) }
     }
 
     fun In.state(): PlayerState = PlayerState(
@@ -420,7 +424,7 @@ object CoreCodec {
         track = nullable { long() },
         origin = nullable { listing() },
         playing = flag(),
-        anchor = Anchor(long(), int(), long(), flag(), long()),
+        anchor = Anchor(long(), int(), long(), flag(), long(), int()),
         shuffle = flag(),
         repeat = Repeat.entries[int()],
         route = Output.entries[int()],
@@ -431,6 +435,9 @@ object CoreCodec {
         fails = PlayFails(int(), int(), int(), int(), text(), flag()),
         noOutput = flag(),
         starts = int(),
+        book = flag(),
+        stretch = flag(),
+        bookRestMs = nullable { long() },
     )
 
     fun Out.event(e: EngineEvent) {
@@ -834,6 +841,18 @@ object CoreCodec {
                 long(c.mark)
                 flag(c.correction)
             }
+            is Call.Skip -> {
+                int(85)
+                long(c.ms)
+            }
+            is Call.Speed -> {
+                int(86)
+                int(c.pct)
+            }
+            is Call.Spot -> {
+                int(87)
+                long(c.album)
+            }
         }
     }
 
@@ -964,6 +983,9 @@ object CoreCodec {
         82 -> Call.Veto(long())
         83 -> Call.EqMark(long(), flag())
         84 -> Call.EqRestore(long(), flag())
+        85 -> Call.Skip(long())
+        86 -> Call.Speed(int())
+        87 -> Call.Spot(long())
         else -> throw IllegalArgumentException("call $tag")
     }
 
@@ -1027,6 +1049,12 @@ object CoreCodec {
                 long(r.id)
                 long(r.track)
             }
+            is Reply.Spot -> {
+                int(14)
+                long(r.track)
+                long(r.ms)
+                int(r.speed)
+            }
         }
     }
 
@@ -1044,6 +1072,7 @@ object CoreCodec {
         11 -> Reply.Number(int())
         12 -> Reply.Offers(long(), List(int()) { PickOffer(text(), text(), text(), int(), int(), nullable { window() }, nullable { int() }) }, nullableText())
         13 -> Reply.Requested(long(), long())
+        14 -> Reply.Spot(long(), long(), int())
         else -> throw IllegalArgumentException("reply $tag")
     }
 
@@ -1137,6 +1166,10 @@ object CoreCodec {
                 long(i.session)
                 long(i.revision)
             }
+            is Item.Books -> {
+                int(17)
+                flag(i.on)
+            }
         }
     }
 
@@ -1177,6 +1210,7 @@ object CoreCodec {
         14 -> Item.PlayState(play())
         15 -> Item.ArtState(ArtView(int(), int(), long(), List(int()) { ArtSource(text(), text(), flag(), nullable { flag() }) }))
         16 -> Item.BrowseState(long(), long())
+        17 -> Item.Books(flag())
         else -> throw IllegalArgumentException("item $tag")
     }
 

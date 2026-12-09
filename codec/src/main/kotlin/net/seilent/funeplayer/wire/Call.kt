@@ -99,6 +99,9 @@ sealed interface Call {
     data class Veto(val id: Long) : Call
     data class EqMark(val mark: Long, val correction: Boolean = false) : Call
     data class EqRestore(val mark: Long, val correction: Boolean = false) : Call
+    data class Skip(val ms: Long) : Call
+    data class Speed(val pct: Int) : Call
+    data class Spot(val album: Long) : Call
 }
 
 sealed interface Reply {
@@ -115,6 +118,7 @@ sealed interface Reply {
     data class Number(val value: Int) : Reply
     data class Offers(val id: Long, val offers: List<PickOffer>, val refused: String? = null) : Reply
     data class Requested(val id: Long, val track: Long) : Reply
+    data class Spot(val track: Long, val ms: Long, val speed: Int) : Reply
 }
 
 enum class Fault { Argument, State, Busy, Refused, NoCard, NoSpace, Internal }

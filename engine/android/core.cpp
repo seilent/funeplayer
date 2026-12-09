@@ -194,6 +194,9 @@ bool resolves_library(w::Call::Tag t)
     case w::Call::Veto:
     case w::Call::EqMark:
     case w::Call::EqRestore:
+    case w::Call::Skip:
+    case w::Call::Speed:
+    case w::Call::Spot:
         return false;
     }
     return false;
@@ -2462,6 +2465,10 @@ void Core::sync()
     play.tag = w::Item::PlayState;
     play.play = play_;
     items.push_back(play);
+    w::Item books;
+    books.tag = w::Item::Books;
+    books.books = fd::books_on();
+    items.push_back(books);
     std::vector<w::Out> outs;
     {
         std::lock_guard<std::mutex> l(st_mu_);
@@ -3556,6 +3563,10 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         return set_play(c.play);
     case w::Call::Delete:
         return delete_tracks(c, id, owed);
+    case w::Call::Skip:
+    case w::Call::Speed:
+    case w::Call::Spot:
+        return w::Reply::failed(w::Fault::Refused, "");
     }
     return w::Reply::failed(w::Fault::Argument, "unknown call");
 }
