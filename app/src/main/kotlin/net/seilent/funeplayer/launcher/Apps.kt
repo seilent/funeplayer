@@ -33,7 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import net.seilent.funekit.kit.art.Art
+import net.seilent.funekit.Kit
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -54,7 +54,7 @@ class Apps internal constructor(private val context: Context, private val handle
     private val marks = CoroutineScope(SupervisorJob() + Executor { handler.post(it) }.asCoroutineDispatcher())
     @Volatile
     var iconPx = am.launcherLargeIconSize
-    val icons = IconCache(File(context.cacheDir, "icons"), Art.get(context), { iconPx }, render = ::render)
+    val icons = IconCache(File(context.cacheDir, "icons"), Kit.host.art, { iconPx }, render = ::render)
     private val unkept = ConcurrentHashMap<String, Bitmap>()
     val list: StateFlow<AppList> = model.list
 

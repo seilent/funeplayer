@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.LocaleList
 import android.util.LruCache
+import net.seilent.funekit.kit.art.AndroidImages
 import net.seilent.funekit.kit.art.Art
 import net.seilent.funekit.kit.art.ArtKey
 import java.io.File
@@ -28,11 +29,11 @@ class IconCache(
     fun get(app: AppEntry): Bitmap? {
         val px = size()
         val key = key(app, px)
-        memory[ArtKey.Icon(key)]?.let { return it }
+        memory[ArtKey.Icon(key)]?.let { return AndroidImages.bitmap(it) }
         if (misses.get(key) != null) return null
         val prefix = prefix(app.user, app.pkg)
         synchronized(lock(prefix)) {
-            memory[ArtKey.Icon(key)]?.let { return it }
+            memory[ArtKey.Icon(key)]?.let { return AndroidImages.bitmap(it) }
             val keep = current[prefix]?.contains(id(app)) ?: true
             val f = File(dir, key)
             val disk = if (f.isFile) BitmapFactory.decodeFile(f.path) else null
@@ -43,13 +44,13 @@ class IconCache(
             }
             if (keep) {
                 if (disk == null) png(f, b)
-                memory.put(ArtKey.Icon(key), b)
+                memory.put(ArtKey.Icon(key), AndroidImages.image(b))
             }
             return b
         }
     }
 
-    fun cached(app: AppEntry): Bitmap? = memory[ArtKey.Icon(key(app, size()))]
+    fun cached(app: AppEntry): Bitmap? = memory[ArtKey.Icon(key(app, size()))]?.let(AndroidImages::bitmap)
 
     fun prune(user: Long, pkg: String, keep: List<AppEntry>) {
         val prefix = prefix(user, pkg)
