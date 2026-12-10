@@ -122,6 +122,7 @@ import net.seilent.funekit.kit.motion.Overlay
 import net.seilent.funekit.kit.motion.PageMove
 import net.seilent.funekit.kit.overlay.VolumeHud
 import net.seilent.funekit.kit.pen64
+import net.seilent.funekit.kit.proj.matrix
 import net.seilent.funekit.kit.pxSize
 import net.seilent.funekit.kit.quickplay.QuickplayState
 import net.seilent.funekit.kit.rememberChrome
@@ -134,6 +135,7 @@ import net.seilent.funekit.kit.stack.PageStack
 import net.seilent.funekit.kit.stack.Phase
 import net.seilent.funekit.kit.stack.PlayOpen
 import net.seilent.funekit.kit.stack.Turn
+import net.seilent.funekit.kit.stack.press
 import net.seilent.funekit.kit.stack.watchHeld
 import net.seilent.funekit.kit.textWidth
 import net.seilent.funekit.kit.touch.Arbiter
@@ -1244,7 +1246,7 @@ internal fun LauncherPages(
         onDispose { playKeys?.held = null }
     }
     DisposableEffect(saverKeys, musicHost) {
-        saverKeys?.onKey = musicHost::saverKey
+        saverKeys?.onKey = { musicHost.saverKey(it.press()) }
         saverKeys?.onLand = musicHost::saverLand
         onDispose {
             saverKeys?.onKey = null
@@ -1367,7 +1369,7 @@ internal fun LauncherPages(
     val heldSlop by rememberUpdatedState(a.slop)
     val origin = LocalBleed.current
     SideEffect {
-        inputGate.carry = { x, y -> windowCarry(origin.left, origin.top, movePaint.carry(x - origin.left, y - origin.top, stack.clock)) }
+        inputGate.carry = { x, y -> windowCarry(origin.left, origin.top, movePaint.carry(x - origin.left, y - origin.top, stack.clock)?.matrix()) }
         inputGate.holds = { ev -> stack.hold(ev.eventTime, heldTarget(Offset(ev.x - origin.left, ev.y - origin.top), ev.eventTime), heldBand(ev.x - origin.left, page.widthPx)) }
     }
     DisposableEffect(inputGate) {

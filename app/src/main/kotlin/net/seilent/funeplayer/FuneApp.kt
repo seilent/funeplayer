@@ -7,9 +7,9 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import net.seilent.funekit.AndroidKit
 import net.seilent.funekit.kit.Ink
 import net.seilent.funekit.kit.Scheme
+import net.seilent.funekit.screens.AndroidScreens
 import net.seilent.funekit.screens.host.IdleClock
 import net.seilent.funeplayer.engine.Engines
 import net.seilent.funeplayer.launcher.Prefs
@@ -35,7 +35,7 @@ open class FuneApp : Application() {
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        AndroidKit.install(this)
+        AndroidScreens.install(this)
     }
 
     override fun onCreate() {
