@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -58,6 +59,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
@@ -471,7 +473,15 @@ fun pageScaleKey(w: Window, nav: Nav, widthDp: Int, heightDp: Int, dpi: Dpi): Li
 @Composable
 @NonRestartableComposable
 fun watchInsets(density: Density) {
+    val dir = LocalLayoutDirection.current
     WindowInsets.systemBarsIgnoringVisibility.getBottom(density)
+    val nav = WindowInsets.navigationBarsIgnoringVisibility
+    nav.getLeft(density, dir)
+    nav.getRight(density, dir)
+    nav.getBottom(density)
+    val gestures = WindowInsets.systemGestures
+    gestures.getLeft(density, dir)
+    gestures.getRight(density, dir)
 }
 
 fun rowOn(row: Boolean, raw: Nav): Boolean = row || raw != Nav.Buttons
