@@ -11,26 +11,36 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.annotation.VisibleForTesting
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import net.seilent.funekit.Platform
 import net.seilent.funekit.R
-import net.seilent.funekit.Surface
 import net.seilent.funekit.appPpi
 import net.seilent.funekit.dpiReject
-import net.seilent.funekit.navMode
-import net.seilent.funekit.scale
 import net.seilent.funekit.api.Library
 import net.seilent.funekit.api.Listing
 import net.seilent.funekit.api.Row
 import net.seilent.funeplayer.client.FuneClient
+import net.seilent.funeplayer.launcher.Prefs
+import net.seilent.funeplayer.launcher.ui.laidBars
+import net.seilent.funeplayer.launcher.ui.laidInsets
+import net.seilent.funeplayer.launcher.ui.watchInsets
+import net.seilent.funeplayer.ui.settings.Look
+import net.seilent.funekit.screens.host.Fits
+import net.seilent.funekit.screens.host.HostBox
 import net.seilent.funekit.screens.posture.postures
 import java.util.zip.CRC32
 
@@ -43,20 +53,17 @@ const val PAGE_COUNT = 50
 const val ART_DP = 48
 const val CLIENT_WAIT_MS = 30_000L
 const val POSTURE_WAIT_MS = 5_000L
-private const val FRAME_MS = 16L
-private const val INSET_TRIES = 120
+private const val BOX_WAIT_MS = 1_920L
 private const val VERT_PX = 60f
 private const val VERT_FEATURES = "vert,vrt2,vkna"
 private const val PATH_ERROR = 0.5f
 private val vertSet = intArrayOf(0x3001, 0x3002, 0x300C, 0x300D, 0x30FC, 0xFF08, 0xFF5E, 0x3041, 0x30A1)
 private val vertControls = intArrayOf(0x6F22, 0x2014)
 
-fun scaleLines(activity: Activity, insets: WindowInsetsCompat): List<String> {
+fun scaleLines(activity: Activity, fits: Fits): List<String> {
     val d = Platform.dpi(activity)
-    val w = Platform.window(activity, insets, d)
-    val nav = navMode(w)
-    val home = scale(w, nav, Surface.Home, wide = true)
-    val page = scale(w, nav, Surface.Page, wide = true)
+    val home = fits.home.scale
+    val page = fits.page.scale
     return listOf(
         "xdpi ${d.x}, ydpi ${d.y}, density ${activity.resources.displayMetrics.densityDpi}, stable ${d.stable}",
         "mode ${d.modeW} x ${d.modeH}, ${d.modeSizes} mode sizes, logical ${d.logicalW} x ${d.logicalH}",
@@ -64,6 +71,15 @@ fun scaleLines(activity: Activity, insets: WindowInsetsCompat): List<String> {
         "fit ${home.stdPpu} px/u, ${home.w} x ${home.h} u",
         "page ${page.stdPpu} px/u, ${page.w} x ${page.h} u",
     )
+}
+
+@Composable
+private fun ReadBox(rowLaid: Boolean, inMultiWindow: Boolean, laid: (Fits) -> Unit) {
+    val view = LocalView.current
+    watchInsets(LocalDensity.current)
+    val insets = ViewCompat.getRootWindowInsets(view) ?: return
+    val bars = laidBars(insets, rowLaid, inMultiWindow)
+    HostBox(Modifier.graphicsLayer { alpha = 0f }, insets = laidInsets(bars.hidden)) { fits, _, _ -> SideEffect { laid(fits) } }
 }
 
 private fun micros(t0: Long): Long = (SystemClock.elapsedRealtimeNanos() - t0) / 1000
@@ -131,17 +147,17 @@ class ReadActivity : ComponentActivity() {
     }
 
     private suspend fun scale() {
-        var insets = ViewCompat.getRootWindowInsets(window.decorView)
-        var n = 0
-        while (insets == null && n++ < INSET_TRIES) {
-            delay(FRAME_MS)
-            insets = ViewCompat.getRootWindowInsets(window.decorView)
-        }
-        if (insets == null) {
-            Log.i(READ_TAG, "scale: no insets")
+        val laid = CompletableDeferred<Fits>()
+        val row = Look.of(Prefs.of(this).values.value).navBar
+        val multi = isInMultiWindowMode
+        Platform.hostWindow(this)
+        setContent { ReadBox(row, multi) { laid.complete(it) } }
+        val fits = withTimeoutOrNull(BOX_WAIT_MS) { laid.await() }
+        if (fits == null) {
+            Log.i(READ_TAG, "scale: no box")
             return
         }
-        for (l in scaleLines(this, insets)) Log.i(READ_TAG, l)
+        for (l in scaleLines(this, fits)) Log.i(READ_TAG, l)
     }
 
     private suspend fun posture() {
