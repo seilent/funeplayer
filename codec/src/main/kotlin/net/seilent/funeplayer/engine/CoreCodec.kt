@@ -183,6 +183,7 @@ object CoreCodec {
             Listing.History -> int(16)
             Listing.NewAlbums -> int(17)
             Listing.Queue -> int(18)
+            Listing.Books -> int(19)
         }
     }
 
@@ -211,6 +212,7 @@ object CoreCodec {
         16 -> Listing.History
         17 -> Listing.NewAlbums
         18 -> Listing.Queue
+        19 -> Listing.Books
         else -> throw IllegalArgumentException("listing $tag")
     }
 
@@ -250,6 +252,7 @@ object CoreCodec {
         nullable(r.count) { int(it) }
         nullable(r.count2) { int(it) }
         flag(r.writable)
+        flag(r.book)
     }
 
     fun In.row(): Row = Row(
@@ -265,6 +268,7 @@ object CoreCodec {
         count = nullable { int() },
         count2 = nullable { int() },
         writable = flag(),
+        book = flag(),
     )
 
     fun Out.page(p: Page) {

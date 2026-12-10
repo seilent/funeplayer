@@ -299,6 +299,7 @@ void put(Writer& o, const Listing& l)
     case Listing::History:
     case Listing::NewAlbums:
     case Listing::Queue:
+    case Listing::Books:
         break;
     }
 }
@@ -329,6 +330,7 @@ void put(Writer& o, const Row& r)
     put_opt(o, r.count, put_i32);
     put_opt(o, r.count2, put_i32);
     o.flag(r.writable);
+    o.flag(r.book);
 }
 
 void put(Writer& o, const Page& p)
@@ -582,7 +584,7 @@ void put(Writer& o, const Out& m)
 bool get(Reader& in, Listing& l)
 {
     l = Listing{};
-    l.tag = Listing::Tag(in.tag(int32_t(Listing::Queue) + 1));
+    l.tag = Listing::Tag(in.tag(int32_t(Listing::Books) + 1));
     switch (l.tag) {
     case Listing::ArtistAlbums:
     case Listing::ArtistTracks:
@@ -610,6 +612,7 @@ bool get(Reader& in, Listing& l)
     case Listing::History:
     case Listing::NewAlbums:
     case Listing::Queue:
+    case Listing::Books:
         break;
     }
     return in.ok();

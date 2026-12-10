@@ -964,6 +964,8 @@ bool View::fixed(const w::Listing& l, std::vector<Ent>& out) const
         for (uint32_t a : newest_)
             out.push_back({w::Kind::Album, a});
         return true;
+    case w::Listing::Books:
+        return true;
     case w::Listing::Playlists:
     case w::Listing::PlaylistTracks:
     case w::Listing::Favorites:
@@ -2778,6 +2780,7 @@ void Shelf::live_rows(const View& v, const Live& s, const w::Listing& l, Listed&
     case w::Listing::FolderTracks:
     case w::Listing::Search:
     case w::Listing::NewAlbums:
+    case w::Listing::Books:
         return;
     }
 }

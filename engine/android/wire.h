@@ -27,7 +27,7 @@ constexpr int kKinds = 7;
 struct Listing {
     enum Tag : int32_t {
         Artists, Albums, Songs, Genres, Playlists, ArtistAlbums, ArtistTracks, AlbumTracks, GenreAlbums, GenreTracks,
-        PlaylistTracks, Folder, FolderTracks, Search, Favorites, Pins, History, NewAlbums, Queue
+        PlaylistTracks, Folder, FolderTracks, Search, Favorites, Pins, History, NewAlbums, Queue, Books
     } tag = Artists;
     int64_t id = 0;
     std::string query;
@@ -77,6 +77,7 @@ struct Row {
     Opt<std::string> album;
     Opt<int32_t> count, count2;
     bool writable = false;
+    bool book = false;
 };
 
 struct Page {

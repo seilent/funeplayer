@@ -119,6 +119,7 @@ fun Parcel.writeListing(l: Listing) {
         Listing.History -> writeInt(16)
         Listing.NewAlbums -> writeInt(17)
         Listing.Queue -> writeInt(18)
+        Listing.Books -> writeInt(19)
     }
 }
 
@@ -142,6 +143,7 @@ fun Parcel.readListing(): Listing = when (val tag = readInt()) {
     16 -> Listing.History
     17 -> Listing.NewAlbums
     18 -> Listing.Queue
+    19 -> Listing.Books
     else -> throw IllegalArgumentException("listing $tag")
 }
 
@@ -181,6 +183,7 @@ fun Parcel.writeRow(r: Row) {
     writeNullable(r.count) { writeInt(it) }
     writeNullable(r.count2) { writeInt(it) }
     writeFlag(r.writable)
+    writeFlag(r.book)
 }
 
 fun Parcel.readRow(): Row = Row(
@@ -196,6 +199,7 @@ fun Parcel.readRow(): Row = Row(
     count = readNullable { readInt() },
     count2 = readNullable { readInt() },
     writable = readFlag(),
+    book = readFlag(),
 )
 
 fun Parcel.writePage(p: Page) {
