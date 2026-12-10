@@ -1243,8 +1243,8 @@ internal fun LauncherPages(
     LaunchedEffect(look.navBar, still) { if (still && look.navBar != rowLaid) onLaid(look.navBar) }
     LaunchedEffect(look.black, still, musicHost.saverShown) { if (still && !musicHost.saverShown) Ink.scheme = if (look.black) Scheme.Black else Scheme.Dark }
     val ime = WindowInsets.ime
-    LaunchedEffect(rowLaid, musicHost.saverShown, ime) {
-        snapshotFlow { ime.getBottom(density) > 0 }.collect { onBars(Bars(rowLaid, musicHost.saverShown, it)) }
+    LaunchedEffect(rowLaid, musicHost.sceneShown, ime) {
+        snapshotFlow { ime.getBottom(density) > 0 }.collect { onBars(Bars(rowLaid, musicHost.sceneShown, it)) }
     }
     val edges = raw != Nav.Gesture && look.gestures
     WarmHome(homes, stack, musicHost.homeKind, musicHost::leaveEntry) {
