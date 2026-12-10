@@ -10,6 +10,7 @@ import android.database.ContentObserver
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -25,10 +26,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.captionBarIgnoringVisibility
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,17 +55,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.Lifecycle
@@ -87,7 +90,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import net.seilent.funekit.Dpi
-import net.seilent.funekit.FuneTheme
 import net.seilent.funekit.Nav
 import net.seilent.funekit.Platform
 import net.seilent.funekit.Roles
@@ -116,7 +118,6 @@ import net.seilent.funekit.kit.motion.MoveKind
 import net.seilent.funekit.kit.motion.OverKind
 import net.seilent.funekit.kit.motion.Overlay
 import net.seilent.funekit.kit.motion.PageMove
-import net.seilent.funekit.kit.navBand
 import net.seilent.funekit.kit.overlay.VolumeHud
 import net.seilent.funekit.kit.pen64
 import net.seilent.funekit.kit.pxSize
@@ -183,7 +184,9 @@ import net.seilent.funekit.screens.eq.EqPage
 import net.seilent.funekit.screens.eq.EqRowsPane
 import net.seilent.funekit.screens.eq.EqScreen
 import net.seilent.funekit.screens.host.HomeLayer
+import net.seilent.funekit.screens.host.HostBox
 import net.seilent.funekit.screens.host.IdleClock
+import net.seilent.funekit.screens.host.LocalBleed
 import net.seilent.funekit.screens.host.MenuHost
 import net.seilent.funekit.screens.host.MusicApp
 import net.seilent.funekit.screens.host.MusicEnv
@@ -193,6 +196,7 @@ import net.seilent.funekit.screens.host.PhoneSession
 import net.seilent.funekit.screens.host.QpSource
 import net.seilent.funekit.screens.host.Shown
 import net.seilent.funekit.screens.host.VolumeLevel
+import net.seilent.funekit.screens.host.canvas
 import net.seilent.funekit.screens.host.npHasTrack
 import net.seilent.funekit.screens.host.playOf
 import net.seilent.funekit.screens.host.rememberHomeState
@@ -223,7 +227,6 @@ import net.seilent.funekit.screens.host.isNp
 import net.seilent.funekit.screens.host.musicPopKind
 import net.seilent.funekit.screens.host.npOpenForm
 import net.seilent.funekit.screens.host.pageModels
-import net.seilent.funekit.screens.posture.rememberPosture
 import net.seilent.funekit.screens.settings.ArtBrowseId
 import net.seilent.funekit.screens.settings.ArtBrowseScreen
 import net.seilent.funekit.screens.settings.ArtPickId
@@ -457,12 +460,6 @@ fun rememberStatus(play: Play, look: Look, plate: Boolean, volume: VolumeLevel, 
     return remember(clock, battery, look.percent, play, vol) { StatusState(clock, battery, look.percent, play, false, -1, vol) }
 }
 
-@Composable
-internal fun rememberNpSplit(activity: ComponentActivity, w: Window, nav: Nav, npScale: Scale, left: Int): NpSplit? {
-    val fold by rememberPosture(activity)
-    return remember(npScale, fold, left) { fold?.let { NpSplit.of(w, nav, it, left) } }
-}
-
 fun pageScaleKey(w: Window, nav: Nav, widthDp: Int, heightDp: Int, dpi: Dpi): List<Any> = listOf(
     w.widthPx, w.heightPx, w.statusBars.top, w.navigationBars.left, w.navigationBars.right, w.navigationBars.bottom,
     w.cutout.left, w.cutout.right, w.cutout.top, w.systemGestures.left, w.systemGestures.right, nav,
@@ -485,14 +482,31 @@ fun laidNav(raw: Nav, hidden: Boolean): Nav = if (hidden && raw == Nav.Buttons) 
 
 class LaidScales(val home: Scale, val page: Scale, val np: Scale, val raw: Nav, val laid: Nav)
 
+class LaidBars(val raw: Nav, val row: Boolean, val hidden: Boolean, val nav: Nav, val bottomBar: Boolean)
+
+fun laidBars(insets: WindowInsetsCompat, rowLaid: Boolean, inMultiWindow: Boolean): LaidBars {
+    val w = Platform.window(0, 0, Build.VERSION.SDK_INT, insets)
+    val raw = navMode(w)
+    val row = rowOn(rowLaid, raw)
+    val hidden = navHidden(row, inMultiWindow)
+    return LaidBars(raw, row, hidden, laidNav(raw, hidden), w.navigationBars.bottom > 0)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun laidInsets(hidden: Boolean): WindowInsets {
+    val kept = WindowInsets.displayCutout.union(WindowInsets.captionBarIgnoringVisibility)
+    return if (hidden) kept else kept.union(WindowInsets.navigationBarsIgnoringVisibility)
+}
+
 internal class LauncherSeam(
-    val read: (ComponentActivity, View, Dpi) -> Window?,
+    val read: (View) -> WindowInsetsCompat?,
     val built: (LaidScales) -> Unit = {},
     val stack: (PageStack<Screen>) -> Unit = {},
     val menu: (Menu) -> Unit = {},
 ) {
     companion object {
-        val Root = LauncherSeam({ a, v, d -> ViewCompat.getRootWindowInsets(v)?.let { Platform.window(a, it, d) } })
+        val Root = LauncherSeam({ ViewCompat.getRootWindowInsets(it) })
     }
 }
 
@@ -527,41 +541,32 @@ internal fun Launcher(
 ) {
     val activity = LocalActivity.current as ComponentActivity
     val view = LocalView.current
-    val config = LocalConfiguration.current
     val density = LocalDensity.current
     var rowLaid by remember { mutableStateOf(Look.of(Prefs.of(activity).values.value).navBar) }
     watchInsets(density)
-    val dpi = remember(config) { Platform.dpi(activity) }
-    val w = seam.read(activity, view, dpi)
-    if (w == null) {
+    val insets = seam.read(view)
+    if (insets == null) {
         Box(Modifier.fillMaxSize().hostGround())
         return
     }
-    val raw = navMode(w)
-    val row = rowOn(rowLaid, raw)
-    val nav = laidNav(raw, navHidden(row, inMultiWindow))
-    val key = pageScaleKey(w, nav, config.screenWidthDp, config.screenHeightDp, dpi)
-    val home = remember(key) { scale(w, nav, Surface.Home, wide = true) }
-    val page = remember(key) { scale(w, nav, Surface.Page, wide = true) }
-    val npScale = remember(key) { scale(w, nav, Surface.NowPlaying, wide = true) }
-    val npSplit = rememberNpSplit(activity, w, nav, npScale, page.left)
-    val homeScales = remember(key) {
-        listOf(dpi.logicalW to dpi.logicalH, dpi.logicalH to dpi.logicalW).map { (x, y) ->
-            scale(Window(x, y, w.sdk, w.statusBars, w.navigationBars, w.systemGestures, w.cutout, w.ime, w.dpi), nav, Surface.Home, wide = true)
+    val bars = laidBars(insets, rowLaid, inMultiWindow)
+    HostBox(insets = laidInsets(bars.hidden), scene = if (cover) laidInsets(bars.hidden) else laidInsets(true)) { fits, _, split ->
+        val home = fits.home.scale
+        val page = fits.page.scale
+        val npScale = fits.np.scale
+        val homeScales = remember(fits) {
+            val w = fits.window
+            listOf(home, scale(canvas(w.heightPx, w.widthPx, w.dpi), Nav.None, Surface.Home, wide = true))
         }
-    }
-    SideEffect { seam.built(LaidScales(home, page, npScale, raw, nav)) }
-    FuneTheme(page) {
-        Box(Modifier.fillMaxSize().hostGround()) {
-            Box(Modifier.offset { IntOffset(page.left, 0) }.pxSize(page.widthPx, page.heightPx)) {
-                LauncherPages(
-                    apps, quickplay, home, page, homes, safe, onRetry, music = music, photos = photos, deletes = deletes, scans = scans,
-                    lyricFetch = lyricFetch, npScale = npScale,
-                    npSplit = npSplit, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, updateAsk = updateAsk, started = started, gate = gate,
-                    volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = raw, rowLaid = row, onLaid = { rowLaid = it }, onToast = onToast, onBars = onBars,
-                    bottomBar = w.navigationBars.bottom > 0, onMenu = seam.menu, onStack = seam.stack, homeScales = homeScales,
-                )
-            }
+        SideEffect { seam.built(LaidScales(home, page, npScale, bars.raw, bars.nav)) }
+        Box(Modifier.pxSize(page.widthPx, page.heightPx)) {
+            LauncherPages(
+                apps, quickplay, home, page, homes, safe, onRetry, music = music, photos = photos, deletes = deletes, scans = scans,
+                lyricFetch = lyricFetch, npScale = npScale, box = fits.boxPage.scale,
+                npSplit = split, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, updateAsk = updateAsk, started = started, gate = gate,
+                volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = bars.raw, laid = bars.nav, rowLaid = bars.row, onLaid = { rowLaid = it }, onToast = onToast, onBars = onBars,
+                bottomBar = bars.bottomBar, onMenu = seam.menu, onStack = seam.stack, homeScales = homeScales,
+            )
         }
     }
 }
@@ -666,6 +671,7 @@ internal fun LauncherPages(
     scans: (suspend () -> Scans)? = null,
     lyricFetch: (suspend () -> LyricFetch)? = null,
     npScale: Scale = page,
+    box: Scale,
     npSplit: NpSplit? = null,
     cover: Boolean = false,
     npAsk: Long = 0L,
@@ -689,7 +695,8 @@ internal fun LauncherPages(
     idle: IdleClock? = null,
     saverKeys: SaverKeys? = null,
     playKeys: PlayKeys? = null,
-    raw: Nav = page.nav,
+    raw: Nav,
+    laid: Nav,
     rowLaid: Boolean = true,
     onLaid: (Boolean) -> Unit = {},
     onBars: (Bars) -> Unit = {},
@@ -751,9 +758,9 @@ internal fun LauncherPages(
     }
     val covers = rememberCovers()
 
-    val bands = remember(page.heightPx, accentOff) { groundBands(page.heightPx, accentOff) }
+    val bands = remember(page.heightPx, page.headerDrop, accentOff) { groundBands(page.heightPx, accentOff, page.headerDrop) }
     val jumpOverlay = remember { Overlay(OverKind.Jump) }
-    val grid = remember(page) { page.kept() }
+    val grid = remember(box) { box.kept() }
     val a = remember(page.touchPpu) { Arbiter(page) }
     val now: () -> Long = { SystemClock.uptimeMillis() }
     val usbOffered = remember(context) { context.resources.getBoolean(R.bool.usb_ask_offered) }
@@ -903,7 +910,7 @@ internal fun LauncherPages(
             }
         }
     }
-    val armBand = raw == Nav.Buttons && page.nav == Nav.None
+    val armBand = raw == Nav.Buttons && laid == Nav.None
     val adapter = object : MusicApp<Screen> {
         override fun music(s: Screen): MusicEntry? = (s as? Screen.Music)?.music
 
@@ -995,7 +1002,7 @@ internal fun LauncherPages(
         }
     }
     val musicHost = rememberMusicHost(
-        adapter, holder.music, models, MusicEnv(page, npScale, m, fonts, density, covers, bands, accent, accentOff, a, now, poke, grid),
+        adapter, holder.music, models, MusicEnv(page, npScale, m, fonts, density, covers, bands, accent, accentOff, a, now, poke, grid, box),
         musicSource, npSplit, volume, toast, jumpOverlay, menuHost, movePaint, idle,
     )
     val feed = musicHost.feed
@@ -1229,7 +1236,7 @@ internal fun LauncherPages(
     LaunchedEffect(rowLaid, musicHost.saverShown, ime) {
         snapshotFlow { ime.getBottom(density) > 0 }.collect { onBars(Bars(rowLaid, musicHost.saverShown, it)) }
     }
-    val edges = page.edgeBack && look.gestures
+    val edges = raw != Nav.Gesture && look.gestures
     WarmHome(homes, stack, musicHost.homeKind, musicHost::leaveEntry) {
         musicHost.home()
         fromItem = false
@@ -1319,7 +1326,7 @@ internal fun LauncherPages(
         val ov = stack.overlay
         val from = stack.turn?.from
         when {
-            ov != null && (ov.kind == OverKind.Sheet || ov.kind == OverKind.Dlg) -> menuHost.menu.backTarget(o.x, o.y, ov, at, if (page.navOn) navBand(page).y0 else page.heightPx)
+            ov != null && (ov.kind == OverKind.Sheet || ov.kind == OverKind.Dlg) -> menuHost.menu.backTarget(o.x, o.y, ov, at, page.heightPx)
             ov != null || stack.phase != Phase.Exit -> false
             from == Screen.Drawer -> inBox(ds?.drawer?.chrome?.headerBox())
             else -> musicHost.heldTarget(from, o) ?: false
@@ -1327,9 +1334,10 @@ internal fun LauncherPages(
     }
     val heldBand by rememberUpdatedState { x: Float, width: Int -> if (edges) a.edgeAt(x, width) else Gesture.Edge.None }
     val heldSlop by rememberUpdatedState(a.slop)
+    val origin = LocalBleed.current
     SideEffect {
-        inputGate.carry = { x, y -> windowCarry(page.left, movePaint.carry(x - page.left, y, stack.clock)) }
-        inputGate.holds = { ev -> stack.hold(ev.eventTime, heldTarget(Offset(ev.x - page.left, ev.y), ev.eventTime), heldBand(ev.x - page.left, page.widthPx)) }
+        inputGate.carry = { x, y -> windowCarry(origin.left, origin.top, movePaint.carry(x - origin.left, y - origin.top, stack.clock)) }
+        inputGate.holds = { ev -> stack.hold(ev.eventTime, heldTarget(Offset(ev.x - origin.left, ev.y - origin.top), ev.eventTime), heldBand(ev.x - origin.left, page.widthPx)) }
     }
     DisposableEffect(inputGate) {
         onDispose {

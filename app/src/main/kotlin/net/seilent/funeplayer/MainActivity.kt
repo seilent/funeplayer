@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
         coreExtra(this, intent)
         safe = start.safe
         homeTask = home(intent)
-        Platform.edgeToEdge(this)
+        Platform.hostWindow(this)
         bars.created(this)
         Platform.systemBars(this, bars.shown)
         multi = isInMultiWindowMode
