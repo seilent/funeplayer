@@ -6,3 +6,5 @@ Clone with `git clone --recurse-submodules`: the UI kit is the `kit/` submodule 
 
 GPL-3.0-or-later (`LICENSE`). Third party parts and their licenses:
 [THIRD_PARTY_NOTICES.txt](app/src/main/assets/THIRD_PARTY_NOTICES.txt), also inside the APK.
+
+Support me on [Ko-fi](https://ko-fi.com/seilent).
