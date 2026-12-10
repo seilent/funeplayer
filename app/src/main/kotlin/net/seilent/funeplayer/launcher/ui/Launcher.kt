@@ -541,14 +541,13 @@ internal fun Launcher(
     val row = rowOn(rowLaid, raw)
     val nav = laidNav(raw, navHidden(row, inMultiWindow))
     val key = pageScaleKey(w, nav, config.screenWidthDp, config.screenHeightDp, dpi)
-    val wide = !cover
-    val home = remember(key) { scale(w, nav, Surface.Home, wide) }
-    val page = remember(key) { scale(w, nav, Surface.Page, wide) }
-    val npScale = remember(key) { scale(w, nav, Surface.NowPlaying, wide) }
+    val home = remember(key) { scale(w, nav, Surface.Home, wide = true) }
+    val page = remember(key) { scale(w, nav, Surface.Page, wide = true) }
+    val npScale = remember(key) { scale(w, nav, Surface.NowPlaying, wide = true) }
     val npSplit = rememberNpSplit(activity, w, nav, npScale, page.left)
     val homeScales = remember(key) {
         listOf(dpi.logicalW to dpi.logicalH, dpi.logicalH to dpi.logicalW).map { (x, y) ->
-            scale(Window(x, y, w.sdk, w.statusBars, w.navigationBars, w.systemGestures, w.cutout, w.ime, w.dpi), nav, Surface.Home, wide)
+            scale(Window(x, y, w.sdk, w.statusBars, w.navigationBars, w.systemGestures, w.cutout, w.ime, w.dpi), nav, Surface.Home, wide = true)
         }
     }
     SideEffect { seam.built(LaidScales(home, page, npScale, raw, nav)) }
