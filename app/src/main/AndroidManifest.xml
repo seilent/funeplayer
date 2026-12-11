@@ -18,7 +18,7 @@
         android:name=".FuneApp"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="funeplayer"
+        android:label="funePLAY"
         android:roundIcon="@mipmap/ic_launcher"
         tools:targetApi="33">
         <activity

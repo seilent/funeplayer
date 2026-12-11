@@ -1,6 +1,6 @@
-funeplayer third party notices
+funePLAY third party notices
 
-funeplayer, funekit (kit/) and the funeOS engine code (engine/funeos/) are GPL-3.0-or-later, in LICENSE. The APK also
+funePLAY, funekit (kit/) and the funeOS engine code (engine/funeos/) are GPL-3.0-or-later, in LICENSE. The APK also
 carries the parts below. Their source is the funeplayer repository at the release tag, with the kit/ submodule.
 
 libusb 1.0.30                                   LGPL-2.1-or-later
@@ -1226,7 +1226,7 @@ This software is based in part on the work of the Independent JPEG Group.
 
 The folder holds the files engine/third_party/SHA256SUMS lists for it. README.ijg, LICENSE.md and
 simd/nasm/jsimdext.inc are unaltered. simd/nasm/jsimdext.inc holds the zlib notice and is not built.
-tools/third-party.sh keeps the 44 C files of the JPEG library that funeplayer builds and the files they include. It
+tools/third-party.sh keeps the 44 C files of the JPEG library that funePLAY builds and the files they include. It
 leaves out every other file of the libjpeg-turbo 2.1.5.1 release: the TurboJPEG API, the Java wrapper, the programs,
 the transcoding and ICC code, the stdio source and destination managers, the arithmetic encoder, the other SIMD files
 in simd/, the build files, the tests, the test images, the fuzzers and the docs. It adds jconfig.h, jconfigint.h and

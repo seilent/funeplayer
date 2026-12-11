@@ -920,7 +920,7 @@ private fun cardWord(c: CardSpace, fits: (String, String) -> Boolean): String {
 fun aboutSheet(info: SettingsInfo, fits: (String, String) -> Boolean = { _, _ -> true }): ActSheet {
     val out = info.output
     val card = info.card?.takeIf { it.totalMib > 0 }?.let { cardWord(it, fits) }
-    val lines = listOfNotNull("funeplayer ${info.version}", "seilent", card?.let { CARD }, out?.let { "output" })
+    val lines = listOfNotNull("funePLAY ${info.version}", "seilent", card?.let { CARD }, out?.let { "output" })
     val values = listOfNotNull("", "", card, out?.let(::outputWord))
     val mixed = listOfNotNull(true, true, card?.let { false }, out?.let { false })
     val update = info.update?.let(::updateItem)

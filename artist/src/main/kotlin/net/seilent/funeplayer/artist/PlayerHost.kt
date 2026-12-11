@@ -37,5 +37,5 @@ object PlayerHost {
         version,
     )
 
-    private const val NAME = "funeplayer"
+    private const val NAME = "funePLAY"
 }

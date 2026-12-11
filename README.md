@@ -1,4 +1,4 @@
-# funeplayer
+# funePLAY
 
 Launcher and music player for Android DAPs, built on the [funeOS](https://github.com/seilent/funeos) audio engine.
 

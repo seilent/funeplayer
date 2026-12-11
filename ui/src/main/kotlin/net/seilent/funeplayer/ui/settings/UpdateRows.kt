@@ -8,7 +8,7 @@ private const val UP_TO_DATE = "up to date"
 private const val CANCEL_DOWNLOAD = "cancel download"
 private const val UPDATE_ASK = "update app?"
 private const val CANCEL = "cancel"
-private const val NAME = "funeplayer"
+private const val NAME = "funePLAY"
 private const val VERSION = "version"
 
 fun updateItem(v: UpdateView): Pair<String, String> = UPDATE_APP to when {
