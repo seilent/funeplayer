@@ -1230,11 +1230,11 @@ tools/third-party.sh keeps the 44 C files of the JPEG library that funeplayer bu
 leaves out every other file of the libjpeg-turbo 2.1.5.1 release: the TurboJPEG API, the Java wrapper, the programs,
 the transcoding and ICC code, the stdio source and destination managers, the arithmetic encoder, the other SIMD files
 in simd/, the build files, the tests, the test images, the fuzzers and the docs. It adds jconfig.h, jconfigint.h and
-jversion.h, made from their .in templates. engine/funeos/player/lib/jmemarena.c takes the place of jmemnobs.c. The
-kept files are unchanged.
+jversion.h, made from their .in templates, and SOURCES, the build's list of the 44 C files and simd/nasm/jsimdext.inc.
+engine/funeos/player/lib/jmemarena.c takes the place of jmemnobs.c. The kept files are unchanged.
 
-jsimd_none.c, jsimd.h, jsimddct.h and simd/nasm/jsimdext.inc are under the zlib License, below. The other files are
-under the IJG License, below.
+jsimd_none.c, jsimd.h, jsimddct.h and simd/nasm/jsimdext.inc are under the zlib License, below. The other files,
+except SOURCES, are under the IJG License, below.
 
 Copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
 Copyright (C) 2009-2023, D. R. Commander.

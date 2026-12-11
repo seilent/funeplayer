@@ -154,6 +154,16 @@ engine() {
         b=$(sed -n 's/^own jpeg_pin="\(.*\)"$/\1/p' engine/third_party/PINS)
         [ "$a" = "$b" ] || { echo "funeos-sync: player/build.sh at $full pins $a, engine/third_party/PINS own jpeg_pin ${b:-missing}"; fail=1; }
     fi
+    if [ -n "$from" ] && git -C "$funeos" show "$from:player/build.sh" > "$tmp/from-build.sh" 2>/dev/null; then
+        if ! cmp -s "$tmp/from-build.sh" "$tmp/build.sh"; then
+            diff -u --label "$from:player/build.sh" --label "$full:player/build.sh" "$tmp/from-build.sh" "$tmp/build.sh" || true
+            echo "funeos-sync: player/build.sh differs between $from and $full: read the jpeg_c file list and jpeg_config() header seds in that diff against tools/third-party.sh's copies, copy any change, rerun tools/third-party.sh, then --accept"
+            stop=1
+        fi
+    else
+        echo "funeos-sync: no player/build.sh at engine/FUNEOS_FROM ${from:-(none)} to diff against"
+        stop=1
+    fi
 
     if [ "$fail" -ne 0 ]; then
         echo "funeos-sync: stopped, pins unchanged" >&2
@@ -168,7 +178,7 @@ engine() {
     rm -rf "${old:?}"
     mkdir -p "$old"
     (cd "$tmp/player" && cp --parents "${set[@]}" "$root/$old/")
-    (cd engine/funeos && find player -type f | LC_ALL=C sort | xargs sha256sum) | sha256sum | cut -d' ' -f1 > engine/SET.sha256
+    (cd engine/funeos && find player -type f | LC_ALL=C sort | xargs -d '\n' sha256sum) | sha256sum | cut -d' ' -f1 > engine/SET.sha256
     echo "$full" > engine/FUNEOS_FROM
     echo "funeos-sync: pinned $full, set $(cat engine/SET.sha256)"
 }

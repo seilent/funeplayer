@@ -54,7 +54,7 @@ get() {
 }
 
 fetch() {
-    local p name sha url
+    local p name sha url v
     p=$(pin "$1")
     read -r name sha <<< "$p"
     case $name in
@@ -67,6 +67,9 @@ fetch() {
         opusfile-*) url=$opusfile_url ;;
         *) echo "third-party: no url for $name" >&2; exit 1 ;;
     esac
+    v=${name#*-}
+    [ "$v" = "$name" ] || [[ $url == *[/-]"$v".tar.* || $url == *[/-]"$v"/* ]] ||
+        { echo "third-party: no url line for this version: $name" >&2; exit 1; }
     get "$url" "$sha"
     pinned=$name
 }
@@ -85,7 +88,7 @@ keep() {
         (cd "$src" && find . -name '*.h' -type f | sed 's|^\./||')
         printf '%s\n' "$@"
     } | sort -u > "$tmp/keep"
-    (cd "$src" && xargs -a "$tmp/keep" cp --parents -t "$root/$dst")
+    (cd "$src" && xargs -d '\n' -a "$tmp/keep" cp --parents -t "$root/$dst")
 }
 
 sources() {
@@ -230,7 +233,7 @@ while [ "$i" -lt "${#queue[@]}" ]; do
     while read -r n; do
         if [ "$k" = s ] && [ -f "$d/$n" ]; then
             queue+=("s $(realpath -m -s --relative-to=. "$d/$n")")
-        elif printf '%s\n' "${jpeg_gen[@]}" | grep -qxF "$n"; then
+        elif [[ " ${jpeg_gen[*]} " == *" $n "* ]]; then
             :
         elif [ "$k" = t ] && [ -f "$src/$d/$n" ]; then
             queue+=("t $(cd "$src" && realpath -m -s --relative-to=. "$d/$n")")
@@ -243,7 +246,7 @@ while [ "$i" -lt "${#queue[@]}" ]; do
     done < <(sed -nE 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"([^"]+)".*/\1/p' "$f")
 done
 sort -u "$tmp/keep" -o "$tmp/keep"
-(cd "$src" && xargs -a "$tmp/keep" cp --parents -t "$root/$dst")
+(cd "$src" && xargs -d '\n' -a "$tmp/keep" cp --parents -t "$root/$dst")
 sed -e "s/@JPEG_LIB_VERSION@/62/" -e "s/@VERSION@/$jpeg_version/" -e "s/@LIBJPEG_TURBO_VERSION_NUMBER@/2001005/" \
     -e "s/@BITS_IN_JSAMPLE@/8/" -e "s/#cmakedefine D_ARITH_CODING_SUPPORTED 1/#define D_ARITH_CODING_SUPPORTED 1/" \
     -e "/#cmakedefine/d" "$src/jconfig.h.in" > "$dst/jconfig.h"
@@ -254,7 +257,7 @@ sed -e "s/@BUILD@/funeos/" -e "s/@INLINE@/__inline__ __attribute__((always_inlin
 sed -e "s/@COPYRIGHT_YEAR@/2023/" "$src/jversion.h.in" > "$dst/jversion.h"
 sources "${jpeg_c[@]/%/.c}" simd/nasm/jsimdext.inc
 
-(cd "$out" && find . -type f | sed 's|^\./||' | sort | xargs sha256sum) > "$tmp/SHA256SUMS"
+(cd "$out" && find . -type f | sed 's|^\./||' | sort | xargs -d '\n' sha256sum) > "$tmp/SHA256SUMS"
 mv "$tmp/SHA256SUMS" "$out/SHA256SUMS"
 tools/pins.sh "$fo" tools/third-party.sh > "$out/PINS"
 rm -rf "${tree:?}"
