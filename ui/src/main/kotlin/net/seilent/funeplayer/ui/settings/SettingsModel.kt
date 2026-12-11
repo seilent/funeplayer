@@ -300,6 +300,7 @@ enum class SettingKey {
     NoSynced,
     HiddenApps,
     HomeEntries,
+    NowPlayingWhenIdle,
 }
 
 val SOURCE_KEYS = listOf(SettingKey.LyricsSource1, SettingKey.LyricsSource2)
@@ -612,6 +613,7 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
         choice(SettingKey.SaverLyricsScene, "lyrics scene", FETCH_WORDS, if (look.saverLyrics) 1 else 0, sub = "lyrics as the saver text"),
         choice(SettingKey.SaverBlur, "saver blur", FETCH_WORDS, if (look.saverBlur) 1 else 0, sub = "blurs the photo behind the saver"),
         SettingRow(SettingKey.ScreenSaver.name, "android screen saver", "", SettingKind.Action, "shows the saver while charging and playing").takeIf { info.dreamRow },
+        choice(SettingKey.NowPlayingWhenIdle, "now playing when idle", FETCH_WORDS, if (look.npWhenIdle) 1 else 0, sub = "opens it ${Tok.settings_npReturn.toInt()} s after the last touch or key"),
         choice(SettingKey.Quickplay, "quickplay", FETCH_WORDS, if (look.quickplay) 1 else 0, sub = "the tile panel left of home"),
         choice(SettingKey.ArtistPhoto, "artist photo", FETCH_WORDS, if (info.photo) 1 else 0, sub = "drawn behind now playing"),
         *photoRows(info).toTypedArray(),
@@ -697,7 +699,7 @@ fun pickOf(key: SettingKey, word: String): Int? = when (key) {
     SettingKey.PowerOnVolume -> powerOnSteps.reversed().map(::powerWord).indexOf(word)
     SettingKey.MadeUp -> MADE_UP.indexOf(word)
     SettingKey.DsdOutput -> DOP_WORDS.indexOf(word)
-    SettingKey.LyricsOnline, SettingKey.ArtistPhoto, SettingKey.BatteryPercent, SettingKey.StatusVolume, SettingKey.Quickplay, SettingKey.ScreenLock, SettingKey.SaverLyricsScene, SettingKey.SaverBlur, SettingKey.OnWhilePlaying, SettingKey.NavBar, SettingKey.Gestures -> FETCH_WORDS.indexOf(word)
+    SettingKey.LyricsOnline, SettingKey.ArtistPhoto, SettingKey.BatteryPercent, SettingKey.StatusVolume, SettingKey.Quickplay, SettingKey.ScreenLock, SettingKey.SaverLyricsScene, SettingKey.SaverBlur, SettingKey.NowPlayingWhenIdle, SettingKey.OnWhilePlaying, SettingKey.NavBar, SettingKey.Gestures -> FETCH_WORDS.indexOf(word)
     SettingKey.Saver -> SAVER_WORDS.indexOf(word)
     SettingKey.OnWhileCharging -> chargeWords(true).indexOf(word)
     SettingKey.Accent -> ACCENT_WORDS.indexOf(word)
@@ -720,6 +722,7 @@ fun lookPick(key: SettingKey, i: Int): Map<String, String>? = when (key) {
     SettingKey.Saver -> SAVER_WORDS.getOrNull(i)?.let { mapOf(Look.SAVER_MODE to it) }
     SettingKey.SaverLyricsScene -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.SAVER_LYRICS_SCENE to it) }
     SettingKey.SaverBlur -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.SAVER_BLUR to it) }
+    SettingKey.NowPlayingWhenIdle -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.NOW_PLAYING_WHEN_IDLE to it) }
     SettingKey.OnWhileCharging -> chargeWords(true).getOrNull(i)?.let { mapOf(Look.ON_WHILE_CHARGING to it) }
     SettingKey.OnWhilePlaying -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.ON_WHILE_PLAYING to it) }
     SettingKey.NavBar -> FETCH_WORDS.getOrNull(i)?.let { mapOf(Look.NAV_BAR to it) }

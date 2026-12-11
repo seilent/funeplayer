@@ -960,6 +960,8 @@ internal fun LauncherPages(
 
         override val noSynced: NoSynced get() = look.noSynced
 
+        override val idleReturn: Boolean get() = look.npWhenIdle
+
         override val mvOffered: Boolean get() = offered.mv
 
         override fun cancel(top: Screen?) {

@@ -35,6 +35,7 @@ data class Look(
     val black: Boolean = true,
     val lyricsStyle: LyricsStyle = LyricsStyle.Text,
     val noSynced: NoSynced = NoSynced.Saver,
+    val npWhenIdle: Boolean = true,
 ) {
     fun offered(o: Offered): Look = if (o.saver) this else copy(saver = SaverMode.Off, saverLyrics = false, saverBlur = false)
 
@@ -56,6 +57,7 @@ data class Look(
         const val BACKGROUND = "background"
         const val LYRICS_STYLE = "lyricsStyle"
         const val NO_SYNCED = "noSyncedLyrics"
+        const val NOW_PLAYING_WHEN_IDLE = "nowPlayingWhenIdle"
         val BACKGROUNDS = listOf(GRAY, BLACK)
 
         fun word(m: SaverMode): String = m.name.lowercase()
@@ -90,6 +92,7 @@ data class Look(
                 },
                 lyricsStyle = LyricsStyle.entries.firstOrNull { word(it) == values[LYRICS_STYLE] } ?: d.lyricsStyle,
                 noSynced = NoSynced.entries.firstOrNull { word(it) == values[NO_SYNCED] } ?: d.noSynced,
+                npWhenIdle = onOff(values[NOW_PLAYING_WHEN_IDLE]) ?: d.npWhenIdle,
             )
         }
 
