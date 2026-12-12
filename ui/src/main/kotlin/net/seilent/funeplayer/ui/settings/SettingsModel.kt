@@ -145,6 +145,7 @@ private val NO_SYNCED = listOf(NoSynced.Saver to "saver", NoSynced.Text to "text
 val accentHues: List<Int> = (0 until Tok.accent_hueCount.toInt()).map { it * Tok.accent_hueStep.toInt() }
 private val ACCENT_WORDS = listOf(OFF) + accentHues.map { it.toString() }
 private val THROUGH_WORDS = listOf(OFF, "folders", "albums", PLAYLIST, "library")
+private val ARTISTS_WORDS = listOf("album artist", "track artist")
 private val RESUME_WORDS = listOf(OFF, "track", "position")
 
 const val MIC_OFF_NOTE = "microphone off"
@@ -240,6 +241,7 @@ data class SettingsInfo(
     val homeEntries: List<SettingsHome> = emptyList(),
     val offered: Offered = Offered(),
     val update: UpdateView? = null,
+    val artists: Boolean? = null,
 )
 
 enum class SettingKey {
@@ -301,6 +303,7 @@ enum class SettingKey {
     HiddenApps,
     HomeEntries,
     NowPlayingWhenIdle,
+    Artists,
 }
 
 val SOURCE_KEYS = listOf(SettingKey.LyricsSource1, SettingKey.LyricsSource2)
@@ -486,7 +489,7 @@ fun rescanValue(info: SettingsInfo): String = when {
     else -> songsLabel(info.songs)
 }
 
-private val INSTANT_KEYS = setOf(SettingKey.Priority, SettingKey.MaxVolume, SettingKey.DsdOutput, SettingKey.Crossfeed, SettingKey.Tube, SettingKey.Width, SettingKey.ReplayGain, SettingKey.PlayThrough, SettingKey.Background)
+private val INSTANT_KEYS = setOf(SettingKey.Priority, SettingKey.MaxVolume, SettingKey.DsdOutput, SettingKey.Crossfeed, SettingKey.Tube, SettingKey.Width, SettingKey.ReplayGain, SettingKey.PlayThrough, SettingKey.Background, SettingKey.Artists)
 
 private fun choice(key: SettingKey, title: String, words: List<String>, at: Int, value: String = words.getOrElse(at) { "" }, sub: String? = null): SettingRow =
     SettingRow(key.name, title, value, SettingKind.Choice, sub, words, words, at = at, focus = max(0, at), instant = key in INSTANT_KEYS)
@@ -596,6 +599,7 @@ fun settingRows(info: SettingsInfo): List<SettingPivot> {
     val library = listOfNotNull(
         SettingRow(SettingKey.Folders.name, "library folders", ""),
         SettingRow(SettingKey.Rescan.name, "rescan library", rescanValue(info), SettingKind.Action, shows = listOfNotNull(SCANNING, unread(info).takeIf { info.notRead > 0 })),
+        info.artists?.let { choice(SettingKey.Artists, "artists", ARTISTS_WORDS, if (it) 0 else 1, sub = "who the artists list shows") },
         modes?.let { choice(SettingKey.PlayThrough, "play through", THROUGH_WORDS, it.through.ordinal, sub = "what plays when the queue ends") },
         modes?.let { choice(SettingKey.Resume, "resume", RESUME_WORDS, it.resume.ordinal, sub = "restores the queue at power on") },
     )
@@ -706,6 +710,7 @@ fun pickOf(key: SettingKey, word: String): Int? = when (key) {
     SettingKey.Clock -> CLOCK_WORDS.indexOf(word)
     SettingKey.Background -> Look.BACKGROUNDS.indexOf(word)
     SettingKey.PlayThrough -> THROUGH_WORDS.indexOf(word)
+    SettingKey.Artists -> ARTISTS_WORDS.indexOf(word)
     SettingKey.Resume -> RESUME_WORDS.indexOf(word)
     SettingKey.LyricsStyle -> STYLES.indexOfFirst { it.second == word }
     SettingKey.NoSynced -> NO_SYNCED.indexOfFirst { it.second == word }

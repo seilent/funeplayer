@@ -44,6 +44,7 @@ import net.seilent.funeplayer.BuildConfig
 import net.seilent.funeplayer.DreamSettings
 import net.seilent.funeplayer.HomeRole
 import net.seilent.funeplayer.R
+import net.seilent.funeplayer.client.Artists
 import net.seilent.funeplayer.client.LyricFetch
 import net.seilent.funeplayer.client.Photos
 import net.seilent.funeplayer.client.Scans
@@ -197,6 +198,7 @@ private val noSources = MutableStateFlow(emptyList<Pair<String, Boolean>>())
 private val noEq = MutableStateFlow(EqView())
 private val noSleep = MutableStateFlow<Long?>(null)
 private val noModes = MutableStateFlow(PlayPrefs())
+private val noArtists = MutableStateFlow(true)
 private val noArt = MutableStateFlow(ArtView())
 private val noUpdate = MutableStateFlow(UpdateView())
 
@@ -234,6 +236,7 @@ fun rememberSettingsInfo(
     homeEntries: List<SettingsHome> = emptyList(),
     offered: Offered = Offered(),
     update: AppUpdate? = null,
+    artists: Artists? = null,
 ): SettingsInfo {
     val context = LocalContext.current
     val facts = rememberSettingsFacts()
@@ -257,6 +260,7 @@ fun rememberSettingsInfo(
     val photoRev by (photos?.revision ?: noGeneration).collectAsStateWithLifecycle()
     val left = sleepLeft(source?.player)
     val play by (source?.modes?.prefs ?: noModes).collectAsStateWithLifecycle()
+    val byAlbum by (artists?.byAlbum ?: noArtists).collectAsStateWithLifecycle()
     val updateView by remember(update) { (update?.view ?: noUpdate).map { it.copy(got = 0) }.distinctUntilChanged() }.collectAsStateWithLifecycle(UpdateView())
     val usbAsk = remember(context) { context.resources.getBoolean(R.bool.usb_ask_offered) }
     val logNow by rememberUpdatedState(log)
@@ -327,6 +331,7 @@ fun rememberSettingsInfo(
         homeEntries = homeEntries,
         offered = offered,
         update = updateView.takeIf { update != null },
+        artists = byAlbum.takeIf { artists != null },
     )
 }
 
@@ -389,6 +394,7 @@ class SettingsActs(
     private val withheld: () -> Unit = {},
     private val overlay: () -> Overlay? = { null },
     private val update: () -> AppUpdate? = { null },
+    private val artists: () -> Artists? = { null },
 ) {
     private enum class Live { Sleep, Lists, About, Update }
 
@@ -700,7 +706,7 @@ class SettingsActs(
         heldRef = null
         if (p == null || track == null || heldTitle.isEmpty() || heldTitle.lowercase() in PLACEHOLDERS) return false
         feature("pick image") {
-            targets = artists(p, track)
+            targets = artistTargets(p, track)
             if (targets.isNotEmpty()) show(noPhotoSheet(heldTitle))
         }
         return true
@@ -722,7 +728,7 @@ class SettingsActs(
 
     fun link(t: ArtTarget, text: String, browse: Boolean) = resolving(t, browse) { p -> p.link(text, t.name) }
 
-    private suspend fun artists(p: Photos, track: Long): List<ArtTarget> {
+    private suspend fun artistTargets(p: Photos, track: Long): List<ArtTarget> {
         val a = p.pickFor(track)
         return a.names.mapIndexed { i, n -> ArtTarget(n, a.mbids.getOrNull(i)?.ifEmpty { null }) }
     }
@@ -733,7 +739,7 @@ class SettingsActs(
         val ref = heldRef
         if (ref != null) {
             feature("pick image") {
-                pickFor(artists(p, track).firstOrNull { Names.fold(it.name) == Names.fold(ref.name) } ?: ArtTarget(ref.name, null))
+                pickFor(artistTargets(p, track).firstOrNull { Names.fold(it.name) == Names.fold(ref.name) } ?: ArtTarget(ref.name, null))
             }
             return
         }
@@ -850,6 +856,7 @@ class SettingsActs(
             SettingKey.NowPlayingWhenIdle, SettingKey.OnWhileCharging, SettingKey.OnWhilePlaying, SettingKey.NavBar, SettingKey.Gestures, SettingKey.Background,
             SettingKey.LyricsStyle, SettingKey.NoSynced,
             -> lookPick(key, i)?.let(look)
+            SettingKey.Artists -> artists()?.let { a -> feature("artists") { a.setByAlbum(i == 0) } }
             SettingKey.PlayThrough -> {
                 val t = pickedThrough(i) ?: return
                 val m = modes() ?: return
@@ -1050,6 +1057,7 @@ fun rememberSettingsActs(
     onRemoveEntry: (String) -> Unit = {},
     overlay: () -> Overlay? = { null },
     update: AppUpdate? = null,
+    artists: Artists? = null,
 ): SettingsActs {
     val context = LocalContext.current
     val src by rememberUpdatedState(source)
@@ -1078,6 +1086,7 @@ fun rememberSettingsActs(
     val removeNow by rememberUpdatedState(onRemoveEntry)
     val overlayNow by rememberUpdatedState(overlay)
     val updateNow by rememberUpdatedState(update)
+    val artistsNow by rememberUpdatedState(artists)
     val role = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { HomeRole.result(context, it.resultCode) }
     val acts = remember { arrayOfNulls<SettingsActs>(1) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { acts[0]?.added(it) }
@@ -1141,6 +1150,7 @@ fun rememberSettingsActs(
             withheld = { AppOffers.onWithheld?.invoke(context) ?: logNow("withheld: no host") },
             overlay = { overlayNow() },
             update = { updateNow },
+            artists = { artistsNow },
         ).also { acts[0] = it }
     }
     val top = overlay()

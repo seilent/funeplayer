@@ -156,6 +156,7 @@ import net.seilent.funekit.api.Listing
 import net.seilent.funekit.api.engine.EqView
 import net.seilent.funekit.api.engine.Root
 import net.seilent.funekit.api.engine.Sound
+import net.seilent.funeplayer.client.Artists
 import net.seilent.funeplayer.client.Deletes
 import net.seilent.funeplayer.client.LyricFetch
 import net.seilent.funeplayer.client.Photos
@@ -522,6 +523,7 @@ internal class LauncherParts(
     val menu: Menu,
     val idle: IdleClock?,
     val view: View,
+    val artists: () -> Boolean?,
     val made: () -> String?,
 )
 
@@ -548,6 +550,7 @@ internal fun Launcher(
     deletes: (suspend () -> Deletes)? = null,
     scans: (suspend () -> Scans)? = null,
     lyricFetch: (suspend () -> LyricFetch)? = null,
+    artists: (suspend () -> Artists)? = null,
     cover: Boolean = false,
     npAsk: Long = 0L,
     onNpTop: (Boolean) -> Unit = {},
@@ -589,7 +592,7 @@ internal fun Launcher(
         Box(Modifier.pxSize(page.widthPx, page.heightPx)) {
             LauncherPages(
                 apps, quickplay, home, page, homes, safe, onRetry, music = music, photos = photos, deletes = deletes, scans = scans,
-                lyricFetch = lyricFetch, npScale = npScale, box = fits.boxPage.scale,
+                lyricFetch = lyricFetch, artists = artists, npScale = npScale, box = fits.boxPage.scale,
                 npSplit = split, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, updateAsk = updateAsk, started = started, gate = gate,
                 volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = bars.raw, laid = bars.nav, rowLaid = bars.row, onLaid = { rowLaid = it }, onToast = onToast, onBars = onBars,
                 bottomBar = bars.bottomBar, onMenu = seam.menu, onStack = seam.stack, onParts = seam.parts, homeScales = homeScales,
@@ -697,6 +700,7 @@ internal fun LauncherPages(
     deletes: (suspend () -> Deletes)? = null,
     scans: (suspend () -> Scans)? = null,
     lyricFetch: (suspend () -> LyricFetch)? = null,
+    artists: (suspend () -> Artists)? = null,
     npScale: Scale = page,
     box: Scale,
     npSplit: NpSplit? = null,
@@ -756,6 +760,7 @@ internal fun LauncherPages(
     val photoSource by produceState<Photos?>(null, photos, safe) { value = if (safe) null else photos?.invoke() }
     val deleteSource by produceState<Deletes?>(null, deletes, safe) { value = if (safe) null else deletes?.invoke() }
     val scanSource by produceState<Scans?>(null, scans, safe) { value = if (safe) null else scans?.invoke() }
+    val artistSource by produceState<Artists?>(null, artists, safe) { value = if (safe) null else artists?.invoke() }
     val fetchSource by produceState<LyricFetch?>(null, lyricFetch, safe) { value = if (safe) null else lyricFetch?.invoke() }
     val backdropIn = remember { MutableStateFlow(BackdropInputs(null, null, 0, 0, safe)) }
     val artistPhoto = remember(context, lifecycle) { artistBackdrop(lifecycle, scope, backdropIn, ::launcherLog) }
@@ -814,7 +819,7 @@ internal fun LauncherPages(
     val hiddenApps = remember(ds?.hidden) { ds?.hidden?.map { SettingsApp(it.key, it.name) }.orEmpty() }
     val homeEntries = remember(stored) { appHomes(stored).map { SettingsHome(it.first, it.second) } }
     val update = remember(owner) { (owner.application as? FuneApp)?.update }
-    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps, homeEntries, offered = offered, update = update)
+    val settingsInfo = rememberSettingsInfo(musicSource, usbAsks, made, noBrowser, ::launcherLog, photoSource, look, raw == Nav.Buttons, fetchSource, raw != Nav.Gesture, hiddenApps, homeEntries, offered = offered, update = update, artists = artistSource)
     val settingsPivots = rememberUpdatedState(remember(settingsInfo) { settingRows(settingsInfo) })
     val sheetActs = remember { arrayOfNulls<SettingsActs>(1) }
     val actSheet = remember { arrayOfNulls<Overlay>(1) }
@@ -1124,7 +1129,7 @@ internal fun LauncherPages(
         musicHost.applied()
     }
     DisposableEffect(a, stack, inputGate, musicHost, homeState, idle, view) {
-        val off = onParts(LauncherParts(a, stack, inputGate, musicHost, homeState, menuHost.menu, idle, view) { made })
+        val off = onParts(LauncherParts(a, stack, inputGate, musicHost, homeState, menuHost.menu, idle, view, { artistSource?.byAlbum?.value }) { made })
         onDispose { off() }
     }
     LaunchedEffect(musicSource, musicHost) {
@@ -1213,6 +1218,7 @@ internal fun LauncherPages(
         onRemoveEntry = { appActs?.removeEntry(it) },
         overlay = { stack.overlay },
         update = update,
+        artists = artistSource,
     )
     SideEffect {
         pickArt[0] = { p, n, w ->
