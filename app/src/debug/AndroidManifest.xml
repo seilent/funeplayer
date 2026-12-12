@@ -10,6 +10,7 @@
         <activity
             android:name=".probe.ProbeActivity"
             android:exported="true"
+            android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
             android:name=".ReadActivity"
