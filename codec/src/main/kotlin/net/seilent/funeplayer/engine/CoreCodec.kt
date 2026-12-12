@@ -853,6 +853,10 @@ object CoreCodec {
                 int(87)
                 long(c.album)
             }
+            is Call.SetArtists -> {
+                int(88)
+                flag(c.byAlbum)
+            }
         }
     }
 
@@ -986,6 +990,7 @@ object CoreCodec {
         85 -> Call.Skip(long())
         86 -> Call.Speed(int())
         87 -> Call.Spot(long())
+        88 -> Call.SetArtists(flag())
         else -> throw IllegalArgumentException("call $tag")
     }
 
@@ -1170,6 +1175,10 @@ object CoreCodec {
                 int(17)
                 flag(i.on)
             }
+            is Item.ArtistsState -> {
+                int(18)
+                flag(i.byAlbum)
+            }
         }
     }
 
@@ -1211,6 +1220,7 @@ object CoreCodec {
         15 -> Item.ArtState(ArtView(int(), int(), long(), List(int()) { ArtSource(text(), text(), flag(), nullable { flag() }) }))
         16 -> Item.BrowseState(long(), long())
         17 -> Item.Books(flag())
+        18 -> Item.ArtistsState(flag())
         else -> throw IllegalArgumentException("item $tag")
     }
 

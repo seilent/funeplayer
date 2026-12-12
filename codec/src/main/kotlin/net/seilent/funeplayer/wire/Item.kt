@@ -26,4 +26,5 @@ sealed interface Item {
     data class ArtState(val view: ArtView) : Item
     data class BrowseState(val session: Long, val revision: Long) : Item
     data class Books(val on: Boolean) : Item
+    data class ArtistsState(val byAlbum: Boolean) : Item
 }

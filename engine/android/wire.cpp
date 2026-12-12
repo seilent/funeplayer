@@ -531,6 +531,9 @@ void put(Writer& o, const Item& i)
     case Item::Books:
         o.flag(i.books);
         break;
+    case Item::ArtistsState:
+        o.flag(i.by_album);
+        break;
     }
 }
 
@@ -703,7 +706,7 @@ bool get(Reader& in, Call& c)
                  (t >= int32_t(Call::SetOffset) && t <= int32_t(Call::StepVolume)) ||
                  (t >= int32_t(Call::SetDop) && t <= int32_t(Call::EqImport)) || t == int32_t(Call::SetPlay) ||
                  (t >= int32_t(Call::Delete) && t <= int32_t(Call::PlaylistRename)) ||
-                 (t >= int32_t(Call::Request) && t <= int32_t(Call::Spot));
+                 (t >= int32_t(Call::Request) && t <= int32_t(Call::SetArtists));
     if (!known)
         in.fail();
     c.tag = in.ok() ? Call::Tag(t) : Call::Toggle;
@@ -800,6 +803,7 @@ bool get(Reader& in, Call& c)
         c.value = in.i32();
         break;
     case Call::SetDop:
+    case Call::SetArtists:
         c.on = in.flag();
         break;
     case Call::EqOn:

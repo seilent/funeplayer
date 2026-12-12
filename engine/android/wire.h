@@ -286,7 +286,7 @@ struct Call {
         SetOffset = 32, SetVolumePercent, StepVolume, SetDop = 41, PlayAt, PlayNextAt, FavoritesAdd, FavoritesRemove,
         FavoritesMove, EqOn, EqPick, EqPreamp, EqFilterSet, EqAdd, EqRemove, EqSave, EqReset, EqDelete, EqImport,
         SetPlay = 59, Delete, Rebuild, EqUpdate, EqExport, EqRename, PlaylistRename, Request = 80, Commit, Veto, EqMark,
-        EqRestore, Skip, Speed, Spot
+        EqRestore, Skip, Speed, Spot, SetArtists
     } tag = Toggle;
     std::vector<int64_t> ids;
     bool listed = false;
@@ -394,7 +394,7 @@ struct Reply {
 struct Item {
     enum Tag : int32_t {
         Generation, Roots, ScanState, QuickplayRevision, FavoritesRevision, PlaylistsRevision, SoundState,
-        DacState = 10, EqState = 12, PlayState = 14, Books = 17
+        DacState = 10, EqState = 12, PlayState = 14, Books = 17, ArtistsState
     } tag = Generation;
     int64_t value = 0;
     bool ready = false;
@@ -407,6 +407,7 @@ struct Item {
     Opt<std::string> why;
     PlayPrefs play;
     bool books = false;
+    bool by_album = false;
     bool same(const Item& o) const
     {
         if (tag != o.tag)
@@ -432,12 +433,14 @@ struct Item {
             return play == o.play;
         case Books:
             return books == o.books;
+        case ArtistsState:
+            return by_album == o.by_album;
         }
         return false;
     }
 };
 
-constexpr int kItems = 11;
+constexpr int kItems = 12;
 
 struct Query {
     enum Tag : int32_t {

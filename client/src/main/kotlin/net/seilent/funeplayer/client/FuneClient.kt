@@ -177,6 +177,7 @@ class FuneClient(
     private val _art = MutableStateFlow(ArtView())
     private val _browse = MutableStateFlow(Item.BrowseState(0, 0))
     private val _play = MutableStateFlow(PlayPrefs())
+    private val _artists = MutableStateFlow(true)
 
     @Volatile
     private var playSeen = false
@@ -208,6 +209,7 @@ class FuneClient(
     val scrobbling: Scrobbling = ClientScrobbling()
     val photos: Photos = ClientPhotos()
     val scans: Scans = ClientScans()
+    val artists: Artists = ClientArtists()
     val deletes: Deletes = ClientDeletes()
     val modes: PlayModes = ClientModes()
     val lyricFetch: LyricFetch = ClientFetch()
@@ -775,6 +777,12 @@ class FuneClient(
         }
     }
 
+    private inner class ClientArtists : Artists {
+        override val byAlbum: StateFlow<Boolean> = _artists.asStateFlow()
+
+        override suspend fun setByAlbum(byAlbum: Boolean) = done(Call.SetArtists(byAlbum))
+    }
+
     private inner class ClientLyrics : Lyrics {
         override val fetch: StateFlow<Boolean> = _fetch.asStateFlow()
 
@@ -993,6 +1001,7 @@ class FuneClient(
                     is Item.ArtState -> _art.value = i.view
                     is Item.BrowseState -> _browse.value = i
                     is Item.Books -> booksOn = i.on
+                    is Item.ArtistsState -> _artists.value = i.byAlbum
                     is Item.DacState -> {}
                 }
             }

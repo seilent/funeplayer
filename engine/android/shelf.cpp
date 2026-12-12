@@ -28,6 +28,7 @@ namespace fp {
 namespace {
 
 constexpr char kPinsFile[] = "pins.bin";
+constexpr char kArtistsFile[] = "artists.bin";
 constexpr char kHistoryFile[] = "history.bin";
 constexpr char kBooksFile[] = "books.bin";
 constexpr int32_t kBooksVersion = 1;
@@ -528,6 +529,38 @@ BooksAt read_books(const std::string& path, std::vector<BookSpot>& out, uint32_t
     return BooksAt::Ok;
 }
 
+enum class ArtistsAt { Ok, Bad, Absent, Unread };
+
+ArtistsAt read_artists(const std::string& path, bool& by_album, int& err)
+{
+    err = 0;
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        err = errno;
+        return err == ENOENT ? ArtistsAt::Absent : ArtistsAt::Unread;
+    }
+    uint8_t b[16];
+    ssize_t got = ::read(fd, b, sizeof b);
+    err = got < 0 ? errno : 0;
+    ::close(fd);
+    if (got < 0)
+        return ArtistsAt::Unread;
+    if (got < 4)
+        return ArtistsAt::Bad;
+    size_t n = size_t(got) - 4;
+    uint32_t crc = 0;
+    for (int i = 0; i < 4; i++)
+        crc |= uint32_t(b[n + size_t(i)]) << (8 * i);
+    if (crc != fd::crc32(b, n))
+        return ArtistsAt::Bad;
+    w::Reader in(b, n);
+    bool on = in.flag();
+    if (!in.done())
+        return ArtistsAt::Bad;
+    by_album = on;
+    return ArtistsAt::Ok;
+}
+
 bool keep_aside(fd::Persist& p, const std::string& dir, std::string& name, int& err)
 {
     std::string from = dir + "/" + kBooksFile;
@@ -732,7 +765,8 @@ int RootFs::unlink(const std::string& path, int64_t) const
 }
 
 View::View(uint32_t gen, std::shared_ptr<const fd::Snapshot> snap, std::shared_ptr<const fd::Folders> folders,
-           std::shared_ptr<const fd::PlaylistSet> lists, std::vector<uint32_t> newest, std::string tree)
+           std::shared_ptr<const fd::PlaylistSet> lists, std::vector<uint32_t> newest, std::string tree,
+           std::shared_ptr<const fd::AlbumArtistList> artists)
     : gen_(gen), snap_(std::move(snap)), folders_(std::move(folders)), lists_(std::move(lists)),
       newest_(std::move(newest)), tree_(std::move(tree))
 {
@@ -759,6 +793,8 @@ View::View(uint32_t gen, std::shared_ptr<const fd::Snapshot> snap, std::shared_p
     }
     if (lists_ && lists_->stamp != s.head().paths_stamp)
         lists_.reset();
+    if (artists && artists->of(snap_))
+        list_ = std::move(artists);
 }
 
 uint32_t View::track_of(uint64_t id) const
@@ -776,7 +812,10 @@ uint32_t View::album_of(uint64_t id) const
 uint32_t View::artist_of(uint64_t id) const
 {
     auto it = artists_.find(id);
-    return it == artists_.end() ? fd::kNone : it->second;
+    if (it != artists_.end())
+        return it->second;
+    bool various = list_ && list_->various != fd::kNone && id == fd::artist_key(fd::kVariousArtists);
+    return various ? fd::kVariousRow : fd::kNone;
 }
 
 uint32_t View::dir_of_id(uint64_t id) const
@@ -794,6 +833,8 @@ uint64_t View::album_id(uint32_t a) const
 
 uint64_t View::artist_id(uint32_t r) const
 {
+    if (r == fd::kVariousRow)
+        return fd::artist_key(fd::kVariousArtists);
     return fd::artist_key(snap_->str(snap_->artist(r).name));
 }
 
@@ -936,6 +977,10 @@ bool View::pin_tracks(w::Kind k, uint64_t id, std::vector<uint32_t>& out) const
                                         : fd::kNone;
     if (i == fd::kNone)
         return false;
+    if (k == w::Kind::Artist && listed(i)) {
+        out = fd::artist_songs(s, list_.get(), i);
+        return true;
+    }
     if (k == w::Kind::Song)
         out.push_back(i);
     for (uint32_t j = 0; k == w::Kind::Album && j < s.album(i).count; j++)
@@ -1022,8 +1067,12 @@ bool View::fixed(const w::Listing& l, std::vector<Ent>& out) const
     out.clear();
     switch (l.tag) {
     case w::Listing::Artists:
-        for (uint32_t i = 0; i < s.music_artists(); i++)
-            out.push_back({w::Kind::Artist, s.artist_order(i)});
+        if (list_)
+            for (uint32_t r : list_->rows)
+                out.push_back({w::Kind::Artist, r});
+        else
+            for (uint32_t i = 0; i < s.music_artists(); i++)
+                out.push_back({w::Kind::Artist, s.artist_order(i)});
         return true;
     case w::Listing::Albums:
         for (uint32_t i = 0; i < s.music_albums(); i++)
@@ -1040,7 +1089,10 @@ bool View::fixed(const w::Listing& l, std::vector<Ent>& out) const
         return true;
     case w::Listing::ArtistAlbums: {
         uint32_t r = artist_of(uint64_t(l.id));
-        if (r != fd::kNone)
+        if (listed(r))
+            for (uint32_t a : fd::artist_albums(s, list_.get(), r))
+                out.push_back({w::Kind::Album, a});
+        else if (r != fd::kNone)
             for (uint32_t a : artist_albums_[r])
                 out.push_back({w::Kind::Album, a});
         return true;
@@ -1048,8 +1100,8 @@ bool View::fixed(const w::Listing& l, std::vector<Ent>& out) const
     case w::Listing::ArtistTracks: {
         uint32_t r = artist_of(uint64_t(l.id));
         if (r != fd::kNone)
-            for (uint32_t k = 0; k < s.artist_music(r); k++)
-                out.push_back({w::Kind::Song, s.artist_track(s.artist(r).first + k)});
+            for (uint32_t t : fd::artist_songs(s, list_.get(), r))
+                out.push_back({w::Kind::Song, t});
         return true;
     }
     case w::Listing::AlbumTracks: {
@@ -1208,9 +1260,18 @@ w::Row View::artist_row(uint32_t a) const
     w::Row r;
     r.id = int64_t(artist_id(a));
     r.kind = w::Kind::Artist;
-    r.title = s.str(s.artist(a).name);
-    r.count = int32_t(artist_albums_[a].size());
-    r.count2 = int32_t(s.artist_music(a));
+    r.title = fd::artist_name(s, a);
+    if (listed(a)) {
+        std::vector<uint32_t> albums = fd::artist_albums(s, list_.get(), a);
+        uint32_t songs = 0;
+        for (uint32_t al : albums)
+            songs += s.album(al).count;
+        r.count = int32_t(albums.size());
+        r.count2 = int32_t(songs);
+    } else {
+        r.count = int32_t(artist_albums_[a].size());
+        r.count2 = int32_t(s.artist_music(a));
+    }
     return r;
 }
 
@@ -1286,7 +1347,7 @@ uint8_t View::section(const Ent& e) const
     case w::Kind::Album:
         return s.album(e.at).section;
     case w::Kind::Artist:
-        return s.artist(e.at).section;
+        return e.at == fd::kVariousRow ? list_->various_section : s.artist(e.at).section;
     case w::Kind::Genre:
         return genres_->rows[e.at].section;
     case w::Kind::Folder:
@@ -1311,8 +1372,8 @@ bool View::tracks(const w::Listing& l, std::vector<uint32_t>& out) const
             out.push_back(e.at);
             break;
         case w::Kind::Artist:
-            for (uint32_t k = 0; k < s.artist_music(e.at); k++)
-                out.push_back(s.artist_track(s.artist(e.at).first + k));
+            for (uint32_t t : fd::artist_songs(s, list_.get(), e.at))
+                out.push_back(t);
             break;
         case w::Kind::Album:
             for (uint32_t k = 0; k < s.album(e.at).count; k++)
@@ -1391,17 +1452,30 @@ bool View::track_ids(uint64_t id, w::TrackIds& out) const
     out = w::TrackIds{};
     for (uint32_t k = tr.artist_first; k < s.track_artists_end(t); k++)
         out.artists.push_back(int64_t(artist_id(s.track_artist(k))));
-    out.lit = out.artists;
-    std::string aa = tr.album < s.albums() ? fd::fold_lower(fd::trim(s.str(s.album(tr.album).artist))) : "";
-    auto row = aa != fd::kVariousArtists && aa != fd::kUnknownArtist ? artists_.find(fd::hash64(aa)) : artists_.end();
-    if (row != artists_.end()) {
-        const fd::LibArtist& a = s.artist(row->second);
-        int64_t at = int64_t(artist_id(row->second));
-        bool holds = false;
-        for (uint32_t k = a.first; k < a.first + a.count && !holds; k++)
-            holds = s.artist_track(k) == t;
-        if (holds && std::find(out.lit.begin(), out.lit.end(), at) == out.lit.end())
+    if (list_) {
+        for (uint32_t h : fd::album_heads(*list_, tr.album)) {
+            int64_t at = int64_t(artist_id(h));
             out.lit.push_back(at);
+            if (std::find(out.artists.begin(), out.artists.end(), at) == out.artists.end())
+                out.artists.push_back(at);
+        }
+        for (uint32_t k = tr.artist_first; k < s.track_artists_end(t); k++)
+            if (!list_->has(s.track_artist(k)))
+                out.lit.push_back(int64_t(artist_id(s.track_artist(k))));
+    } else {
+        out.lit = out.artists;
+        std::string aa = tr.album < s.albums() ? fd::fold_lower(fd::trim(s.str(s.album(tr.album).artist))) : "";
+        auto row =
+            aa != fd::kVariousArtists && aa != fd::kUnknownArtist ? artists_.find(fd::hash64(aa)) : artists_.end();
+        if (row != artists_.end()) {
+            const fd::LibArtist& a = s.artist(row->second);
+            int64_t at = int64_t(artist_id(row->second));
+            bool holds = false;
+            for (uint32_t k = a.first; k < a.first + a.count && !holds; k++)
+                holds = s.artist_track(k) == t;
+            if (holds && std::find(out.lit.begin(), out.lit.end(), at) == out.lit.end())
+                out.lit.push_back(at);
+        }
     }
     if (tr.album < s.albums())
         out.album = int64_t(album_id(tr.album));
@@ -1457,7 +1531,8 @@ bool Shelf::start(fd::Persist* persist)
     }
     if (access((c_.dir + "/" + kHistoryFile).c_str(), F_OK) != 0)
         history_from_log();
-    publish(std::make_shared<View>(1, fd::Snapshot::empty(), nullptr, nullptr, std::vector<uint32_t>{}, c_.tree));
+    publish(std::make_shared<View>(1, fd::Snapshot::empty(), nullptr, nullptr, std::vector<uint32_t>{}, c_.tree,
+                                   nullptr));
     fd::ScanOptions o;
     o.root = c_.tree;
     o.data_dir = c_.dir + "/" + kLibDir;
@@ -1472,6 +1547,7 @@ bool Shelf::start(fd::Persist* persist)
         ready_ = !scan_now;
         scan_done0_ = lib_.scan_done();
     }
+    lib_.set_artists(by_album_);
     if (!lib_.start(o, persist_, scan_now, false))
         return false;
     started_ = true;
@@ -1503,6 +1579,15 @@ void Shelf::load()
                 live_.pins.push_back({k, id});
         }
     }
+    int err = 0;
+    std::string artists = c_.dir + "/" + kArtistsFile;
+    by_album_ = true;
+    ArtistsAt at = read_artists(artists, by_album_, err);
+    artists_ok_ = at == ArtistsAt::Ok;
+    if (at == ArtistsAt::Unread)
+        fd::log_info("funeplayer: %s: %s, the artists list starts by album artist\n", artists.c_str(), strerror(err));
+    else if (at == ArtistsAt::Bad)
+        fd::log_info("funeplayer: %s is bad, the artists list starts by album artist\n", artists.c_str());
     if (read_store(c_.dir + "/" + kHistoryFile, b)) {
         w::Reader in(b.data(), b.size());
         int32_t n = in.i32();
@@ -1570,6 +1655,13 @@ void Shelf::save_pins()
         o.i64(int64_t(p.id));
     }
     write_store(persist_, c_.dir + "/" + kPinsFile, seal_store(o));
+}
+
+void Shelf::save_artists()
+{
+    w::Writer o;
+    o.flag(by_album_);
+    write_store(persist_, c_.dir + "/" + kArtistsFile, seal_store(o));
 }
 
 void Shelf::load_books()
@@ -2004,6 +2096,16 @@ std::string Shelf::root_name(const std::string& uri) const
     return colon == std::string::npos ? tail : tail.substr(colon + 1);
 }
 
+std::shared_ptr<const View> Shelf::relist(const View& at, std::shared_ptr<const fd::PlaylistSet> lists,
+                                          std::shared_ptr<const fd::AlbumArtistList> list)
+{
+    auto v = std::make_shared<View>(generation() + 1, at.snap_ptr(), at.folders_ptr(), std::move(lists), at.newest(),
+                                    c_.tree, std::move(list));
+    merge_trees(*v);
+    publish(v);
+    return v;
+}
+
 void Shelf::publish(std::shared_ptr<View> v)
 {
     int64_t now = c_.clock();
@@ -2026,6 +2128,9 @@ void Shelf::prune_pins(const View& v, const View* was, const std::vector<std::st
     live_.pins.erase(std::remove_if(live_.pins.begin(), live_.pins.end(),
                                     [&](const PinRec& p) {
                                         if (v.has(p.kind, p.id))
+                                            return false;
+                                        if (p.kind == w::Kind::Artist && !v.list() &&
+                                            p.id == fd::artist_key(fd::kVariousArtists))
                                             return false;
                                         if (not_read.empty())
                                             return true;
@@ -2083,19 +2188,21 @@ bool Shelf::take()
     fd::AlbumMoves moves;
     fd::CardView card;
     std::vector<std::string> not_read;
-    std::shared_ptr<const fd::Snapshot> s = lib_.take(&newest, &folders, &moves, nullptr, &card, nullptr, &not_read);
+    std::shared_ptr<const fd::AlbumArtistList> artists;
+    std::shared_ptr<const fd::Snapshot> s =
+        lib_.take(&newest, &folders, &moves, nullptr, &card, nullptr, &not_read, nullptr, &artists);
+    if (!by_album_)
+        artists.reset();
     std::shared_ptr<const fd::PlaylistSet> lists = lib_.take_playlists();
     if (lists)
         lists_ = lists;
     if (!s) {
         std::shared_ptr<const View> at = current();
-        if (!lists || lists->stamp != at->snap().head().paths_stamp || (at->lists() && same_set(*at->lists(), *lists)))
-            return false;
-        uint32_t gen = generation() + 1;
-        auto v = std::make_shared<View>(gen, at->snap_ptr(), at->folders_ptr(), lists_, at->newest(), c_.tree);
-        merge_trees(*v);
-        publish(v);
-        prune_names(*v);
+        bool listed = artists && artists->of(at->snap_ptr()) && artists != at->list_ptr();
+        if (lists && lists->stamp == at->snap().head().paths_stamp && !(at->lists() && same_set(*at->lists(), *lists)))
+            prune_names(*relist(*at, lists_, listed ? artists : at->list_ptr()));
+        else if (listed)
+            relist(*at, at->lists_ptr(), artists);
         return false;
     }
     ghost_.set_snapshot(s);
@@ -2106,7 +2213,7 @@ bool Shelf::take()
     std::shared_ptr<const View> was = current();
     refresh_names();
     uint32_t gen = generation() + 1;
-    auto v = std::make_shared<View>(gen, s, folders, lists_, std::move(newest), c_.tree);
+    auto v = std::make_shared<View>(gen, s, folders, lists_, std::move(newest), c_.tree, std::move(artists));
     merge_trees(*v);
     publish(v);
     {
@@ -2230,7 +2337,7 @@ std::vector<w::Root> Shelf::roots() const
 
 std::vector<w::Item> Shelf::items() const
 {
-    std::vector<w::Item> out(6);
+    std::vector<w::Item> out(7);
     std::lock_guard<std::mutex> l(mu_);
     out[0].tag = w::Item::Generation;
     out[0].value = gen_;
@@ -2245,6 +2352,8 @@ std::vector<w::Item> Shelf::items() const
     out[4].value = live_.fav_rev;
     out[5].tag = w::Item::PlaylistsRevision;
     out[5].value = live_.lists_rev;
+    out[6].tag = w::Item::ArtistsState;
+    out[6].by_album = by_album_;
     return out;
 }
 
@@ -2587,6 +2696,26 @@ w::Reply Shelf::pin(w::Kind k, int64_t id, bool on)
             put_book(n, books_save_);
         }
     }
+    return w::Reply::done();
+}
+
+w::Reply Shelf::set_artists(bool by_album)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        bool same = by_album == by_album_;
+        if (same && artists_ok_)
+            return w::Reply::done();
+        by_album_ = by_album;
+        artists_ok_ = true;
+        save_artists();
+        if (same)
+            return w::Reply::done();
+    }
+    lib_.set_artists(by_album);
+    std::shared_ptr<const View> at = current();
+    if (!by_album && at->list())
+        relist(*at, at->lists_ptr(), nullptr);
     return w::Reply::done();
 }
 

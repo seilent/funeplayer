@@ -853,6 +853,10 @@ fun Parcel.writeCall(c: Call) {
             writeInt(87)
             writeLong(c.album)
         }
+        is Call.SetArtists -> {
+            writeInt(88)
+            writeFlag(c.byAlbum)
+        }
     }
 }
 
@@ -963,6 +967,7 @@ fun Parcel.readCall(): Call = when (val tag = readInt()) {
     85 -> Call.Skip(readLong())
     86 -> Call.Speed(readInt())
     87 -> Call.Spot(readLong())
+    88 -> Call.SetArtists(readFlag())
     else -> throw IllegalArgumentException("call $tag")
 }
 
@@ -1146,6 +1151,10 @@ fun Parcel.writeItem(i: Item) {
             writeInt(17)
             writeFlag(i.on)
         }
+        is Item.ArtistsState -> {
+            writeInt(18)
+            writeFlag(i.byAlbum)
+        }
     }
 }
 
@@ -1202,6 +1211,7 @@ fun Parcel.readItem(): Item = when (val tag = readInt()) {
     15 -> Item.ArtState(ArtView(readInt(), readInt(), readLong(), List(readInt()) { ArtSource(text(), text(), readFlag(), readNullable { readFlag() }) }))
     16 -> Item.BrowseState(readLong(), readLong())
     17 -> Item.Books(readFlag())
+    18 -> Item.ArtistsState(readFlag())
     else -> throw IllegalArgumentException("item $tag")
 }
 

@@ -102,6 +102,7 @@ sealed interface Call {
     data class Skip(val ms: Long) : Call
     data class Speed(val pct: Int) : Call
     data class Spot(val album: Long) : Call
+    data class SetArtists(val byAlbum: Boolean) : Call
 }
 
 sealed interface Reply {

@@ -91,7 +91,8 @@ struct Ent {
 class View {
 public:
     View(uint32_t gen, std::shared_ptr<const fd::Snapshot> snap, std::shared_ptr<const fd::Folders> folders,
-         std::shared_ptr<const fd::PlaylistSet> lists, std::vector<uint32_t> newest, std::string tree);
+         std::shared_ptr<const fd::PlaylistSet> lists, std::vector<uint32_t> newest, std::string tree,
+         std::shared_ptr<const fd::AlbumArtistList> artists);
 
     uint32_t gen() const { return gen_; }
     const fd::Snapshot& snap() const { return *snap_; }
@@ -126,6 +127,9 @@ public:
     bool path_of(uint32_t t, std::string& out) const;
     uint32_t track_at(const std::string& rel, uint32_t begin_ms) const;
     const fd::PlaylistSet* lists() const { return lists_.get(); }
+    std::shared_ptr<const fd::PlaylistSet> lists_ptr() const { return lists_; }
+    const fd::AlbumArtistList* list() const { return list_.get(); }
+    std::shared_ptr<const fd::AlbumArtistList> list_ptr() const { return list_; }
     const fd::Folders* folders() const { return folders_.get(); }
     bool has(w::Kind k, uint64_t id) const;
     bool pin_tracks(w::Kind k, uint64_t id, std::vector<uint32_t>& out) const;
@@ -135,11 +139,13 @@ public:
 
 private:
     const fd::SearchIndex& search() const;
+    bool listed(uint32_t r) const { return list_ && list_->has(r); }
 
     uint32_t gen_;
     std::shared_ptr<const fd::Snapshot> snap_;
     std::shared_ptr<const fd::Folders> folders_;
     std::shared_ptr<const fd::PlaylistSet> lists_;
+    std::shared_ptr<const fd::AlbumArtistList> list_;
     std::shared_ptr<const fd::GenreList> genres_;
     std::vector<uint32_t> newest_;
     std::string tree_;
@@ -289,6 +295,7 @@ public:
     void ejected();
     void mounted();
     w::Reply pin(w::Kind k, int64_t id, bool on);
+    w::Reply set_artists(bool by_album);
     std::optional<BookSpot> book(uint64_t key) const;
     void set_book(BookSpot b, uint32_t save);
     uint32_t books_save() const;
@@ -400,6 +407,8 @@ private:
     void drop_edits(const std::string& prefix);
     std::string edit_path(const std::string& source) const;
     void publish(std::shared_ptr<View> v);
+    std::shared_ptr<const View> relist(const View& at, std::shared_ptr<const fd::PlaylistSet> lists,
+                                       std::shared_ptr<const fd::AlbumArtistList> list);
     void prune_pins(const View& v, const View* was, const std::vector<std::string>& not_read);
     void move_albums(const fd::AlbumMoves& moves);
     void load_books();
@@ -411,6 +420,7 @@ private:
     void history_from_log();
     void load();
     void save_pins();
+    void save_artists();
     void save_history();
     void save_favorites();
     uint64_t save_lists();
@@ -479,6 +489,8 @@ private:
     uint64_t rekey_seen_ = 0;
     bool books_ro_ = false;
     bool books_unread_ = false;
+    bool by_album_ = true;
+    bool artists_ok_ = false;
 };
 
 int section_first(const std::vector<uint8_t>& sections, int letter);

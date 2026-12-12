@@ -201,6 +201,7 @@ bool resolves_library(w::Call::Tag t)
     case w::Call::Skip:
     case w::Call::Speed:
     case w::Call::Spot:
+    case w::Call::SetArtists:
         return false;
     }
     return false;
@@ -4106,6 +4107,8 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
         return set_dop(c.on);
     case w::Call::SetPlay:
         return set_play(c.play);
+    case w::Call::SetArtists:
+        return shelf_.set_artists(c.on);
     case w::Call::Delete:
         return delete_tracks(c, id, owed);
     case w::Call::Skip:

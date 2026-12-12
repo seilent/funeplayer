@@ -49,6 +49,7 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
     private val sent = HashMap<KClass<out Item>, Item>()
     private val marks = HashMap<Boolean, Pair<Long, Long>>()
     private val photoState = MutableStateFlow(Item.PhotoState(true, 0))
+    private val artistsState = MutableStateFlow(Item.ArtistsState(true))
     private var state: PlayerState? = null
 
     @Volatile
@@ -95,6 +96,7 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
         tick(fake.lyrics.fetch)
         tick(fake.lyrics.revision)
         tick(photoState)
+        tick(artistsState)
         tick(fake.modes.prefs)
     }
 
@@ -155,6 +157,7 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
         photoState.value,
         Item.PlayState(fake.modes.prefs.value),
         Item.Books(fake.player.caps.speeds.isNotEmpty()),
+        artistsState.value,
     )
 
     override fun query(generation: Long, query: Query): Answer = runBlocking {
@@ -292,6 +295,10 @@ class FakeNative(private val fake: Fake, private val scope: CoroutineScope, priv
             is Call.Skip -> done { fake.player.skip(c.ms) }
             is Call.Speed -> done { fake.player.speed(c.pct) }
             is Call.Spot -> fake.player.spot(c.album)?.let { Reply.Spot(it.track, it.ms, it.speed) } ?: Reply.Done
+            is Call.SetArtists -> done {
+                fake.artists(c.byAlbum)
+                artistsState.value = Item.ArtistsState(c.byAlbum)
+            }
         }
     } catch (e: Expired) {
         Reply.Expired(e.generation)
