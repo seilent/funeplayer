@@ -139,4 +139,9 @@ GPL-3.0-or-later (`LICENSE`). Third party parts and their licenses:
 - Bug reports: [GitHub issues](https://github.com/seilent/funePLAY/issues)
 - Known issues: each release's notes on the [releases page](https://github.com/seilent/funePLAY/releases)
 
-Support me on [Ko-fi](https://ko-fi.com/seilent).
+## Support Me
+
+fune is a hobby project that I work on in my free time. Any support is greatly appreciated! Every donation goes toward
+buying more DAPs for my GAS, I mean more device support.
+
+[Support me on Ko-fi](https://ko-fi.com/seilent)
