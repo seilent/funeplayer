@@ -188,6 +188,7 @@ import net.seilent.funekit.screens.eq.EqPage
 import net.seilent.funekit.screens.eq.EqRowsPane
 import net.seilent.funekit.screens.eq.EqScreen
 import net.seilent.funekit.screens.host.HomeLayer
+import net.seilent.funekit.screens.host.HomeState
 import net.seilent.funekit.screens.host.HostBox
 import net.seilent.funekit.screens.host.IdleClock
 import net.seilent.funekit.screens.host.LocalBleed
@@ -511,11 +512,24 @@ fun laidInsets(hidden: Boolean): WindowInsets {
     return if (hidden) kept else kept.union(WindowInsets.navigationBarsIgnoringVisibility)
 }
 
+internal class LauncherParts(
+    val arbiter: Arbiter,
+    val stack: PageStack<Screen>,
+    val gate: InputGate,
+    val music: MusicHost<Screen>,
+    val home: HomeState,
+    val menu: Menu,
+    val idle: IdleClock?,
+    val view: View,
+    val made: () -> String?,
+)
+
 internal class LauncherSeam(
     val read: (View) -> WindowInsetsCompat?,
     val built: (LaidScales) -> Unit = {},
     val stack: (PageStack<Screen>) -> Unit = {},
     val menu: (Menu) -> Unit = {},
+    val parts: (LauncherParts) -> () -> Unit = { {} },
 ) {
     companion object {
         val Root = LauncherSeam({ ViewCompat.getRootWindowInsets(it) })
@@ -577,7 +591,7 @@ internal fun Launcher(
                 lyricFetch = lyricFetch, npScale = npScale, box = fits.boxPage.scale,
                 npSplit = split, cover = cover, npAsk = npAsk, onNpTop = onNpTop, lyricsOther = lyricsOther, onOther = onOther, updateAsk = updateAsk, started = started, gate = gate,
                 volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, raw = bars.raw, laid = bars.nav, rowLaid = bars.row, onLaid = { rowLaid = it }, onToast = onToast, onBars = onBars,
-                bottomBar = bars.bottomBar, onMenu = seam.menu, onStack = seam.stack, homeScales = homeScales,
+                bottomBar = bars.bottomBar, onMenu = seam.menu, onStack = seam.stack, onParts = seam.parts, homeScales = homeScales,
             )
         }
     }
@@ -715,6 +729,7 @@ internal fun LauncherPages(
     bottomBar: Boolean = false,
     onStatus: (StatusState) -> Unit = {},
     onStack: (PageStack<Screen>) -> Unit = {},
+    onParts: (LauncherParts) -> () -> Unit = { {} },
     homeScales: List<Scale> = listOf(home),
 ) {
     val context = LocalContext.current
@@ -1106,6 +1121,10 @@ internal fun LauncherPages(
         onStack(stack)
         onSettingsChromes(musicHost.settingsChromes)
         musicHost.applied()
+    }
+    DisposableEffect(a, stack, inputGate, musicHost, homeState, idle, view) {
+        val off = onParts(LauncherParts(a, stack, inputGate, musicHost, homeState, menuHost.menu, idle, view) { made })
+        onDispose { off() }
     }
     LaunchedEffect(musicSource, musicHost) {
         val roots = musicSource?.library?.roots ?: return@LaunchedEffect

@@ -1,0 +1,93 @@
+package net.seilent.funeplayer.drive
+
+import android.content.Context
+import android.view.View
+import androidx.lifecycle.Lifecycle
+import net.seilent.funekit.drive.Drive
+import net.seilent.funekit.drive.DriveHost
+import net.seilent.funekit.drive.DriveNode
+import net.seilent.funekit.drive.DriveSheet
+import net.seilent.funekit.drive.DriveWindow
+import net.seilent.funekit.drive.screenId
+import net.seilent.funekit.kit.Menu
+import net.seilent.funekit.kit.stack.InputOrder
+import net.seilent.funekit.kit.stack.PageStack
+import net.seilent.funekit.kit.touch.Arbiter
+import net.seilent.funekit.screens.host.HomeState
+import net.seilent.funekit.screens.host.IdleClock
+import net.seilent.funekit.screens.host.MusicHost
+import net.seilent.funekit.screens.saver.SaverMode
+import net.seilent.funeplayer.BuildConfig
+import net.seilent.funeplayer.MainActivity
+import net.seilent.funeplayer.launcher.Prefs
+import net.seilent.funeplayer.launcher.ui.LauncherParts
+import net.seilent.funeplayer.launcher.ui.Screen
+import net.seilent.funeplayer.ui.settings.AppOffers
+import net.seilent.funeplayer.ui.settings.Look
+
+private const val HOME = "home"
+private const val DRAWER = "drawer"
+private const val ON = "on"
+private const val OFF = "off"
+
+private var generations = 0L
+
+internal fun fpDrive(activity: MainActivity, parts: LauncherParts): () -> Unit {
+    generations++
+    return Drive.attach(FpHost(activity.applicationContext, parts, generations), FpWindow(activity, parts.view))
+}
+
+private class FpWindow(private val activity: MainActivity, override val root: View) : DriveWindow {
+    override val resumed: Boolean get() = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+}
+
+private class FpHost(private val context: Context, private val parts: LauncherParts, override val generation: Long) : DriveHost {
+    override val arbiter: Arbiter get() = parts.arbiter
+    override val stack: PageStack<*> get() = parts.stack
+    override val gate: InputOrder get() = parts.gate
+    override val music: MusicHost<*> get() = parts.music
+    override val home: HomeState get() = parts.home
+    override val menu: Menu get() = parts.menu
+    override val idle: IdleClock? get() = parts.idle
+
+    override fun screen(top: Any?): String? = when (top) {
+        null -> HOME
+        Screen.Drawer -> DRAWER
+        is Screen.Paged -> screenId(top.page)
+        else -> null
+    }
+
+    override fun own(): List<DriveNode> = emptyList()
+
+    override fun sheet(): DriveSheet? = null
+
+    override fun toast(): List<String> = emptyList()
+
+    override fun settings(): Map<String, String> {
+        val look = Look.of(Prefs.of(context).values.value, if (BuildConfig.SAVER_ON) SaverMode.On else SaverMode.Off).offered(AppOffers.offered)
+        val made = parts.made()
+        return buildMap {
+            put("accentHue", look.accentHue.toString())
+            put("accentOff", onOff(look.accentOff))
+            put("clock", look.clock.word)
+            put("percent", onOff(look.percent))
+            put("volume", onOff(look.volume))
+            put("quickplay", onOff(look.quickplay))
+            put("lock", onOff(look.lock))
+            put("saver", Look.word(look.saver))
+            put("saverLyrics", onOff(look.saverLyrics))
+            put("saverBlur", onOff(look.saverBlur))
+            put("keepCharge", Look.word(look.keepCharge))
+            put("keepPlaying", onOff(look.keepPlaying))
+            put("navBar", onOff(look.navBar))
+            put("gestures", onOff(look.gestures))
+            put("black", onOff(look.black))
+            put("lyricsStyle", Look.word(look.lyricsStyle))
+            put("noSynced", Look.word(look.noSynced))
+            put("npWhenIdle", onOff(look.npWhenIdle))
+            if (made != null) put("madeUp", made)
+        }
+    }
+}
+
+private fun onOff(b: Boolean): String = if (b) ON else OFF

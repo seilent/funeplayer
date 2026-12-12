@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Process
 import android.util.Log
+import net.seilent.funeplayer.drive.fpDrive
 import net.seilent.funeplayer.engine.CoreFile
 import net.seilent.funekit.artist.Http
 import net.seilent.funekit.artist.HttpRun
@@ -15,6 +16,7 @@ import net.seilent.funekit.fake.FakeSet
 import net.seilent.funekit.fake.SetFile
 import net.seilent.funekit.fake.read
 import net.seilent.funekit.fake.write
+import net.seilent.funeplayer.launcher.ui.LauncherSeam
 import net.seilent.funeplayer.ui.settings.MADE_HUGE
 import net.seilent.funeplayer.ui.settings.MADE_MAIN
 import net.seilent.funeplayer.ui.settings.MADE_OFF
@@ -30,6 +32,8 @@ val coreExtra: (Context, Intent) -> Unit = { context, intent ->
     intent.removeExtra(CORE_EXTRA)
     if (core == CoreFile.FAKE || core == CoreFile.JNI) useCore(context, core)
 }
+
+internal fun launcherSeam(activity: MainActivity): LauncherSeam = LauncherSeam(LauncherSeam.Root.read, parts = { fpDrive(activity, it) })
 
 fun madeUp(context: Context): String? = when {
     !CoreFile.fake(context.filesDir) -> MADE_OFF

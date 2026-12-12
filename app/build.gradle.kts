@@ -1,4 +1,6 @@
+import com.android.build.api.artifact.ScopedArtifact
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.ScopedArtifacts
 import net.seilent.funekit.logic.CheckNoScrapeTask
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
@@ -9,6 +11,7 @@ import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.nio.file.Files
 import java.util.Properties
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -117,6 +120,7 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.androidx.browser)
     debugImplementation("net.seilent.funekit:fake")
+    debugImplementation("net.seilent.funekit:drive")
 }
 
 val gmsBans = listOf("com.google.android.gms", "com.google.firebase", "com.android.billingclient")
@@ -269,6 +273,94 @@ abstract class ReadCheck : DefaultTask() {
     fun run() {
         val file = manifest.get().asFile
         check(".ReadActivity" !in file.readText()) { "$file: ReadActivity in a release manifest" }
+    }
+}
+
+val checkNoDrive = tasks.register("checkNoDrive")
+
+abstract class DriveCheck : DefaultTask() {
+    @get:Input
+    abstract val classpath: Property<String>
+
+    @get:Input
+    abstract val ids: ListProperty<String>
+
+    @get:InputFile
+    abstract val manifest: RegularFileProperty
+
+    @TaskAction
+    fun run() {
+        val bad = mutableListOf<String>()
+        val conf = classpath.get()
+        val found = ids.get().sorted()
+        logger.lifecycle("$conf: ${found.joinToString(" ")}")
+        for (id in listOf(":drive", "net.seilent.funekit:drive")) if (id in found) bad += "$conf has $id"
+        val ns = "http://schemas.android.com/apk/res/android"
+        val file = manifest.get().asFile
+        val tags = setOf("activity", "activity-alias", "service", "receiver", "provider")
+        val names = mutableListOf<String>()
+        val authorities = mutableListOf<String>()
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(file)
+        val all = doc.getElementsByTagName("*")
+        for (i in 0 until all.length) {
+            val e = all.item(i) as Element
+            if (e.tagName in tags) names += e.getAttributeNS(ns, "name")
+            authorities += e.getAttributeNS(ns, "authorities").split(';').filter { it.isNotEmpty() }
+        }
+        logger.lifecycle("$file: components ${names.joinToString(" ")}; authorities ${authorities.joinToString(" ")}")
+        names.filter { ".drive." in it }.forEach { bad += "$file: component $it" }
+        authorities.filter { it == "net.seilent.funeplayer.drive" }.forEach { bad += "$file: authority $it" }
+        check(bad.isEmpty()) { "drive in a non debug build: ${bad.joinToString("; ")}" }
+    }
+}
+
+abstract class DriveClassCheck : DefaultTask() {
+    @get:InputFiles
+    abstract val jars: ListProperty<RegularFile>
+
+    @get:InputFiles
+    abstract val dirs: ListProperty<Directory>
+
+    @get:Optional
+    @get:InputFile
+    abstract val mapping: RegularFileProperty
+
+    @TaskAction
+    fun run() {
+        val bad = mutableListOf<String>()
+        val prefix = "net/seilent/funeplayer/drive/"
+        var classes = 0
+        for (d in dirs.get()) {
+            val root = d.asFile
+            root.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }.forEach { f ->
+                classes++
+                val rel = f.relativeTo(root).invariantSeparatorsPath
+                if (rel.startsWith(prefix)) bad += "$root: $rel"
+            }
+        }
+        for (j in jars.get()) {
+            ZipFile(j.asFile).use { z ->
+                z.entries().asSequence().filter { it.name.endsWith(".class") }.forEach { e ->
+                    classes++
+                    if (e.name.startsWith(prefix)) bad += "${j.asFile}: ${e.name}"
+                }
+            }
+        }
+        logger.lifecycle("project classes: ${dirs.get().size} dirs, ${jars.get().size} jars, $classes classes")
+        if (mapping.isPresent) {
+            val map = mapping.get().asFile
+            val kept = Regex("^(net\\.seilent\\.(funekit|funeplayer)\\.drive\\.\\S+) -> ")
+            var mapped = 0
+            map.useLines { lines ->
+                for (line in lines) {
+                    if (line.isEmpty() || line[0] == ' ' || line[0] == '#') continue
+                    mapped++
+                    kept.find(line)?.let { bad += "$map: keeps ${it.groupValues[1]}" }
+                }
+            }
+            logger.lifecycle("$map: $mapped classes")
+        }
+        check(bad.isEmpty()) { "drive in a non debug build: ${bad.joinToString("; ")}" }
     }
 }
 
@@ -521,6 +613,32 @@ androidComponents {
     onVariants { v ->
         val type = v.buildType ?: return@onVariants
         if (type == "debug") return@onVariants
+        val variant = v.name.replaceFirstChar { it.uppercase() }
+        val conf = "${v.name}RuntimeClasspath"
+        val task = tasks.register<DriveCheck>("checkNoDrive$variant") {
+            classpath.set(conf)
+            ids.set(configurations.named(conf).map { c ->
+                c.incoming.resolutionResult.allComponents.mapNotNull { r ->
+                    when (val id = r.id) {
+                        is ProjectComponentIdentifier -> id.projectPath
+                        is ModuleComponentIdentifier -> "${id.group}:${id.module}"
+                        else -> null
+                    }
+                }
+            })
+            manifest.set(v.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+        }
+        val classes = tasks.register<DriveClassCheck>("checkNoDriveClasses$variant") {
+            if (v.isMinifyEnabled) mapping.set(v.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE))
+        }
+        v.artifacts.forScope(ScopedArtifacts.Scope.PROJECT).use(classes).toGet(ScopedArtifact.CLASSES, DriveClassCheck::jars, DriveClassCheck::dirs)
+        checkNoDrive.configure { dependsOn(task) }
+        val built = setOf("package$variant", "package${variant}Bundle")
+        tasks.matching { t -> t.name in built }.configureEach { dependsOn(task, classes) }
+    }
+    onVariants { v ->
+        val type = v.buildType ?: return@onVariants
+        if (type == "debug") return@onVariants
         val task = tasks.register(banName("checkNoFakeRelease", v.flavorName.orEmpty(), type.replaceFirstChar { it.uppercase() })) {
             val conf = "${v.name}RuntimeClasspath"
             val paths = configurations.named(conf)
@@ -620,4 +738,4 @@ val checkNoKeyLeak = tasks.register("checkNoKeyLeak") {
     }
 }
 
-tasks.named("check") { dependsOn(checkNoGms, checkNoScrape, checkNoFakeRelease, checkHomeAlias, checkKeyguard, checkNoHomeFlip, checkNoUsbAskFlip, checkNoSensitive, checkNoReadRelease, checkNoKeyLeak) }
+tasks.named("check") { dependsOn(checkNoGms, checkNoScrape, checkNoFakeRelease, checkHomeAlias, checkKeyguard, checkNoHomeFlip, checkNoUsbAskFlip, checkNoSensitive, checkNoReadRelease, checkNoDrive, checkNoKeyLeak) }

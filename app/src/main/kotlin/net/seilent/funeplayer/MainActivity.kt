@@ -118,7 +118,8 @@ class MainActivity : ComponentActivity() {
             val deletes: suspend () -> Deletes = remember { { PlayerLink.of(this).deletes } }
             val scans: suspend () -> Scans = remember { { PlayerLink.of(this).scans } }
             val lyricFetch: suspend () -> LyricFetch = remember { { PlayerLink.of(this).lyricFetch } }
-            Launcher(remember { Apps.get(this) }, homes, safe, quickplay, music, photos, deletes, scans, lyricFetch, npAsk = npAsk, onNpTop = { npTop = it }, lyricsOther = otherAsk, onOther = { other = it }, updateAsk = updateAsk, started = started, gate = gate, volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, inMultiWindow = multi, onToast = { toast = it }, onBars = {
+            val seam = remember { launcherSeam(this) }
+            Launcher(remember { Apps.get(this) }, homes, safe, quickplay, music, photos, deletes, scans, lyricFetch, npAsk = npAsk, onNpTop = { npTop = it }, lyricsOther = otherAsk, onOther = { other = it }, updateAsk = updateAsk, started = started, gate = gate, volumeKeys = volumeKeys, idle = idle, saverKeys = saverKeys, playKeys = playKeys, inMultiWindow = multi, onToast = { toast = it }, seam = seam, onBars = {
                 if (bars.take(it)) Platform.systemBars(this, bars.shown)
             }) {
                 SafeHome.retry(this)

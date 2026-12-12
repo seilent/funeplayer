@@ -67,6 +67,9 @@ import kotlin.math.max
 
 private const val HIDDEN = -1
 private const val TOP = "top/"
+private const val LIST_ID = "drawer/list"
+private const val ROW_ID = "drawer/row/"
+private const val TOP_ID = "top:"
 
 const val DRAWER = "apps"
 
@@ -114,6 +117,16 @@ fun drawerRefocus(old: List<DrawerRow>, rows: List<DrawerRow>, row: Int): Int {
 }
 
 fun drawerKey(r: DrawerRow): String = r.app?.let { "${if (r.top) TOP else ""}${it.user}/${it.pkg}/${it.cls}" } ?: "#${r.letter}"
+
+fun drawerIds(rows: List<DrawerRow>): List<String?> {
+    val seen = HashSet<String>()
+    return rows.map { r ->
+        r.app?.let {
+            val key = (if (r.top) TOP_ID else "") + it.pkg
+            ROW_ID + if (seen.add(key)) key else "$key:${it.user}:${it.cls}"
+        }
+    }
+}
 
 fun drawerAnchor(old: List<DrawerRow>?, rows: List<DrawerRow>, first: Int): Int {
     val k = old?.getOrNull(first)?.let { drawerKey(it) } ?: return first
@@ -289,6 +302,7 @@ fun DrawerLayer(
     val scrubs = live && buckets.isNotEmpty() && g.spec.topOf(rows.size) > g.bottom - g.top
     SideEffect { d.st.refocus(rows, now()) }
     val bar = remember(d, rows.size) { d.thumbAt(rows.size, 0) }
+    val ids = remember(rows) { lazy { drawerIds(rows) } }
     val rowTap: (Int) -> Tap? = { i ->
         rows.getOrNull(i)?.takeIf { live }?.let { r ->
             Tap(
@@ -331,7 +345,7 @@ fun DrawerLayer(
             Box(Modifier.pxSize(s.widthPx, g.top))
             val list = Modifier.pxSize(s.widthPx, g.bottom - g.top)
             Box(if (scrubs) list.edgeScrub(s, buckets, a) { d.jumpTo(rows, touch, it, now()); poke() } else list) {
-                FuneList(a, touch, Modifier.pxSize(s.widthPx, g.bottom - g.top), if (live) 0 else HIDDEN, rowTap) {
+                FuneList(a, touch, Modifier.pxSize(s.widthPx, g.bottom - g.top), if (live) 0 else HIDDEN, rowTap, name = { LIST_ID }, rowName = { ids.value.getOrNull(it) }) {
                     itemsIndexed(rows, key = { _, r -> drawerKey(r) }) { i, r ->
                         val icon = rememberIcon(apps, d, r.app)
                         val look = rememberLook(i, d, r.model, covered = covered) { d.look(i, r.app != null, frame()) }
