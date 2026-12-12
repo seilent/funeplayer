@@ -283,7 +283,7 @@ class Photos(
     }
 
     private fun pickLine(p: ArtPicks.Pick, missing: Set<String>): String = when {
-        p.kind == ArtPicks.NONE || (p.source == Sources.GALLERY && p.sha in missing) -> NO_IMAGE
+        p.kind == ArtPicks.NONE || (p.source == Sources.GALLERY && p.sha in missing) -> NO_PHOTO
         p.failedAt != null -> ArtRow.BROKEN
         else -> Sources.label(p.source)
     }
@@ -746,12 +746,12 @@ class Photos(
         const val BARE_SCAN = "bareScan"
         private const val SOURCE_ORDER = "order"
         private const val FANART_KEY = "fanartKey"
-        const val BLOCKED = "image blocked"
+        const val BLOCKED = "photo blocked"
         const val MARKED = "marked wrong artist"
         const val CHANGED = "photo changed"
         const val NOT_OFFERED = "wrong artist not offered"
         private const val WRONG_ARTIST = "wrong artist"
-        private const val NO_IMAGE = "no image"
+        private const val NO_PHOTO = "no photo"
         private const val ART = "art"
         private const val BLOCKS = "artblock.tsv"
         private const val PICKS = "artpick.tsv"

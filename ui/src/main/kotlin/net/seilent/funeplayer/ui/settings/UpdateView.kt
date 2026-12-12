@@ -3,7 +3,7 @@ package net.seilent.funeplayer.ui.settings
 const val UPDATE = "update"
 const val UPDATE_APP = "update app"
 const val NOT_INSTALLED = "not installed"
-const val BUSY = "busy"
+const val BUSY = "server busy"
 const val CHECKING = "checking"
 const val CHECKING_FILE = "checking file"
 const val INSTALLING = "installing"

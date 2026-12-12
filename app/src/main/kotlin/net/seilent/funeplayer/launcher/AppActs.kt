@@ -5,7 +5,6 @@ import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.seilent.funekit.Roles
-import net.seilent.funekit.artist.PickLink
 import net.seilent.funekit.kit.cased
 import net.seilent.funekit.kit.MenuForm
 import net.seilent.funekit.kit.motion.Overlay
@@ -36,6 +35,7 @@ private const val HIDE = "hide app"
 private const val ADD_HOME = "add to home"
 private const val REMOVE_HOME = "remove from home"
 private const val EDIT_TEXT = "edit text"
+private const val NOT_IMAGE = "not an image"
 
 private fun typedName(t: String): String = t.lines().joinToString(" ").trim()
 
@@ -122,7 +122,7 @@ class AppActs(
     fun iconPicked(key: String, uri: Uri) = run {
         when (val r = readIcon(uri)) {
             is GalleryRead.Icon.Ok -> if (!withContext(Dispatchers.IO) { apps.setIcon(key, r.bmp) }) log("app icon: $key not kept")
-            GalleryRead.Icon.NotImage -> toast(PickLink.NOT_IMAGE, apps.find(key)?.name.orEmpty())
+            GalleryRead.Icon.NotImage -> toast(NOT_IMAGE, apps.find(key)?.name.orEmpty())
             null -> Unit
         }
     }

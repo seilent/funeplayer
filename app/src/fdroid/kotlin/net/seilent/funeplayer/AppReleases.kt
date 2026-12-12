@@ -212,7 +212,7 @@ class AppReleases(
         const val DAMAGED = "file damaged"
         const val UNVERIFIED = "can't verify"
         const val HOUR_MS = 60L * 60 * 1000
-        const val LATER = "busy"
+        const val LATER = "server busy"
         const val OFFLINE = "no network"
         const val CHECK_FAILED = "check failed"
 

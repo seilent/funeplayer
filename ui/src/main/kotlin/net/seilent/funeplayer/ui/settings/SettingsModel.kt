@@ -62,16 +62,16 @@ private const val SIGN_IN = "sign in"
 private const val SIGN_OUT = "sign out"
 private const val ART_CREDITS = "art credits"
 private const val NO_CREDITS = "no credits"
-private const val BLOCK_IMAGE = "block image"
+private const val BLOCK_PHOTO = "block photo"
 private const val WRONG_ARTIST = "wrong artist"
 private const val BLOCKED = "blocked"
-private const val NO_BLOCKED = "no blocked images"
+private const val NO_BLOCKED = "no blocked photos"
 private const val UNBLOCK = "unblock"
-private const val PICK_IMAGE = "pick image"
+private const val PICK_PHOTO = "pick photo"
 private const val UNDO_PICK = "undo pick"
 private const val TRY_AGAIN = "try again"
 private const val PICKED = "picked"
-private const val NO_PICKED = "no picked images"
+private const val NO_PICKED = "no picked photos"
 private const val BROWSE = "browse"
 private const val FROM_GALLERY = "from gallery"
 private const val CANCEL = "cancel"
@@ -89,8 +89,8 @@ private const val SOURCE_UP = "move up"
 private const val SOURCE_DOWN = "move down"
 private const val HIDDEN_APPS = "hidden apps"
 private const val SHOW_ASK = "show app?"
-private const val SHOW = "show"
-private const val KEEP_HIDDEN = "keep hidden"
+private const val YES = "yes"
+private const val NO = "no"
 private const val HOME_ENTRIES = "home entries"
 private const val EDIT_TEXT = "edit text"
 private const val REMOVE_ENTRY_ASK = "remove entry?"
@@ -930,9 +930,9 @@ fun aboutSheet(info: SettingsInfo, fits: (String, String) -> Boolean = { _, _ ->
 }
 
 fun photoVerbs(block: Boolean, wrong: Boolean, pick: Boolean = false, picked: Boolean = false): List<Pair<String, SettingsAct>> = listOfNotNull(
-    (BLOCK_IMAGE to SettingsAct.Block(false)).takeIf { block },
+    (BLOCK_PHOTO to SettingsAct.Block(false)).takeIf { block },
     (WRONG_ARTIST to SettingsAct.Block(true)).takeIf { block && wrong },
-    (PICK_IMAGE to SettingsAct.PickImage).takeIf { pick },
+    (PICK_PHOTO to SettingsAct.PickImage).takeIf { pick },
     (UNDO_PICK to SettingsAct.UndoPick).takeIf { pick && picked },
     ART_CREDITS to SettingsAct.Credits,
 )
@@ -990,7 +990,7 @@ fun blockedSheet(rows: List<SettingsBlock>): ActSheet {
 
 fun unblockSheet(b: SettingsBlock): ActSheet = ActSheet(MenuForm.Sheet, b.name, listOf(UNBLOCK), listOf(SettingsAct.Unblock(b)))
 
-fun noPhotoSheet(title: String): ActSheet = ActSheet(MenuForm.Sheet, title, listOf(PICK_IMAGE), listOf(SettingsAct.PickImage), mixedTitle = true)
+fun noPhotoSheet(title: String): ActSheet = ActSheet(MenuForm.Sheet, title, listOf(PICK_PHOTO), listOf(SettingsAct.PickImage), mixedTitle = true)
 
 fun artistsSheet(title: String, names: List<String>): ActSheet =
     ActSheet(MenuForm.Sheet, title, names, names.indices.map { SettingsAct.PickArtist(it) }, mixed = names.map { true }, mixedTitle = true)
@@ -1053,7 +1053,7 @@ fun hiddenAppsSheet(apps: List<SettingsApp>): ActSheet =
     ActSheet(MenuForm.Sheet, HIDDEN_APPS, apps.map { it.name }, apps.map { SettingsAct.AskShow(it) }, mixed = apps.map { true })
 
 fun showAppSheet(a: SettingsApp): ActSheet =
-    ActSheet(MenuForm.Dlg, SHOW_ASK, listOf(a.name, SHOW, KEEP_HIDDEN), listOf(null, SettingsAct.ShowApp(a.key), null), lead = 1, mixedRow = 0, confirm = true)
+    ActSheet(MenuForm.Dlg, SHOW_ASK, listOf(a.name, YES, NO), listOf(null, SettingsAct.ShowApp(a.key), null), lead = 1, mixedRow = 0, confirm = true)
 
 fun homeEntriesSheet(entries: List<SettingsHome>): ActSheet =
     ActSheet(MenuForm.Sheet, HOME_ENTRIES, entries.map { it.text }, entries.map { SettingsAct.EntrySheet(it) }, mixed = entries.map { true })
@@ -1069,7 +1069,7 @@ fun entrySheet(e: SettingsHome, at: Int, size: Int): ActSheet {
 }
 
 fun removeEntrySheet(e: SettingsHome): ActSheet =
-    ActSheet(MenuForm.Dlg, REMOVE_ENTRY_ASK, listOf(e.text, "remove", "keep"), listOf(null, SettingsAct.RemoveEntry(e.key), null), lead = 1, mixedRow = 0, confirm = true)
+    ActSheet(MenuForm.Dlg, REMOVE_ENTRY_ASK, listOf(e.text, YES, NO), listOf(null, SettingsAct.RemoveEntry(e.key), null), lead = 1, mixedRow = 0, confirm = true)
 
 fun removeSheet(f: SettingsFolder): ActSheet =
-    ActSheet(MenuForm.Dlg, "remove folder?", listOf(f.name, "remove", "keep"), listOf(null, SettingsAct.RemoveFolder(f.uri), null), lead = 1, mixedRow = 0, confirm = true)
+    ActSheet(MenuForm.Dlg, "remove folder?", listOf(f.name, YES, NO), listOf(null, SettingsAct.RemoveFolder(f.uri), null), lead = 1, mixedRow = 0, confirm = true)
