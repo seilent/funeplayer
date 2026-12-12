@@ -59,6 +59,7 @@ private fun useCore(context: Context, core: String) {
 }
 
 private fun killPlayer(context: Context) {
+    PlayerLink.of(context).switching()
     val pid = context.getSystemService(ActivityManager::class.java).runningAppProcesses?.firstOrNull { it.processName == context.packageName + PLAYER }?.pid ?: return
     Process.killProcess(pid)
 }

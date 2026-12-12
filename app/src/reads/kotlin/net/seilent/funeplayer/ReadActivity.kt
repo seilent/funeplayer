@@ -79,7 +79,7 @@ private fun ReadBox(rowLaid: Boolean, inMultiWindow: Boolean, laid: (Fits) -> Un
     watchInsets(LocalDensity.current)
     val insets = ViewCompat.getRootWindowInsets(view) ?: return
     val bars = laidBars(insets, rowLaid, inMultiWindow)
-    HostBox(Modifier.graphicsLayer { alpha = 0f }, insets = laidInsets(bars.hidden)) { fits, _, _ -> SideEffect { laid(fits) } }
+    HostBox(Modifier.graphicsLayer { alpha = 0f }, edges = laidInsets(view, bars.hidden)) { fits, _, _ -> SideEffect { laid(fits) } }
 }
 
 private fun micros(t0: Long): Long = (SystemClock.elapsedRealtimeNanos() - t0) / 1000

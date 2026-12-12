@@ -46,6 +46,7 @@ import net.seilent.funekit.api.FailFast
 import net.seilent.funekit.api.Favorites
 import net.seilent.funekit.api.Kind
 import net.seilent.funekit.api.Library
+import net.seilent.funekit.api.LibraryState
 import net.seilent.funekit.api.LibraryView
 import net.seilent.funekit.api.Listing
 import net.seilent.funekit.api.Lyrics
@@ -159,6 +160,7 @@ class FuneClient(
     private val _generation = MutableStateFlow(0L)
     private val _roots = MutableStateFlow<List<Root>>(emptyList())
     private val _scan = MutableStateFlow(ScanProgress(false, 0, false))
+    private val _libState = MutableStateFlow(LibraryState())
     private val _quickplay = MutableStateFlow(0L)
     private val _favorites = MutableStateFlow(0L)
     private val _playlists = MutableStateFlow(0L)
@@ -182,6 +184,7 @@ class FuneClient(
     @Volatile
     private var booksOn = false
     private var link: Link? = null
+    private var switchFrom = 0L
     private var eject: Eject? = null
     private val scanned = AtomicBoolean(!rescan)
     private var last: View? = null
@@ -224,6 +227,13 @@ class FuneClient(
         synchronized(lock) { eject?.also { eject = null } }?.let { context.unregisterReceiver(it) }
         synchronized(lock) { link?.binder }?.let { gone(it) }
         context.unbindService(connection)
+    }
+
+    fun switching() {
+        synchronized(lock) {
+            switchFrom = serials.get()
+            _libState.update { it.copy(switching = true) }
+        }
     }
 
     fun cutArt() {
@@ -278,6 +288,7 @@ class FuneClient(
     private fun promote(l: Link) {
         if (l.live && l.ready) up.value = l.serial
         if (l.scanSeen && up.value == l.serial) scanLink.value = l.serial
+        if (_libState.value.switching && scanLink.value == l.serial && l.serial > switchFrom) _libState.update { it.copy(switching = false) }
     }
 
     private fun gone(binder: IBinder) {
@@ -285,6 +296,8 @@ class FuneClient(
             val l = link ?: return
             if (l.binder !== binder) return
             link = null
+            switchFrom = l.serial
+            _libState.update { it.copy(switching = true) }
             up.value = 0
             scanLink.value = 0
             binder.unlinkToDeath(l.watch, 0)
@@ -646,6 +659,7 @@ class FuneClient(
         override val generation: StateFlow<Long> = _generation.asStateFlow()
         override val roots: StateFlow<List<Root>> = _roots.asStateFlow()
         override val scan: StateFlow<ScanProgress> = _scan.asStateFlow()
+        override val state: StateFlow<LibraryState> = _libState.asStateFlow()
 
         override fun view(): LibraryView = synchronized(lock) {
             val above = floor.get()

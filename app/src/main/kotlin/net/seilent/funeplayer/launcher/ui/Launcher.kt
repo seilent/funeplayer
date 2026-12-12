@@ -26,14 +26,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.captionBarIgnoringVisibility
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.systemGestures
-import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +62,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModel
@@ -187,6 +185,7 @@ import net.seilent.funekit.screens.eq.EqId
 import net.seilent.funekit.screens.eq.EqPage
 import net.seilent.funekit.screens.eq.EqRowsPane
 import net.seilent.funekit.screens.eq.EqScreen
+import net.seilent.funekit.screens.host.Bleed
 import net.seilent.funekit.screens.host.HomeLayer
 import net.seilent.funekit.screens.host.HomeState
 import net.seilent.funekit.screens.host.HostBox
@@ -505,11 +504,14 @@ fun laidBars(insets: WindowInsetsCompat, rowLaid: Boolean, inMultiWindow: Boolea
     return LaidBars(raw, row, hidden, laidNav(raw, hidden), w.navigationBars.bottom > 0)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun laidInsets(hidden: Boolean): WindowInsets {
-    val kept = WindowInsets.displayCutout.union(WindowInsets.captionBarIgnoringVisibility)
-    return if (hidden) kept else kept.union(WindowInsets.navigationBarsIgnoringVisibility)
+fun laidInsets(view: View, hidden: Boolean): () -> Bleed = {
+    Platform.hostInsets(view)?.let {
+        val cutout = it.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val caption = it.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.captionBar())
+        val kept = Insets.max(cutout, caption)
+        val e = if (hidden) kept else Insets.max(kept, it.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars()))
+        Bleed(e.left, e.top, e.right, e.bottom)
+    } ?: Bleed()
 }
 
 internal class LauncherParts(
@@ -576,7 +578,7 @@ internal fun Launcher(
         return
     }
     val bars = laidBars(insets, rowLaid, inMultiWindow)
-    HostBox(insets = laidInsets(bars.hidden), scene = if (cover) laidInsets(bars.hidden) else laidInsets(true)) { fits, _, split ->
+    HostBox(edges = laidInsets(view, bars.hidden), scene = if (cover) laidInsets(view, bars.hidden) else laidInsets(view, true)) { fits, _, split ->
         val home = fits.home.scale
         val page = fits.page.scale
         val npScale = fits.np.scale
