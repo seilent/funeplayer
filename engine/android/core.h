@@ -481,6 +481,7 @@ private:
     void save_start_state(uint32_t index, bool shuffle, fa::Repeat repeat, uint32_t rev, uint32_t save);
     void resolve_rows();
     void save_queue();
+    void unsave_queue();
     void save_state();
     void save_sound();
     void load_sound();

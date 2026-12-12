@@ -3553,6 +3553,8 @@ w::Reply Core::remove(int32_t index, int64_t revision)
         replug_.playing = false;
     moved_ = true;
     fed(requeue_feeds(), [&]() { session_.requeue(); });
+    if (q_.empty())
+        unsave_queue();
     seq_++;
     return w::Reply::done();
 }
@@ -3600,8 +3602,7 @@ void Core::clear()
     eq_dsd_ = 0;
     resampled_ = false;
     fed(requeue_feeds(), [&]() { session_.requeue(); });
-    persist_.remove(c_.files + "/" + kQueueFile, c_.files);
-    persist_.remove(c_.files + "/" + kIdsFile, c_.files);
+    unsave_queue();
     queue_saved_ = false;
     seq_++;
 }
@@ -4001,6 +4002,8 @@ w::Reply Core::run(const w::Call& c, int64_t id, bool& owed)
             if (hit) {
                 moved_ = true;
                 fed(requeue_feeds(), [&]() { session_.requeue(); });
+                if (q_.empty())
+                    unsave_queue();
             }
             if (held_) {
                 held_roots_.erase(std::remove(held_roots_.begin(), held_roots_.end(), gone), held_roots_.end());
@@ -4216,6 +4219,8 @@ w::Reply Core::delete_tracks(const w::Call& c, int64_t id, bool& owed)
     if (hit) {
         moved_ = true;
         fed(requeue_feeds(), [&]() { session_.requeue(); });
+        if (q_.empty())
+            unsave_queue();
         seq_++;
     }
     b.seq = shelf_.card_seq();
@@ -4389,8 +4394,7 @@ void Core::restore_modes(bool off)
     }
     if (!off)
         return;
-    persist_.remove(c_.files + "/" + kQueueFile, c_.files);
-    persist_.remove(c_.files + "/" + kIdsFile, c_.files);
+    unsave_queue();
     save_start_state(0, q_.shuffle(), q_.repeat(), q_.rev(), 0);
     fd::log_info("funeplayer: resume off, queue not restored\n");
 }
@@ -4441,6 +4445,12 @@ void Core::save_queue()
     write_store(&persist_, c_.files + "/" + kIdsFile, seal_store(o));
     saved_rev_ = q_.rev();
     queue_saved_ = true;
+}
+
+void Core::unsave_queue()
+{
+    persist_.remove(c_.files + "/" + kQueueFile, c_.files);
+    persist_.remove(c_.files + "/" + kIdsFile, c_.files);
 }
 
 void Core::save_state()
