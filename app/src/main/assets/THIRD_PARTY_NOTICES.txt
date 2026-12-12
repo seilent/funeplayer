@@ -1,7 +1,7 @@
 funePLAY third party notices
 
-funePLAY, funekit (kit/) and the funeOS engine code (engine/funeos/) are GPL-3.0-or-later, in LICENSE. The APK also
-carries the parts below. Their source is the funeplayer repository at the release tag, with the kit/ submodule.
+funePLAY, funeKIT (kit/) and the funeOS engine code (engine/funeos/) are GPL-3.0-or-later, in LICENSE. The APK also
+carries the parts below. Their source is the funePLAY repository at the release tag, with the kit/ submodule.
 
 libusb 1.0.30                                   LGPL-2.1-or-later
 libogg 1.3.5                                    BSD-3-Clause

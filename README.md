@@ -110,7 +110,7 @@ UPDATE APP. UPDATE APP downloads it and opens Android's install prompt.
 
 ## Build from Source
 
-Clone with `git clone --recurse-submodules`: the UI kit is the `kit/` submodule ([funekit](https://github.com/seilent/funekit)).
+Clone with `git clone --recurse-submodules`: the UI kit is the `kit/` submodule ([funeKIT](https://github.com/seilent/funeKIT)).
 
 ```
 git clone --recurse-submodules https://github.com/seilent/funePLAY
