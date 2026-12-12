@@ -15,11 +15,10 @@ import androidx.activity.compose.setContent
 import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.core.view.ViewCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -37,7 +36,6 @@ import net.seilent.funeplayer.client.FuneClient
 import net.seilent.funeplayer.launcher.Prefs
 import net.seilent.funeplayer.launcher.ui.laidBars
 import net.seilent.funeplayer.launcher.ui.laidInsets
-import net.seilent.funeplayer.launcher.ui.watchInsets
 import net.seilent.funeplayer.ui.settings.Look
 import net.seilent.funekit.screens.host.Fits
 import net.seilent.funekit.screens.host.HostBox
@@ -76,10 +74,10 @@ fun scaleLines(activity: Activity, fits: Fits): List<String> {
 @Composable
 private fun ReadBox(rowLaid: Boolean, inMultiWindow: Boolean, laid: (Fits) -> Unit) {
     val view = LocalView.current
-    watchInsets(LocalDensity.current)
-    val insets = ViewCompat.getRootWindowInsets(view) ?: return
+    val insets = Platform.hostInsets(view) ?: return
     val bars = laidBars(insets, rowLaid, inMultiWindow)
-    HostBox(Modifier.graphicsLayer { alpha = 0f }, edges = laidInsets(view, bars.hidden)) { fits, _, _ -> SideEffect { laid(fits) } }
+    val edges = remember(view, bars.hidden) { laidInsets({ Platform.hostInsets(view) }, bars.hidden) }
+    HostBox(Modifier.graphicsLayer { alpha = 0f }, edges = edges) { fits, _, _ -> SideEffect { laid(fits) } }
 }
 
 private fun micros(t0: Long): Long = (SystemClock.elapsedRealtimeNanos() - t0) / 1000

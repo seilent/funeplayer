@@ -63,7 +63,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntRect
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -504,8 +503,8 @@ fun laidBars(insets: WindowInsetsCompat, rowLaid: Boolean, inMultiWindow: Boolea
     return LaidBars(raw, row, hidden, laidNav(raw, hidden), w.navigationBars.bottom > 0)
 }
 
-fun laidInsets(view: View, hidden: Boolean): () -> Bleed = {
-    Platform.hostInsets(view)?.let {
+fun laidInsets(read: () -> WindowInsetsCompat?, hidden: Boolean): () -> Bleed = {
+    read()?.let {
         val cutout = it.getInsets(WindowInsetsCompat.Type.displayCutout())
         val caption = it.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.captionBar())
         val kept = Insets.max(cutout, caption)
@@ -534,7 +533,7 @@ internal class LauncherSeam(
     val parts: (LauncherParts) -> () -> Unit = { {} },
 ) {
     companion object {
-        val Root = LauncherSeam({ ViewCompat.getRootWindowInsets(it) })
+        val Root = LauncherSeam({ Platform.hostInsets(it) })
     }
 }
 
@@ -569,16 +568,16 @@ internal fun Launcher(
 ) {
     val activity = LocalActivity.current as ComponentActivity
     val view = LocalView.current
-    val density = LocalDensity.current
     var rowLaid by remember { mutableStateOf(Look.of(Prefs.of(activity).values.value).navBar) }
-    watchInsets(density)
     val insets = seam.read(view)
     if (insets == null) {
         Box(Modifier.fillMaxSize().hostGround())
         return
     }
     val bars = laidBars(insets, rowLaid, inMultiWindow)
-    HostBox(edges = laidInsets(view, bars.hidden), scene = if (cover) laidInsets(view, bars.hidden) else laidInsets(view, true)) { fits, _, split ->
+    val edges = remember(seam, view, bars.hidden) { laidInsets({ seam.read(view) }, bars.hidden) }
+    val scene = remember(seam, view, cover, bars.hidden) { if (cover) edges else laidInsets({ seam.read(view) }, true) }
+    HostBox(edges = edges, scene = scene) { fits, _, split ->
         val home = fits.home.scale
         val page = fits.page.scale
         val npScale = fits.np.scale
