@@ -6,7 +6,8 @@ it as home, or use it only as a player.
 Android 8.1 and up, arm64-v8a and armeabi-v7a.
 
 [Download](https://github.com/seilent/funePLAY/releases/latest) |
-[Release notes](https://github.com/seilent/funePLAY/releases)
+[Release notes](https://github.com/seilent/funePLAY/releases) |
+[Support me on Ko-fi](https://ko-fi.com/seilent)
 
 <table>
 <tr><td align="center"><img src="media/staticmv.gif" width="240"><br>STATIC MV</td><td align="center"><img src="media/saver.gif" width="240"><br>Saver</td><td align="center"><img src="media/quickplay.gif" width="240"><br>Quickplay</td></tr>
