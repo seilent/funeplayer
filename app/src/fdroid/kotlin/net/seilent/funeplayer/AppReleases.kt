@@ -74,7 +74,7 @@ class AppReleases(
         data class RateLimited(val until: Long) : Check
     }
 
-    private val ua = "funeplayer/$version (https://github.com/seilent/funeplayer)"
+    private val ua = "funeplayer/$version (https://github.com/seilent/funePLAY)"
 
     private inline fun releases(refused: (Check) -> Nothing): J {
         val body = File(dir, RELEASES)
@@ -203,7 +203,7 @@ class AppReleases(
     }
 
     companion object {
-        const val URL = "https://api.github.com/repos/seilent/funeplayer/releases?per_page=10"
+        const val URL = "https://api.github.com/repos/seilent/funePLAY/releases?per_page=10"
         const val RELEASES = "releases.json"
         const val ETAG = "releases.etag"
         const val PART = ".part"

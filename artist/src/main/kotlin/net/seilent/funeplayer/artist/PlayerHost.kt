@@ -30,8 +30,8 @@ object PlayerHost {
     }
 
     fun agent(version: String) = Agent(
-        "$NAME/$version (https://github.com/seilent/funeplayer)",
-        "$NAME/$version (https://github.com/seilent/funeplayer)",
+        "$NAME/$version (https://github.com/seilent/funePLAY)",
+        "$NAME/$version (https://github.com/seilent/funePLAY)",
         NAME,
         NAME,
         version,

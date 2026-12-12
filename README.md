@@ -5,8 +5,8 @@ it as home, or use it only as a player.
 
 Android 8.1 and up, arm64-v8a and armeabi-v7a.
 
-[Download](https://github.com/seilent/funeplayer/releases/latest) |
-[Release notes](https://github.com/seilent/funeplayer/releases)
+[Download](https://github.com/seilent/funePLAY/releases/latest) |
+[Release notes](https://github.com/seilent/funePLAY/releases)
 
 <table>
 <tr><td align="center"><img src="media/staticmv.gif" width="240"><br>STATIC MV</td><td align="center"><img src="media/saver.gif" width="240"><br>Saver</td><td align="center"><img src="media/quickplay.gif" width="240"><br>Quickplay</td></tr>
@@ -97,7 +97,7 @@ So far the usb direct output has played on one DAC. DoP is not tried on a DAC ye
 
 ## Install
 
-1. Download `funeplayer-<version>.apk` from the [latest release](https://github.com/seilent/funeplayer/releases/latest)
+1. Download `funeplayer-<version>.apk` from the [latest release](https://github.com/seilent/funePLAY/releases/latest)
    and install it.
 2. On a new install: Settings > LIBRARY > LIBRARY FOLDERS > ADD FOLDER, and pick a music folder.
 3. To use funePLAY as home: Settings > SYSTEM > DEFAULT HOME.
@@ -112,8 +112,8 @@ UPDATE APP. UPDATE APP downloads it and opens Android's install prompt.
 Clone with `git clone --recurse-submodules`: the UI kit is the `kit/` submodule ([funekit](https://github.com/seilent/funekit)).
 
 ```
-git clone --recurse-submodules https://github.com/seilent/funeplayer
-cd funeplayer
+git clone --recurse-submodules https://github.com/seilent/funePLAY
+cd funePLAY
 ./gradlew assembleFdroidRelease -PnoLastFm
 ```
 
@@ -135,7 +135,7 @@ GPL-3.0-or-later (`LICENSE`). Third party parts and their licenses:
 
 ## Support
 
-- Bug reports: [GitHub issues](https://github.com/seilent/funeplayer/issues)
-- Known issues: each release's notes on the [releases page](https://github.com/seilent/funeplayer/releases)
+- Bug reports: [GitHub issues](https://github.com/seilent/funePLAY/issues)
+- Known issues: each release's notes on the [releases page](https://github.com/seilent/funePLAY/releases)
 
 Support me on [Ko-fi](https://ko-fi.com/seilent).
